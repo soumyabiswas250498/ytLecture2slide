@@ -67,6 +67,7 @@ class VideoDownloadService:
         self._cancel_events: dict[int, threading.Event] = {}
         self._futures: dict[int, Future[None]] = {}
         self._live_progress: dict[int, DownloadProgress] = {}
+        self._last_failure_recoverable: dict[int, bool] = {}
         self._shutdown_event = threading.Event()
         self._executor = ThreadPoolExecutor(
             max_workers=settings.download_concurrent_limit,
@@ -199,6 +200,7 @@ class VideoDownloadService:
             cancel_event = threading.Event()
             self._active_videos.add(video_id)
             self._cancel_events[video_id] = cancel_event
+            self._last_failure_recoverable.pop(video_id, None)
             self._live_progress[video_id] = DownloadProgress(
                 video_id=video_id,
                 youtube_video_id=video.youtube_video_id,
@@ -237,6 +239,17 @@ class VideoDownloadService:
     def is_download_active(self, video_id: int) -> bool:
         with self._lock:
             return video_id in self._active_videos
+
+    def is_failure_retryable(self, video_id: int) -> bool:
+        """Return whether the last download failure for video_id should be retried by a caller."""
+        with self._lock:
+            recoverable = self._last_failure_recoverable.get(video_id)
+        if recoverable is False:
+            return False
+        if recoverable is True and self._settings.download_retry_attempts > 0:
+            # VideoDownloadService already exhausted its bounded exponential backoff retries.
+            return False
+        return bool(recoverable)
 
     def start_bulk_download(self, video_ids: list[int]) -> BulkDownloadSummary:
         """Initiate downloads for multiple selected videos, reporting per-item outcomes."""
@@ -560,6 +573,8 @@ class VideoDownloadService:
                         continue
 
                     # Non-recoverable or retries exhausted. Clean up any invalid artifact.
+                    with self._lock:
+                        self._last_failure_recoverable[video_id] = exc.recoverable
                     self._cleanup_all_for_video(video.youtube_video_id)
                     self._repo.update_download_state(
                         video_id,

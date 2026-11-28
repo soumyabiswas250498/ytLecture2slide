@@ -527,6 +527,10 @@ class PipelineOrchestrator:
                 self._repo.sync_run_counts(run_id)
                 return
             except _RunCancelledError:
+                if self._shutdown.is_set():
+                    # Leave status as running so startup recovery resumes it cleanly.
+                    return
+                self._videos.update_processing_status(video_id, ProcessingStatus.PENDING)
                 self._repo.update_run_video(
                     run_id,
                     video_id,
@@ -654,13 +658,16 @@ class PipelineOrchestrator:
         self._check_disk_space(cfg.min_free_disk_mb)
         self._update_stage(run_id, video, "downloading", 0.0)
         if not self._has_valid_download(video):
-            try:
-                self._downloader.start_download(video_id)
-            except DownloadError as exc:
-                is_retryable = isinstance(exc, InsufficientDiskSpaceError) or exc.recoverable
-                raise _VideoStageFailure(str(exc), retryable=is_retryable) from exc
+            dl_future = self._downloader.get_future(video_id)
+            if dl_future is None or dl_future.done():
+                try:
+                    self._downloader.start_download(video_id)
+                    dl_future = self._downloader.get_future(video_id)
+                except DownloadError as exc:
+                    is_retryable = isinstance(exc, InsufficientDiskSpaceError) or exc.recoverable
+                    raise _VideoStageFailure(str(exc), retryable=is_retryable) from exc
             self._wait_future(
-                self._downloader.get_future(video_id),
+                dl_future,
                 cancel_event,
                 on_tick=lambda: self._update_stage(
                     run_id,
@@ -669,25 +676,31 @@ class PipelineOrchestrator:
                     self._downloader.get_progress(video_id).progress_percent,
                 ),
             )
+            self._check_cancelled(cancel_event)
             refreshed = self._assert_not_excluded(video_id)
             if refreshed.download_status != DownloadStatus.DOWNLOADED:
                 err = (
                     refreshed.download_error
                     or f"Download ended in state {refreshed.download_status}"
                 )
-                raise _VideoStageFailure(err, retryable=True)
+                raise _VideoStageFailure(
+                    err, retryable=self._downloader.is_failure_retryable(video_id)
+                )
 
         # Stage 4: Extract screenshots
         video = self._assert_not_excluded(video_id)
         self._check_disk_space(cfg.min_free_disk_mb)
         self._update_stage(run_id, video, "extracting", 0.0)
         if not self._has_valid_extraction(video_id):
-            try:
-                self._extractor.start(video_id, interval=cfg.extraction_interval_seconds)
-            except (ExtractionError, DownloadError) as exc:
-                raise _VideoStageFailure(str(exc), retryable=True) from exc
+            ext_future = self._extractor.get_future(video_id)
+            if ext_future is None or ext_future.done():
+                try:
+                    self._extractor.start(video_id, interval=cfg.extraction_interval_seconds)
+                    ext_future = self._extractor.get_future(video_id)
+                except (ExtractionError, DownloadError) as exc:
+                    raise _VideoStageFailure(str(exc), retryable=True) from exc
             self._wait_future(
-                self._extractor.get_future(video_id),
+                ext_future,
                 cancel_event,
                 on_tick=lambda: self._update_stage(
                     run_id,
@@ -696,6 +709,7 @@ class PipelineOrchestrator:
                     self._extractions.get(video_id).progress,
                 ),
             )
+            self._check_cancelled(cancel_event)
             ext_state = self._extractions.get(video_id)
             if ext_state.status == ExtractionStatus.CANCELLED:
                 raise _RunCancelledError("Extraction cancelled.")
@@ -710,12 +724,15 @@ class PipelineOrchestrator:
         self._check_disk_space(cfg.min_free_disk_mb)
         self._update_stage(run_id, video, "processing_slides", 0.0)
         if not self._has_valid_slides(video_id):
-            try:
-                self._slide_service.start(video_id)
-            except (SlideError, ExtractionError) as exc:
-                raise _VideoStageFailure(str(exc), retryable=True) from exc
+            slide_future = self._slide_service.get_future(video_id)
+            if slide_future is None or slide_future.done():
+                try:
+                    self._slide_service.start(video_id)
+                    slide_future = self._slide_service.get_future(video_id)
+                except (SlideError, ExtractionError) as exc:
+                    raise _VideoStageFailure(str(exc), retryable=True) from exc
             self._wait_future(
-                self._slide_service.get_future(video_id),
+                slide_future,
                 cancel_event,
                 on_tick=lambda: self._update_stage(
                     run_id,
@@ -724,6 +741,7 @@ class PipelineOrchestrator:
                     self._slides.get(video_id).progress,
                 ),
             )
+            self._check_cancelled(cancel_event)
             slide_state = self._slides.get(video_id)
             if slide_state.status == "cancelled":
                 raise _RunCancelledError("Slide processing cancelled.")
@@ -741,12 +759,15 @@ class PipelineOrchestrator:
         self._check_disk_space(cfg.min_free_disk_mb)
         self._update_stage(run_id, video, "generating_pdf", 0.0)
         if not self._has_valid_pdf_for_generation(video_id, slide_generation):
-            try:
-                self._pdf_service.start(video_id, regenerate=True)
-            except (PdfError, SlideError) as exc:
-                raise _VideoStageFailure(str(exc), retryable=True) from exc
+            pdf_future = self._pdf_service.get_future(video_id)
+            if pdf_future is None or pdf_future.done():
+                try:
+                    self._pdf_service.start(video_id, regenerate=True)
+                    pdf_future = self._pdf_service.get_future(video_id)
+                except (PdfError, SlideError) as exc:
+                    raise _VideoStageFailure(str(exc), retryable=True) from exc
             self._wait_future(
-                self._pdf_service.get_future(video_id),
+                pdf_future,
                 cancel_event,
                 on_tick=lambda: self._update_stage(
                     run_id,
@@ -755,6 +776,7 @@ class PipelineOrchestrator:
                     self._pdfs.get(video_id).progress,
                 ),
             )
+            self._check_cancelled(cancel_event)
             pdf_state = self._pdfs.get(video_id)
             if pdf_state.status == "cancelled":
                 raise _RunCancelledError("PDF generation cancelled.")

@@ -85,3 +85,56 @@ Phase 8 connects all existing processing stages (discovery, eligibility evaluati
 
 - **Unauthenticated YouTube `yt-dlp` Rate-Limiting / Bot Check**: During Docker `Run #1` (`video_ids=[1, 15, 2, 19, 3]`), `video_id=1` was skipped (valid PDF existed), `video_id=15` was excluded (`Math`), and `video_id=2` / `video_id=19` failed acquisition with `"Video unavailable or access restricted. Confirm permission and availability."` while per-video failure isolation continued cleanly to subsequent videos. Live YouTube acquisition inside Docker remains subject to YouTube's IP/authentication policies when no cookies/authorized session are supplied.
 - **Phase 9 Deferred**: Dashboard summary consolidation remains scoped for Phase 9.
+
+---
+
+## 7. Stabilization & Real-World Verification Addendum (2026-11-27)
+
+### 7.1 Download Failure Investigation & Fixes
+
+- **Docker Toolchain Verified**: `yt-dlp 2026.11.23`, `yt-dlp-ejs` (installed), `Deno 2.5.6` (`/usr/local/bin/deno`), and `FFmpeg 5.1.9` verified inside `ytlecture2slide-backend-1`.
+- **Root Cause Identified**:
+  1. `YtDlpVideoDownloader` (`backend/app/infrastructure/ytdlp_downloader.py`) previously suppressed all `yt-dlp` error text without logging sanitized diagnostics and grouped authentication/bot-verification errors (`"Sign in to confirm you’re not a bot"`) under `"Video unavailable or access restricted"`.
+  2. `PipelineOrchestrator._process_single_video` (`backend/app/services/pipeline.py`) unconditionally raised `_VideoStageFailure(..., retryable=True)` when `VideoDownloadService` ended in `DownloadStatus.FAILED`, causing permanent (`recoverable=False`) download failures to be retried 3 extra times (2s + 4s + 8s) in `Run #1` and `Run #3`.
+- **Fixes Applied**:
+  - Added `_sanitize_ytdlp_message` (redacting signed URLs/tokens) and structured warning logging in `ytdlp_downloader.py`, plus distinct classification for HTTP 429 rate limits (`recoverable=True`), temporary network errors (`recoverable=True`), HTTP 403/JavaScript challenges (`recoverable=False`), authentication/bot-verification requirements (`recoverable=False`), and unavailable/private/removed videos (`recoverable=False`).
+  - Added `VideoDownloadService.is_failure_retryable(video_id)` (`backend/app/services/downloader.py`) and wired `PipelineOrchestrator` to avoid retrying permanent or already-exhausted download failures.
+- **Live Diagnostic Evidence**:
+  - At `10:01Z` (`15:31 IST`), `LLcAQROF7O4` (`VSCE Academy`), `8PfttsENYnI` (`BSSEI Competitive`), and `TeTaOJfGULM` (`VSCE Academy`) all resolved 720p MP4 (`format_id=398`), and `LLcAQROF7O4.mp4` (`170,413,384` bytes) downloaded cleanly in Docker.
+  - At `10:12Z` (`15:42 IST`), during `Run #4` (`video_ids=[2, 19, 41]` across `VSCE Academy`, `BSSEI Competitive`, and `TWS Academy`), YouTube returned `ERROR: [youtube] <id>: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.` for all unauthenticated requests from this IP. `PipelineOrchestrator` recorded `"YouTube requires authentication or session verification for this video. Access restrictions are not bypassed."` with `is_retryable=false`, `retry_count=1` (zero wasted retries), and isolated failures cleanly across all 3 videos.
+
+### 7.2 Three-Lecture Live Pipeline Status (Unmet Criterion)
+
+- **Discovery & Eligibility**: Live `DiscoveryService.discover_all_channels(lookback_days=20)` found `85` videos across `VSCE Academy`, `TWS Academy`, and `BSSEI Competitive` (`28` new, `22` existing skipped, `33` duration-rejected, `2` livestreams deferred), identifying eligible non-Math `TWS Academy` lecture `mpTE2oBI5Lk` (`video_id=41`, `2044s`).
+- **Unmet Criterion**: **Three fresh live YouTube end-to-end pipeline runs (`LLcAQROF7O4`, `8PfttsENYnI`, `mpTE2oBI5Lk`) could not complete video acquisition** because YouTube's unauthenticated bot-verification gate blocked all 3 videos from this IP at `10:12Z`. Per project rules, access restrictions were not bypassed.
+
+### 7.3 JPEG Quality 85 Verification
+
+- **Persisted Setting**: `GET /api/v1/settings/pdf` confirmed `compression="compact"` (JPEG quality 85) and `default_compression="compact"`.
+- **Real-Lecture Generation**: Generated an 86-page PDF via `PyMuPdfGenerator` from the 86 real full-frame `1280×720` PNG slides in `/data/phase6-evaluation-final` (`vqYNwaqFPJM`, `BSSEI Competitive`).
+  - **File size**: `19,202,684` bytes (`18.31 MiB`) vs. `92,008,735` bytes (`87.75 MiB`) for the 77-page lossless PNG PDF (~80% reduction).
+  - **Embedded encoding & geometry**: PyMuPDF inspection confirmed `creator="ytLecture2slide (compression=compact)"`, `1` embedded image per page, all `jpeg` at `1280×720` (no cropping, no downscaling), landscape pages with dedicated footer (`Timestamp: HH:MM:SS`, `Page N / M`).
+  - **Visual Readability**: Inspected rendered pages `1`, `15`, and `45` against original PNG `slide_00015.png`. Bengali text (including conjuncts and matras), English text, numerical values, and yellow handwritten annotations/underlines remained sharp and fully legible with minimal expected JPEG 85 ringing around high-contrast thin strokes.
+
+### 7.4 Real-World Docker Restart Recovery & Cleanup Safety
+
+- **Restart Recovery Bug Found & Fixed**: During initial Docker graceful restart testing (`Run #5`, `docker compose restart backend` during `extracting`), `ExtractionService.recover()` re-enqueued extraction before `PipelineOrchestrator.recover()` ran, causing `PipelineOrchestrator` to call `start()` on an already-active extraction (`"Frame extraction is queued or running for this video."`) and mark `run_video` as `"cancelled"` on shutdown. Fixed `PipelineOrchestrator` (`backend/app/services/pipeline.py`) to preserve `"running"` state on shutdown and attach to existing active stage `Future`s (`downloader`, `extractor`, `slide_service`, `pdf_service`) on recovery.
+- **Verified Graceful & Abrupt Recovery in Docker** (using isolated synthetic `1280×720` 600s MP4 `test_rec_01`, `video_id=51`):
+  - **Graceful `SIGTERM` (`docker compose restart backend`) during `extracting` (`Run #6`)**: Backend restarted in `4.72s`, logged `"Resuming interrupted pipeline run after application restart."`, completed without duplicate runs, generated & validated PDF, and cleaned `316` intermediate files (`82,922,915` bytes).
+  - **Abrupt `SIGKILL` (`docker compose kill -s SIGKILL backend` + `docker compose up -d --wait`) during `processing_slides` (`Run #7`)**: Automatically recovered on startup, completed without duplicate jobs, and cleaned `304` intermediate files (`81,345,058` bytes).
+- **Cleanup Safety & Existing PDF Integrity**:
+  - Repeated `POST /api/v1/pipeline/videos/51/cleanup` returned idempotent `cleaned=True, deleted_files=0, freed_bytes=0`.
+  - Existing 77-page lossless PDF for `video_id=1` (`vqYNwaqFPJM`, `92,008,735` bytes) remained intact and downloadable (`HTTP 200`) throughout all tests.
+  - Temporary `test_rec_01` DB records and PDF were removed after verification.
+
+### 7.5 Scheduler Verification
+
+- Verified `GET /api/v1/pipeline/scheduler` returns `enabled=True`, `frequency="daily"`, `time="03:00"`, `timezone="Asia/Kolkata"`, `next_run_at="2026-11-27T21:30:00Z"`.
+- Verified `apscheduler_jobs` contains exactly `1` row (`daily_pipeline_run`) across restarts and `docker compose up -d --force-recreate --wait` (no duplicate scheduled jobs).
+
+### 7.6 Regression Test & Quality Results (After Final Edit)
+
+- **Backend Pytest**: `275 passed, 0 failed, 0 skipped` (`uv run pytest -q`), including new tests in `tests/test_downloader.py` (`test_ytdlp_error_classification_and_log_sanitization`) and `tests/test_pipeline.py` (`test_permanent_async_download_failure_not_retried_by_pipeline`, `test_restart_recovery_attaches_to_already_recovering_extraction`).
+- **Backend Lint, Types & Migrations**: `uv run ruff format --check .` (`87` files), `uv run ruff check .` (0 errors), `uv run mypy app migrations tests scripts` (`87` source files, 0 issues), `uv run alembic check` (`No new upgrade operations detected.`).
+- **Frontend Quality, Build & Unit Tests**: `npm run format:check`, `npm run lint` (0 errors, 0 warnings), `npm run typecheck` (`tsc -b`), `npm run build` (`vite build`), and `npm test -- --run` (`13` files, `61 passed`).
+- **Playwright E2E**: `15 passed` locally (`npm run test:e2e`, `7.0s`) and `15 passed` against rebuilt Docker Compose (`E2E_BASE_URL=http://127.0.0.1:8080 npm run test:e2e`, `3.1s`).

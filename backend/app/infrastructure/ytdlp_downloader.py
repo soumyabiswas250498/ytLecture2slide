@@ -1,5 +1,6 @@
 """yt-dlp video acquisition adapter isolated from business logic."""
 
+import logging
 import re
 import time
 from pathlib import Path
@@ -20,29 +21,49 @@ from app.domain.downloads import (
     UnsupportedFormatError,
 )
 
+logger = logging.getLogger("app.infrastructure.ytdlp_downloader")
+
 _SAFE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
+_URL_RE = re.compile(r"https?://\S+")
+_RATE_LIMIT_HINTS = (
+    "http error 429",
+    "too many requests",
+    "rate limit",
+)
 _TRANSIENT_HINTS = (
     "timed out",
     "timeout",
     "connection reset",
     "temporarily unavailable",
-    "http error 429",
     "http error 5",
     "network",
     "unable to download webpage",
     "eof occurred",
+    "ssl",
+    "connection aborted",
+    "remote end closed",
 )
-_NON_RECOVERABLE_HINTS = (
+_AUTH_HINTS = (
+    "sign in to confirm",
+    "login required",
+    "cookies",
+    "age-restricted",
+    "confirm your age",
+)
+_UNAVAILABLE_HINTS = (
     "private video",
     "video unavailable",
     "this video has been removed",
     "members-only",
-    "sign in to confirm",
-    "requested format is not available",
-    "no video formats found",
     "copyright",
     "account associated with this video has been terminated",
+    "join this channel",
 )
+
+
+def _sanitize_ytdlp_message(message: str) -> str:
+    """Strip signed URLs and query strings before logging yt-dlp diagnostics."""
+    return _URL_RE.sub("<redacted-url>", message).strip()[:500]
 
 
 def sanitize_youtube_video_id(video_id: str) -> str:
@@ -195,6 +216,11 @@ class YtDlpVideoDownloader:
         except (DownloadCancelledError, DownloadInterruptedError, DownloadError):
             raise
         except YtDlpDownloadError as exc:
+            logger.warning(
+                "yt-dlp acquisition error for youtube_video_id=%s: %s",
+                safe_id,
+                _sanitize_ytdlp_message(str(exc)),
+            )
             raise self._classify_ytdlp_error(str(exc)) from exc
         except Exception as exc:
             raise DownloadError(
@@ -254,12 +280,16 @@ class YtDlpVideoDownloader:
     @staticmethod
     def _classify_ytdlp_error(message: str) -> DownloadError:
         lower = message.lower()
+        if any(hint in lower for hint in _RATE_LIMIT_HINTS):
+            return DownloadError(
+                "YouTube rate-limited acquisition (HTTP 429). Wait before retrying.",
+                recoverable=True,
+            )
         if "403" in lower or "javascript" in lower or "challenge" in lower:
             return DownloadError(
-                "YouTube rejected acquisition. Verify the configured JavaScript runtime and "
-                "matching yt-dlp-ejs installation, update the locked yt-dlp packages if needed, "
-                "and confirm the video is accessible from this network. Access restrictions "
-                "are not bypassed.",
+                "YouTube rejected acquisition (HTTP 403 or JavaScript challenge failure). Verify "
+                "the configured Deno runtime and yt-dlp-ejs package, and confirm network access. "
+                "Access restrictions are not bypassed.",
                 recoverable=False,
             )
         if "requested format is not available" in lower or "no video formats found" in lower:
@@ -267,14 +297,20 @@ class YtDlpVideoDownloader:
                 "No compatible video-only stream within resolution limit is available.",
                 recoverable=False,
             )
-        if any(hint in lower for hint in _NON_RECOVERABLE_HINTS):
+        if any(hint in lower for hint in _AUTH_HINTS):
             return DownloadError(
-                "Video unavailable or access restricted. Confirm permission and availability.",
+                "YouTube requires authentication or session verification for this video. "
+                "Access restrictions are not bypassed.",
+                recoverable=False,
+            )
+        if any(hint in lower for hint in _UNAVAILABLE_HINTS):
+            return DownloadError(
+                "Video is unavailable, private, or removed. Confirm availability and permissions.",
                 recoverable=False,
             )
         if any(hint in lower for hint in _TRANSIENT_HINTS):
             return DownloadError(
-                "Temporary acquisition failure. Check network connectivity and retry.",
+                "Temporary network failure during acquisition. Check connectivity and retry.",
                 recoverable=True,
             )
         return DownloadError(

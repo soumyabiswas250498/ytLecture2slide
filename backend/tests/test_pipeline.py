@@ -404,3 +404,52 @@ def test_restart_recovery_resumes_incomplete_run(
     assert final["status"] == "completed"
     assert final["completed_videos"] == 1
     assert any("Resuming interrupted pipeline run" in log["message"] for log in final["logs"])
+
+
+def test_permanent_async_download_failure_not_retried_by_pipeline(
+    pipeline_client: TestClient,
+) -> None:
+    client = pipeline_client
+    video_id = _seed_video(client, youtube_video_id="vid_perm_fail", local_video_path=None)
+
+    from app.domain.downloads import DownloadError
+
+    dl_service = client.app.state.download_service  # type: ignore[attr-defined]
+    dl_service._downloader.download = lambda *args, **kwargs: (_ for _ in ()).throw(
+        DownloadError("YouTube requires authentication", recoverable=False)
+    )
+
+    resp = client.post("/api/v1/pipeline/runs", json={"video_ids": [video_id]})
+    assert resp.status_code == 202
+    final = _wait_for_run(client, resp.json()["id"])
+    assert final["status"] == "failed"
+    assert final["failed_videos"] == 1
+    assert final["videos"][0]["retry_count"] == 1
+    assert final["videos"][0]["is_retryable"] is False
+    assert not any("Retryable error" in log["message"] for log in final["logs"])
+
+
+def test_restart_recovery_attaches_to_already_recovering_extraction(
+    pipeline_client: TestClient, tmp_path: Path
+) -> None:
+    client = pipeline_client
+    dl_dir = tmp_path / "jobs" / "videos"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    src_video = dl_dir / "vid_attach_001.mp4"
+    _create_synthetic_video(src_video, duration=2)
+    video_id = _seed_video(client, youtube_video_id="vid_attach_001", local_video_path=src_video)
+
+    ext_service = client.app.state.extraction_service  # type: ignore[attr-defined]
+    ext_service.start(video_id, interval=1.0)
+
+    repo = PipelineRepository(client.app.state.sessions)  # type: ignore[attr-defined]
+    stale_run = repo.create_run(trigger_type="manual", target_video_ids=[video_id])
+    repo.update_run(stale_run.id, status="running", current_stage="extracting")
+
+    orchestrator: PipelineOrchestrator = client.app.state.pipeline_orchestrator  # type: ignore[attr-defined]
+    assert orchestrator.recover() == 1
+
+    final = _wait_for_run(client, stale_run.id)
+    assert final["status"] == "completed"
+    assert final["completed_videos"] == 1
+    assert final["videos"][0]["cleaned"] is True

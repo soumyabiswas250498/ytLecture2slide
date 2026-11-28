@@ -828,3 +828,35 @@ def test_stop_arriving_at_probe_completion_cannot_publish_success(
     assert state.local_video_path is None
     if reason == "shutdown":
         assert path.exists()
+
+
+def test_ytdlp_error_classification_and_log_sanitization() -> None:
+    from app.infrastructure.ytdlp_downloader import (
+        YtDlpVideoDownloader,
+        _sanitize_ytdlp_message,
+    )
+
+    rate_err = YtDlpVideoDownloader._classify_ytdlp_error(
+        "ERROR: HTTP Error 429: Too Many Requests"
+    )
+    assert rate_err.recoverable is True
+    assert "429" in str(rate_err)
+
+    net_err = YtDlpVideoDownloader._classify_ytdlp_error("ERROR: Read timed out.")
+    assert net_err.recoverable is True
+
+    auth_err = YtDlpVideoDownloader._classify_ytdlp_error(
+        "ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot."
+    )
+    assert auth_err.recoverable is False
+    assert "authentication" in str(auth_err).lower()
+
+    unavail_err = YtDlpVideoDownloader._classify_ytdlp_error("ERROR: Private video.")
+    assert unavail_err.recoverable is False
+    assert "unavailable" in str(unavail_err).lower()
+
+    sanitized = _sanitize_ytdlp_message(
+        "Failed https://rr1---sn.googlevideo.com/videoplayback?sig=SECRET123 due to 403"
+    )
+    assert "SECRET123" not in sanitized
+    assert "<redacted-url>" in sanitized

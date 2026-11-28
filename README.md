@@ -366,3 +366,9 @@ samples may be missed. PDF generation and orchestration remain later phases.
 - **Settings (`/settings`)**: Configure global **Exclude Keywords** (English and Bengali, single words or multi-word phrases) via `GET /api/v1/settings/exclusion-keywords` and `PUT /api/v1/settings/exclusion-keywords`. Updating keywords automatically reevaluates all stored videos in SQLite.
 - **Backend Enforcement**: Excluded videos remain visible in `/videos` (filterable via `eligibility=all|eligible|excluded`) for inspection and cleanup, but are blocked (`409 video_excluded`) from individual/bulk downloads, frame extraction, slide processing, retries, and startup pending-job recovery.
 - **Full-Frame Processing**: Slide processing operates on full original video frames without automatic or manual cropping, preserving original resolution and aspect ratio.
+
+## Phase 8 — Automated Pipeline, Scheduling and Cleanup
+
+- **Processing Jobs (`/jobs`) & Settings (`/settings`)**: Run the end-to-end pipeline manually (`POST /api/v1/pipeline/runs`) or on a persistent daily `CronTrigger` schedule (default `03:00` `Asia/Kolkata`, `coalesce=True`, `max_instances=1`, `misfire_grace_time=3600`).
+- **Safe Intermediate Cleanup**: Automatically validates the generated PDF (`compact` JPEG quality 85 by default, original screenshot resolution) via PyMuPDF before removing job-owned videos, extracted frames, and processed slides, setting explicit `cleaned` status while preserving PDFs, metadata, statistics, and logs.
+- **Verification**: See [the Phase 8 report](docs/PHASE8_REPORT.md) for stabilization fixes, JPEG 85 readability results, Docker graceful/abrupt restart recovery evidence, and known YouTube unauthenticated acquisition limits.
