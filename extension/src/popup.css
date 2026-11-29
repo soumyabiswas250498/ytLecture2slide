@@ -1,0 +1,46 @@
+:root {
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  color: #20242b;
+  background: #f8fafc;
+}
+body {
+  width: 350px;
+  margin: 0;
+}
+main {
+  padding: 16px;
+}
+h1 {
+  font-size: 18px;
+  margin-top: 0;
+}
+label {
+  display: block;
+  margin: 12px 0;
+}
+select,
+input[type="password"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button {
+  padding: 7px 10px;
+  cursor: pointer;
+}
+#error {
+  color: #a01818;
+  overflow-wrap: anywhere;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #1763ca;
+}

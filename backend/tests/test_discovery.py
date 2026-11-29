@@ -48,7 +48,6 @@ def migrated_discovery_client(
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "database" / "app.db"))
-    monkeypatch.setenv("TEMP_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("YOUTUBE_API_KEY", "test-api-key-00000000000000000000000000000000")
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(alembic_cfg, "head")
@@ -62,7 +61,6 @@ def migrated_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settin
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "database" / "app.db"))
-    monkeypatch.setenv("TEMP_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("YOUTUBE_API_KEY", "test-api-key-00000000000000000000000000000000")
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(alembic_cfg, "head")
@@ -958,7 +956,6 @@ class TestVideoApiEndpoints:
         monkeypatch.setenv("APP_ENV", "test")
         monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
         monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "database" / "app.db"))
-        monkeypatch.setenv("TEMP_DIR", str(tmp_path / "jobs"))
         # No YOUTUBE_API_KEY set.
         alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         command.upgrade(alembic_cfg, "head")

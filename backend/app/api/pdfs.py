@@ -1,4 +1,4 @@
-"""HTTP boundary for PDF generation, preview, download, bulk ZIP, and PDF Library."""
+"""HTTP boundary for historical PDF metadata, preview, download, ZIP, and PDF Library."""
 
 from datetime import datetime
 from pathlib import Path
@@ -9,10 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.domain.downloads import VideoNotFoundError
-from app.domain.exclusion import VideoExcludedError
-from app.domain.pdfs import PdfConfig, PdfError, PdfLibraryItem, PdfLibraryPage, PdfState
-from app.domain.slides import SlideConflict, SlideError
+from app.domain.pdfs import PdfConfig, PdfLibraryItem, PdfLibraryPage, PdfState
 from app.repositories.settings import SettingsRepository
 from app.services.pdfs import PdfService
 
@@ -25,15 +22,6 @@ def service(request: Request) -> PdfService:
 
 
 Service = Annotated[PdfService, Depends(service)]
-
-
-class PdfGenerateRequest(BaseModel):
-    configuration: PdfConfig | None = None
-    regenerate: bool = False
-
-
-class PdfBulkGenerateRequest(PdfGenerateRequest):
-    video_ids: list[int] = Field(min_length=1, max_length=100)
 
 
 class PdfBulkZipRequest(BaseModel):
@@ -84,25 +72,6 @@ def list_pdfs(
         page=page,
         page_size=page_size,
     )
-
-
-@router.post("/pdfs/bulk", status_code=202)
-def bulk_generate_pdfs(payload: PdfBulkGenerateRequest, jobs: Service) -> dict[str, object]:
-    started: list[int] = []
-    errors: list[dict[str, object]] = []
-    for video_id in dict.fromkeys(payload.video_ids):
-        try:
-            jobs.start(video_id, payload.configuration, regenerate=payload.regenerate)
-            started.append(video_id)
-        except (
-            PdfError,
-            SlideConflict,
-            SlideError,
-            VideoNotFoundError,
-            VideoExcludedError,
-        ) as exc:
-            errors.append({"video_id": video_id, "reason": str(exc)})
-    return {"started_ids": started, "errors": errors}
 
 
 @router.post("/pdfs/download-zip")
@@ -164,26 +133,6 @@ def delete_pdf_from_library(video_id: int, jobs: Service) -> PdfState:
 @router.get("/videos/{video_id}/pdf", response_model=PdfState)
 def get_video_pdf_state(video_id: int, jobs: Service) -> PdfState:
     return jobs.state(video_id)
-
-
-@router.post("/videos/{video_id}/pdf", status_code=202, response_model=PdfState)
-def generate_video_pdf(
-    video_id: int,
-    jobs: Service,
-    payload: PdfGenerateRequest | None = None,
-) -> PdfState:
-    req = payload or PdfGenerateRequest()
-    return jobs.start(video_id, req.configuration, regenerate=req.regenerate)
-
-
-@router.post("/videos/{video_id}/pdf/cancel", response_model=PdfState)
-def cancel_video_pdf(video_id: int, jobs: Service) -> PdfState:
-    return jobs.cancel(video_id)
-
-
-@router.post("/videos/{video_id}/pdf/retry", status_code=202, response_model=PdfState)
-def retry_video_pdf(video_id: int, jobs: Service) -> PdfState:
-    return jobs.start(video_id, retry=True)
 
 
 @router.delete("/videos/{video_id}/pdf", response_model=PdfState)

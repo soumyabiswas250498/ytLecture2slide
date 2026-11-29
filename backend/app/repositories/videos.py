@@ -6,13 +6,13 @@ from datetime import UTC, datetime
 from math import ceil
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, inspect, or_, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
 
-from app.domain.downloads import DownloadStatus
 from app.domain.exclusion import ExclusionMatchResult
 from app.domain.videos import (
+    DownloadStatus,
     LivestreamStatus,
     ProcessingStatus,
     VideoEntity,
@@ -298,166 +298,6 @@ class VideoRepository:
             if updated:
                 session.commit()
             return updated
-
-    def update_download_state(
-        self,
-        video_id: int,
-        *,
-        download_status: DownloadStatus,
-        local_video_path: str | None = None,
-        actual_resolution: str | None = None,
-        file_size_bytes: int | None = None,
-        video_codec: str | None = None,
-        download_progress: float | None = None,
-        downloaded_bytes: int | None = None,
-        total_bytes: int | None = None,
-        download_requested: bool | None = None,
-        download_started_at: datetime | None = None,
-        download_completed_at: datetime | None = None,
-        download_retry_count: int | None = None,
-        download_error: str | None = None,
-        clear_file_metadata: bool = False,
-        clear_error: bool = False,
-    ) -> VideoEntity | None:
-        """Persist download lifecycle updates for a video."""
-        with self._sessions() as session:
-            record = session.get(VideoRecord, video_id)
-            if record is None:
-                return None
-
-            record.download_status = download_status.value
-            if clear_file_metadata:
-                record.local_video_path = None
-                record.actual_resolution = None
-                record.file_size_bytes = None
-                record.video_codec = None
-                record.downloaded_bytes = 0
-                record.total_bytes = None
-                record.download_started_at = None
-                record.download_completed_at = None
-            if local_video_path is not None:
-                record.local_video_path = local_video_path
-            if actual_resolution is not None:
-                record.actual_resolution = actual_resolution
-            if file_size_bytes is not None:
-                record.file_size_bytes = file_size_bytes
-            if video_codec is not None:
-                record.video_codec = video_codec
-            if download_progress is not None:
-                record.download_progress = download_progress
-            if downloaded_bytes is not None:
-                record.downloaded_bytes = downloaded_bytes
-            if total_bytes is not None:
-                record.total_bytes = total_bytes
-            if download_requested is not None:
-                record.download_requested = download_requested
-            if download_started_at is not None:
-                record.download_started_at = download_started_at
-            if download_completed_at is not None:
-                record.download_completed_at = download_completed_at
-            if download_retry_count is not None:
-                record.download_retry_count = download_retry_count
-            if clear_error:
-                record.download_error = None
-            elif download_error is not None:
-                record.download_error = download_error
-
-            record.updated_at = utc_now()
-            session.commit()
-            session.refresh(record)
-            return _to_entity(record)
-
-    def list_recoverable_downloads(self) -> list[VideoEntity]:
-        """Return videos that were downloading or requested before shutdown/restart."""
-        with self._sessions() as session:
-            bind = session.get_bind()
-            if not inspect(bind).has_table("videos"):
-                return []
-            records = session.scalars(
-                select(VideoRecord)
-                .where(
-                    or_(
-                        VideoRecord.download_status == DownloadStatus.DOWNLOADING.value,
-                        VideoRecord.download_requested.is_(True),
-                    ),
-                    VideoRecord.download_status != DownloadStatus.CANCELLED.value,
-                    VideoRecord.download_status != DownloadStatus.DOWNLOADED.value,
-                )
-                .order_by(VideoRecord.id.asc())
-            ).all()
-            return [_to_entity(record) for record in records]
-
-    def reset_stale_downloads(self, error_message: str) -> int:
-        """Mark any leftover 'downloading' records as 'failed' after an ungraceful restart."""
-        with self._sessions() as session:
-            bind = session.get_bind()
-            if not inspect(bind).has_table("videos"):
-                return 0
-            records = session.scalars(
-                select(VideoRecord).where(
-                    VideoRecord.download_status == DownloadStatus.DOWNLOADING.value
-                )
-            ).all()
-            now = utc_now()
-            for record in records:
-                record.download_status = DownloadStatus.FAILED.value
-                record.download_error = error_message
-                record.updated_at = now
-            if records:
-                session.commit()
-            return len(records)
-
-    def mark_intermediates_cleaned(
-        self,
-        video_id: int,
-        *,
-        cleaned: bool,
-        cleaned_at: datetime | None,
-        clear_download_path: bool = False,
-        download_status: DownloadStatus | None = None,
-    ) -> VideoEntity | None:
-        with self._sessions() as session:
-            record = session.get(VideoRecord, video_id)
-            if record is None:
-                return None
-            record.intermediates_cleaned = cleaned
-            record.intermediates_cleaned_at = cleaned_at
-            if clear_download_path:
-                record.local_video_path = None
-            if download_status is not None:
-                record.download_status = download_status.value
-            record.updated_at = utc_now()
-            session.commit()
-            session.refresh(record)
-            return _to_entity(record)
-
-    def update_processing_status(
-        self, video_id: int, status: ProcessingStatus
-    ) -> VideoEntity | None:
-        with self._sessions() as session:
-            record = session.get(VideoRecord, video_id)
-            if record is None:
-                return None
-            record.processing_status = status.value
-            record.updated_at = utc_now()
-            session.commit()
-            session.refresh(record)
-            return _to_entity(record)
-
-    def list_pipeline_candidates(self, *, min_duration_seconds: int) -> list[VideoEntity]:
-        """Return videos eligible for automated pipeline evaluation (non-live, > min_duration)."""
-        with self._sessions() as session:
-            rows = session.scalars(
-                select(VideoRecord)
-                .where(
-                    VideoRecord.livestream_status.notin_(
-                        [LivestreamStatus.UPCOMING.value, LivestreamStatus.LIVE.value]
-                    ),
-                    VideoRecord.duration_seconds > min_duration_seconds,
-                )
-                .order_by(VideoRecord.published_at.desc(), VideoRecord.id.asc())
-            ).all()
-            return [_to_entity(row) for row in rows]
 
     @staticmethod
     def _build_filters(

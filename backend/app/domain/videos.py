@@ -4,7 +4,20 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from app.domain.downloads import DownloadStatus
+
+class VideoNotFoundError(Exception):
+    """The requested video metadata does not exist."""
+
+
+class DownloadStatus(StrEnum):
+    """Historical acquisition states retained for persisted video metadata."""
+
+    PENDING = "pending"
+    DOWNLOADING = "downloading"
+    DOWNLOADED = "downloaded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    CLEANED = "cleaned"
 
 
 class LivestreamStatus(StrEnum):

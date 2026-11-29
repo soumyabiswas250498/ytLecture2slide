@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Lecture capture</title>
+  </head>
+  <body>
+    <main>
+      <h1>Lecture capture POC</h1>
+      <p id="connection" role="status">Checking backend…</p>
+      <form id="pair">
+        <label
+          >Backend pairing key
+          <input id="key" type="password" autocomplete="off" required /></label
+        ><button>Connect</button>
+        <label
+          >Or choose a local pairing key file
+          <input id="key-file" type="file" accept=".txt,text/plain"
+        /></label>
+      </form>
+      <label
+        ><input id="authorized" type="checkbox" /> I have permission to capture
+        this lecture</label
+      >
+      <label
+        >Test mode
+        <select id="mode">
+          <option value="full">Full lecture (60-second interval)</option>
+          <option value="single">Single frame</option>
+          <option value="random">10 random timestamps</option>
+        </select></label
+      >
+      <div class="buttons">
+        <button id="start">Start capture</button
+        ><button id="pause">Pause</button
+        ><button id="resume">Resume — access confirmed</button
+        ><button id="cancel">Cancel</button
+        ><button id="pdf">Generate &amp; save PDF</button
+        ><button id="metrics">Save measurements</button>
+      </div>
+      <p id="status" role="status">Ready</p>
+      <p id="error" role="alert"></p>
+      <p>
+        Select 360p, 480p or 720p in YouTube before starting. Captures are never
+        upscaled. Close this popup while capturing. Resume confirms playback
+        access and capture permission.
+      </p>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>

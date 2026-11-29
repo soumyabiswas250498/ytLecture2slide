@@ -7,16 +7,6 @@ import { VideosPage } from "./videos-page";
 import * as videosService from "@/services/videos";
 import * as channelsService from "@/services/channels";
 
-vi.mock("@/services/extractions", () => ({
-  getExtractionConfig: vi.fn().mockResolvedValue({ interval_seconds: 60 }),
-  getExtraction: vi.fn().mockResolvedValue({
-    video_id: 1,
-    status: "pending",
-    requested: false,
-    frame_count: 0,
-    expected_count: null,
-  }),
-}));
 vi.mock("@/services/videos");
 vi.mock("@/services/channels");
 
@@ -129,7 +119,6 @@ const discoveryResult: videosService.DiscoveryRun = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(channelsService.listChannels).mockResolvedValue(emptyChannels);
-  vi.mocked(videosService.getActiveDownloads).mockResolvedValue([]);
 });
 
 describe("VideosPage", () => {
@@ -169,7 +158,7 @@ describe("VideosPage", () => {
     expect(screen.getByText("10")).toBeInTheDocument();
   });
 
-  it("renders excluded video with muted styling, badge, disabled selection/actions, and eligibility filter", async () => {
+  it("renders excluded metadata, watch link and eligibility filter", async () => {
     const excludedVideo: videosService.Video = {
       ...sampleVideo,
       id: 2,
@@ -203,29 +192,10 @@ describe("VideosPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Math")).toBeInTheDocument();
 
-    const excludedCheckbox = screen.getByRole("checkbox", {
-      name: "Select WBPSC Math Class 1",
-    });
-    expect(excludedCheckbox).toBeDisabled();
-
-    const excludedDownloadBtn = screen.getByRole("button", {
-      name: "Download WBPSC Math Class 1",
-    });
-    expect(excludedDownloadBtn).toBeDisabled();
-
     // Watch on YouTube link remains accessible
     expect(
       screen.getByRole("link", { name: "Watch WBPSC Math Class 1 on YouTube" }),
     ).toHaveAttribute("href", excludedVideo.video_url);
-
-    // Select all on page only selects eligible video (count = 1)
-    await user.click(
-      screen.getByRole("checkbox", { name: "Select all videos on page" }),
-    );
-    expect(screen.getByText("1 selected")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Download \(1\)/i }),
-    ).toBeInTheDocument();
 
     // Filter by eligibility
     const eligibilityTrigger = screen.getByRole("combobox", {
@@ -374,162 +344,6 @@ describe("VideosPage", () => {
       expect(
         screen.getByRole("img", { name: /Thumbnail for/i }),
       ).toBeInTheDocument(),
-    );
-  });
-
-  it("triggers individual video download", async () => {
-    const user = userEvent.setup();
-    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
-    vi.mocked(videosService.listVideos).mockResolvedValue(videoList);
-    vi.mocked(videosService.startVideoDownload).mockResolvedValue({
-      ...sampleVideo,
-      download_status: "downloading",
-    });
-
-    render(<VideosPage />, { wrapper });
-    const dlBtn = await screen.findByRole("button", {
-      name: /Download IDO Lecture/i,
-    });
-    await user.click(dlBtn);
-    await waitFor(() =>
-      expect(videosService.startVideoDownload).toHaveBeenCalledWith(1),
-    );
-  });
-
-  it("supports selecting videos and triggering bulk download", async () => {
-    const user = userEvent.setup();
-    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
-    vi.mocked(videosService.listVideos).mockResolvedValue(videoList);
-    vi.mocked(videosService.startBulkDownload).mockResolvedValue({
-      started_ids: [1],
-      skipped: [],
-      errors: [],
-    });
-
-    render(<VideosPage />, { wrapper });
-    const checkbox = await screen.findByLabelText(/Select IDO Lecture/i);
-    await user.click(checkbox);
-
-    const bulkBtn = screen.getByRole("button", {
-      name: /Download \(1\)/i,
-    });
-    await user.click(bulkBtn);
-
-    await waitFor(() =>
-      expect(videosService.startBulkDownload).toHaveBeenCalledWith([1]),
-    );
-    expect(
-      await screen.findByText(/Bulk download: 1 video started/i),
-    ).toBeInTheDocument();
-  });
-
-  it("displays live download progress, speed, ETA, and cancel action", async () => {
-    const user = userEvent.setup();
-    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
-    vi.mocked(videosService.listVideos).mockResolvedValue({
-      ...videoList,
-      items: [{ ...sampleVideo, download_status: "downloading" }],
-    });
-    vi.mocked(videosService.getActiveDownloads).mockResolvedValue([
-      {
-        video_id: 1,
-        youtube_video_id: "abc123",
-        status: "downloading",
-        progress_percent: 62.5,
-        downloaded_bytes: 5_000_000,
-        total_bytes: 8_000_000,
-        speed_bytes_per_sec: 1_048_576,
-        eta_seconds: 90,
-        is_live: true,
-        error: null,
-      },
-    ]);
-    vi.mocked(videosService.cancelVideoDownload).mockResolvedValue({
-      ...sampleVideo,
-      download_status: "cancelled",
-    });
-
-    render(<VideosPage />, { wrapper });
-    expect(await screen.findByText(/62\.5%/)).toBeInTheDocument();
-    expect(screen.getByText(/1\.0 MB\/s/)).toBeInTheDocument();
-    expect(screen.getByText(/ETA 1m 30s/)).toBeInTheDocument();
-
-    const cancelBtn = screen.getByRole("button", {
-      name: /Cancel download for IDO Lecture/i,
-    });
-    await user.click(cancelBtn);
-    await waitFor(() =>
-      expect(videosService.cancelVideoDownload).toHaveBeenCalledWith(1),
-    );
-  });
-
-  it("displays error and retry action for failed download, and delete confirmation for downloaded", async () => {
-    const user = userEvent.setup();
-    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
-    vi.mocked(videosService.listVideos).mockResolvedValue({
-      ...videoList,
-      items: [
-        {
-          ...sampleVideo,
-          id: 1,
-          title: "Failed Lecture",
-          download_status: "failed",
-          download_error: "Network timeout",
-        },
-        {
-          ...sampleVideo,
-          id: 2,
-          youtube_video_id: "xyz789",
-          title: "Downloaded Lecture",
-          download_status: "downloaded",
-          actual_resolution: "1280x720",
-          file_size_bytes: 10_485_760,
-        },
-      ],
-      total: 2,
-    });
-    vi.mocked(videosService.retryVideoDownload).mockResolvedValue({
-      ...sampleVideo,
-      download_status: "downloading",
-    });
-    vi.mocked(videosService.deleteLocalVideo).mockResolvedValue({
-      ...sampleVideo,
-      id: 2,
-      download_status: "pending",
-    });
-
-    render(<VideosPage />, { wrapper });
-    expect(await screen.findByText("Network timeout")).toBeInTheDocument();
-    expect(screen.getByText("10.0 MB")).toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole("button", {
-        name: /View download details for Downloaded Lecture/i,
-      }),
-    );
-    expect(await screen.findByText("1280x720")).toBeVisible();
-    await user.keyboard("{Escape}");
-
-    await user.click(
-      screen.getByRole("button", {
-        name: /Retry download for Failed Lecture/i,
-      }),
-    );
-    await waitFor(() =>
-      expect(videosService.retryVideoDownload).toHaveBeenCalledWith(1),
-    );
-
-    await user.click(
-      screen.getByRole("button", {
-        name: /Delete local video for Downloaded Lecture/i,
-      }),
-    );
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: /Delete local file/i }),
-    );
-    await waitFor(() =>
-      expect(videosService.deleteLocalVideo).toHaveBeenCalledWith(2),
     );
   });
 

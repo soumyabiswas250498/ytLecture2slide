@@ -11,9 +11,9 @@ from uuid import uuid4
 
 import pymupdf
 
-from app.domain.extraction import CancellationSignal
 from app.domain.pdfs import (
     COMPRESSION_JPEG_QUALITY,
+    CancellationSignal,
     PdfCancelled,
     PdfConfig,
     PdfDocumentMetadata,

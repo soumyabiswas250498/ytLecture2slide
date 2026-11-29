@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -152,3 +152,9 @@ class PdfLibraryPage(BaseModel):
     total_pages: int
     total_bytes: int
     total_pages_sum: int
+
+
+class CancellationSignal(Protocol):
+    """Cancellation contract shared by independent PDF callers."""
+
+    def is_set(self) -> bool: ...

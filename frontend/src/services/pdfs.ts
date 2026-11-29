@@ -1,15 +1,6 @@
 import { z } from "zod";
-import { apiDelete, apiGet, apiPost, ApiError } from "@/services/api";
+import { apiDelete, apiGet, ApiError } from "@/services/api";
 import { config } from "@/lib/config";
-
-export const pdfStatusSchema = z.enum([
-  "pending",
-  "generating",
-  "generated",
-  "failed",
-  "cancelled",
-]);
-export type PdfStatus = z.infer<typeof pdfStatusSchema>;
 
 export const pdfCompressionModeSchema = z.enum([
   "lossless",
@@ -17,34 +8,6 @@ export const pdfCompressionModeSchema = z.enum([
   "high_quality",
   "compact",
 ]);
-export type PdfCompressionMode = z.infer<typeof pdfCompressionModeSchema>;
-
-export const PDF_COMPRESSION_LABELS: Record<PdfCompressionMode, string> = {
-  lossless: "Lossless (Original PNG)",
-  maximum_quality: "Maximum quality (JPEG 95)",
-  high_quality: "High quality (JPEG 90)",
-  compact: "Compact (JPEG 85)",
-};
-
-export const pdfStateSchema = z.object({
-  video_id: z.number(),
-  source_slide_generation: z.string().nullable(),
-  status: pdfStatusSchema,
-  requested: z.boolean(),
-  progress: z.number(),
-  completed_pages: z.number(),
-  total_pages: z.number(),
-  pdf_path: z.string().nullable(),
-  pdf_filename: z.string().nullable(),
-  page_count: z.number(),
-  file_size_bytes: z.number(),
-  compression: pdfCompressionModeSchema.optional().default("compact"),
-  started_at: z.string().nullable(),
-  completed_at: z.string().nullable(),
-  retry_count: z.number(),
-  error: z.string().nullable(),
-});
-export type PdfState = z.infer<typeof pdfStateSchema>;
 
 export const pdfLibraryItemSchema = z.object({
   video_id: z.number(),
@@ -89,50 +52,8 @@ export interface PdfListParams {
   page_size?: number;
 }
 
-export function getPdfState(videoId: number, signal?: AbortSignal) {
-  return apiGet(`videos/${videoId}/pdf`, pdfStateSchema, signal);
-}
-
-export function generatePdf(
-  videoId: number,
-  regenerate = false,
-  compression?: PdfCompressionMode,
-) {
-  return apiPost(
-    `videos/${videoId}/pdf`,
-    {
-      regenerate,
-      ...(compression ? { configuration: { compression } } : {}),
-    },
-    pdfStateSchema,
-  );
-}
-
-export function pdfAction(videoId: number, action: "retry" | "cancel") {
-  return apiPost(`videos/${videoId}/pdf/${action}`, {}, pdfStateSchema);
-}
-
 export function deletePdf(videoId: number) {
-  return apiDelete(`videos/${videoId}/pdf`);
-}
-
-export function generateSelectedPdfs(
-  ids: number[],
-  regenerate = false,
-  compression?: PdfCompressionMode,
-) {
-  return apiPost(
-    "pdfs/bulk",
-    {
-      video_ids: ids,
-      regenerate,
-      ...(compression ? { configuration: { compression } } : {}),
-    },
-    z.object({
-      started_ids: z.array(z.number()),
-      errors: z.array(z.object({ video_id: z.number(), reason: z.string() })),
-    }),
-  );
+  return apiDelete(`pdfs/${videoId}`);
 }
 
 export function listPdfs(params: PdfListParams, signal?: AbortSignal) {

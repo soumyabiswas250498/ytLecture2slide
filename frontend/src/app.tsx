@@ -8,8 +8,6 @@ import {
   Youtube,
 } from "lucide-react";
 import { AppSidebar, type NavSection } from "@/components/shared/app-sidebar";
-import { PageContainer } from "@/components/shared/page-container";
-import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/states";
 import { ChannelsPage } from "@/features/channels/channels-page";
 import { Dashboard } from "@/features/dashboard/dashboard";
@@ -27,16 +25,6 @@ const sections: readonly NavSection[] = [
   { title: "Settings", path: "/settings", icon: Settings },
 ];
 
-const futureSections = sections.filter(
-  ({ path }) =>
-    path !== "/" &&
-    path !== "/channels" &&
-    path !== "/videos" &&
-    path !== "/jobs" &&
-    path !== "/library" &&
-    path !== "/settings",
-);
-
 function Shell() {
   return (
     <div className="min-h-screen lg:flex">
@@ -53,7 +41,7 @@ function Shell() {
             Lecture workspace
           </span>
           <span className="rounded-full border border-border bg-white px-2.5 py-0.5 text-xs">
-            Full-frame slide processing
+            Chrome lecture capture
           </span>
         </header>
         <main id="main" className="w-full flex-1 p-4 sm:p-5 lg:p-6">
@@ -77,21 +65,6 @@ export function App() {
         <Route path="/jobs" element={<ProcessingJobsPage />} />
         <Route path="/library" element={<PdfLibraryPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        {futureSections.map(({ title, path }) => (
-          <Route
-            key={path}
-            path={path}
-            element={
-              <PageContainer>
-                <PageHeader eyebrow="WORKSPACE" title={title} />
-                <EmptyState
-                  title={`${title} is not available yet`}
-                  description="This section is planned for a later development phase."
-                />
-              </PageContainer>
-            }
-          />
-        ))}
         <Route
           path="*"
           element={

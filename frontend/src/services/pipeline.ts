@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiGet, apiPost } from "@/services/api";
+import { apiGet } from "@/services/api";
 
 export const pipelineTriggerTypeSchema = z.enum(["manual", "scheduled"]);
 export const pipelineRunStatusSchema = z.enum([
@@ -91,25 +91,8 @@ export const pipelineRunPageSchema = z.object({
   total_pages: z.number().int(),
 });
 
-export const schedulerStatusSchema = z.object({
-  enabled: z.boolean(),
-  frequency: z.literal("daily"),
-  time: z.string(),
-  timezone: z.string(),
-  next_run_at: z.string().nullable().optional(),
-  last_run_at: z.string().nullable().optional(),
-  is_running: z.boolean(),
-});
-
 export type PipelineRun = z.infer<typeof pipelineRunSchema>;
 export type PipelineRunPage = z.infer<typeof pipelineRunPageSchema>;
-export type SchedulerStatus = z.infer<typeof schedulerStatusSchema>;
-
-export function getSchedulerStatus(
-  signal?: AbortSignal,
-): Promise<SchedulerStatus> {
-  return apiGet("pipeline/scheduler", schedulerStatusSchema, signal);
-}
 
 export function listPipelineRuns(
   page = 1,
@@ -121,32 +104,4 @@ export function listPipelineRuns(
     pipelineRunPageSchema,
     signal,
   );
-}
-
-export function getActivePipelineRun(
-  signal?: AbortSignal,
-): Promise<PipelineRun | null> {
-  return apiGet("pipeline/runs/active", pipelineRunSchema.nullable(), signal);
-}
-
-export function getPipelineRun(
-  runId: number,
-  signal?: AbortSignal,
-): Promise<PipelineRun> {
-  return apiGet(`pipeline/runs/${runId}`, pipelineRunSchema, signal);
-}
-
-export function triggerPipelineRun(params?: {
-  video_ids?: number[];
-  reprocess_existing?: boolean;
-}): Promise<PipelineRun> {
-  return apiPost("pipeline/runs", params ?? {}, pipelineRunSchema);
-}
-
-export function cancelPipelineRun(runId: number): Promise<PipelineRun> {
-  return apiPost(`pipeline/runs/${runId}/cancel`, {}, pipelineRunSchema);
-}
-
-export function retryFailedPipelineRun(runId: number): Promise<PipelineRun> {
-  return apiPost(`pipeline/runs/${runId}/retry-failed`, {}, pipelineRunSchema);
 }

@@ -1,9 +1,17 @@
 import { defineConfig } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 const externalBaseUrl = process.env.E2E_BASE_URL;
+const backendPort = process.env.E2E_BACKEND_PORT ?? "8000";
+const frontendPort = process.env.E2E_FRONTEND_PORT ?? "5173";
+const storage = externalBaseUrl
+  ? ""
+  : mkdtempSync(join(tmpdir(), "ytlecture2slide-e2e-"));
 
 export default defineConfig({
   testDir: "./e2e",
-  use: { baseURL: externalBaseUrl ?? "http://127.0.0.1:5173" },
+  use: { baseURL: externalBaseUrl ?? `http://127.0.0.1:${frontendPort}` },
   webServer: externalBaseUrl
     ? undefined
     : [
@@ -11,18 +19,19 @@ export default defineConfig({
           command:
             "sh -c '../backend/.venv/bin/alembic upgrade head && exec ../backend/.venv/bin/python -m app'",
           cwd: "../backend",
-          url: "http://127.0.0.1:8000/api/v1/ready",
+          url: `http://127.0.0.1:${backendPort}/api/v1/ready`,
           env: {
             APP_ENV: "test",
-            STORAGE_DIR: "storage/e2e",
-            DATABASE_PATH: "storage/e2e/database/app.db",
-            TEMP_DIR: "storage/e2e/jobs",
+            STORAGE_DIR: storage,
+            DATABASE_PATH: join(storage, "database", "app.db"),
+            BACKEND_PORT: backendPort,
           },
           reuseExistingServer: false,
         },
         {
-          command: "npm run dev",
-          url: "http://127.0.0.1:5173",
+          command: `npm run dev -- --port ${frontendPort}`,
+          env: { BACKEND_PROXY_URL: `http://127.0.0.1:${backendPort}` },
+          url: `http://127.0.0.1:${frontendPort}`,
           reuseExistingServer: false,
         },
       ],

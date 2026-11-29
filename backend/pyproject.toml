@@ -14,13 +14,7 @@ dependencies = [
   "python-multipart>=0.0.34",
   "httpx>=0.27,<1",
   "isodate>=0.6,<1",
-  "yt-dlp>=2026.11.23",
-  "yt-dlp-ejs==0.8.0",
-  "opencv-python-headless>=4.10,<5",
-  "numpy>=2,<3",
-  "scikit-image>=0.24,<1",
   "pymupdf>=1.25,<2",
-  "apscheduler>=3.10,<4",
 ]
 
 [dependency-groups]
@@ -42,7 +36,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 plugins = ["pydantic.mypy"]
 python_version = "3.12"
 strict = true
-files = ["app", "migrations", "tests", "scripts"]
+files = ["app", "migrations", "tests"]
 untyped_calls_exclude = ["pymupdf"]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,57 @@
+"""Bounded JPEG validation and atomic publication without re-encoding."""
+
+import os
+import tempfile
+from pathlib import Path
+
+import pymupdf
+
+from app.domain.capture import CaptureError
+
+
+def jpeg_dimensions(data: bytes, max_pixels: int) -> tuple[int, int]:
+    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        raise CaptureError("A complete JPEG screenshot is required", 422)
+    offset = 2
+    while offset + 4 <= len(data):
+        if data[offset] != 255:
+            break
+        marker = data[offset + 1]
+        offset += 2
+        if marker == 255:
+            offset -= 1
+            continue
+        length = int.from_bytes(data[offset : offset + 2], "big")
+        if length < 2 or offset + length > len(data):
+            break
+        if marker in (0xC0, 0xC1, 0xC2) and length >= 8:
+            height = int.from_bytes(data[offset + 3 : offset + 5], "big")
+            width = int.from_bytes(data[offset + 5 : offset + 7], "big")
+            if width < 1 or height < 1 or width * height > max_pixels:
+                raise CaptureError("JPEG dimensions exceed the configured pixel limit", 422)
+            try:
+                pixmap = pymupdf.Pixmap(data)
+            except (RuntimeError, ValueError) as exc:
+                raise CaptureError("JPEG could not be decoded", 422) from exc
+            if (pixmap.width, pixmap.height) != (width, height):
+                raise CaptureError("JPEG dimensions are inconsistent", 422)
+            return width, height
+        if marker == 0xDA:
+            break
+        offset += length
+    raise CaptureError("Invalid or unsupported JPEG header", 422)
+
+
+def publish_bytes(destination: Path, data: bytes) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

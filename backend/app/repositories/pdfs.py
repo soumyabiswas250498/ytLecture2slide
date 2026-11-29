@@ -1,17 +1,15 @@
-"""Transactional PDF generation claims, durable state, and PDF Library queries."""
+"""Historical PDF state and PDF Library queries."""
 
 from datetime import UTC, datetime
 from math import ceil
 from typing import Any, Literal, cast
 
-from sqlalchemy import ColumnElement, func, inspect, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.pdfs import (
     PdfCompressionMode,
     PdfConfig,
-    PdfConflict,
     PdfLibraryItem,
     PdfLibraryPage,
     PdfState,
@@ -86,61 +84,6 @@ class PdfRepository:
             session.commit()
             session.refresh(row)
             return self._to_state(row)
-
-    def claim(
-        self,
-        video_id: int,
-        configuration: PdfConfig,
-        *,
-        total_pages: int,
-        source_slide_generation: str,
-    ) -> PdfState:
-        now = utc_now()
-        try:
-            with self.sessions() as session:
-                if session.get(PdfGenerationRecord, video_id) is None:
-                    session.add(
-                        PdfGenerationRecord(video_id=video_id, created_at=now, updated_at=now)
-                    )
-                    session.flush()
-                changed = session.execute(
-                    update(PdfGenerationRecord)
-                    .where(
-                        PdfGenerationRecord.video_id == video_id,
-                        PdfGenerationRecord.requested.is_(False),
-                        PdfGenerationRecord.status != "generating",
-                    )
-                    .values(
-                        requested=True,
-                        status="pending",
-                        progress=0.0,
-                        completed_pages=0,
-                        total_pages=total_pages,
-                        source_slide_generation=source_slide_generation,
-                        error=None,
-                        retry_count=0,
-                        started_at=None,
-                        configuration=configuration.model_dump_json(),
-                        updated_at=now,
-                    )
-                )
-                if changed.rowcount != 1:  # type: ignore[attr-defined]
-                    raise PdfConflict("PDF generation is already queued or active.")
-                session.commit()
-        except IntegrityError as exc:
-            raise PdfConflict("Another request claimed PDF generation.") from exc
-        return self.get(video_id)
-
-    def recoverable(self) -> list[PdfState]:
-        with self.sessions() as session:
-            if not inspect(session.get_bind()).has_table("pdf_generations"):
-                return []
-            return [
-                self._to_state(row)
-                for row in session.scalars(
-                    select(PdfGenerationRecord).where(PdfGenerationRecord.requested.is_(True))
-                )
-            ]
 
     def list_library(
         self,

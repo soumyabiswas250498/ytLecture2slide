@@ -1,5 +1,22 @@
 # Development plan — ytLecture2slide
 
+## Current phase — 8.2A (2026-11-29)
+
+The user accepted the Chrome Canvas POC and authorized legacy cleanup. Download, FFmpeg,
+OpenCV smartboard processing and scheduling phases below are historical and retired.
+Phase 8.2A removes their executable code/configuration/UI/dependencies while preserving
+capture, channels, discovery, metadata, exclusions, historical PDFs/history and all user media.
+Database structures remain for integrity; no destructive migration is justified. SQLite backups
+precede pending migrations. See [the completion report](docs/PHASE8_2A_REPORT.md) for actual
+checks, deferred cleanup and acceptance status. Stop here for user acceptance.
+
+Next phases require explicit approval: backend capture assignment/recovery, then any parallel
+worker leases/capture, discovery optimization and final dashboard redesign. IndexedDB and
+extension orchestration remain until pending screenshots can be recovered by the backend.
+
+The roadmap below records earlier scopes and evidence; it does not re-enable retired features.
+
+
 Status: Phase 1, Phase 2, Phase 3, and Phase 4 verified; final verification recorded in docs/PHASE1_REPORT.md, docs/PHASE2_REPORT.md, docs/PHASE3_REPORT.md, and docs/PHASE4_REPORT.md. Phase 5 is implemented and verified; Phase 6 implementation and verification are recorded below; Phases 7–10 are not started. Execute one phase at a time through Codex. Read AGENTS.md, REQUIREMENTS.md and ARCHITECTURE.md before changes. Do not start the next phase without approval. Update this plan and CHANGELOG.md with actual outcomes, not anticipated results.
 
 ## Phase 1 — Foundation
@@ -77,3 +94,15 @@ Status: Phase 1, Phase 2, Phase 3, and Phase 4 verified; final verification reco
 5. Report implemented files, decisions, dependencies, actual check results, acceptance criteria, known issues and pending work. Stop for approval.
 
 Phase statuses: Not started / In progress / Blocked / Implemented (verification pending) / Verified. Do not mark Verified without evidence. User approval to advance is separate from test status.
+
+## Phase 8.1A — Chrome extension capture proof of concept
+
+- Branch: `feature/chrome-extension-capture`, baseline `8eef01c` (existing downloader implementation preserved).
+- Implemented for validation: standalone MV3/strict TypeScript/Vite extension; three capture strategies; paused seeking at 60-second intervals; geometry crop; JPEG 85; IndexedDB retry outbox; authenticated isolated backend jobs/uploads/status/PDF/metrics; minimal controls and explicit intervention recovery.
+- Automated checks and exact results: [Chrome extension POC report](docs/CHROME_EXTENSION_POC_REPORT.md).
+- Status: **Live acceptance pending**. Authorized lectures: `KJ0OdCpIcZ4`, `Y0WVP4xzAR0`, `jjsNByVZHlo`. Installation in regular Chrome, authenticated playback, progressive real runs, benchmarks and three full lecture/PDF/recovery results remain unverified.
+- Next gate: explicit local extension installation confirmation, then live tests and user acceptance. Do not remove existing implementations or proceed beyond this POC.
+
+- Phase 8.1A resolution follow-up (2026-11-29): accept 360p/480p/720p with shared start/resume/seek validation and no upscaling. Lower-resolution live tests remain pending; previous 720p evidence is unchanged.
+
+- Phase 8.1A conflict fix: preserve unfinished job state on Start, require explicit Resume/Cancel, and surface validated backend conflict details. Interrupted 66/81-frame live job remains recoverable; full acceptance is still pending.

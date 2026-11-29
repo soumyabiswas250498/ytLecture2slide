@@ -6,11 +6,11 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-from app.domain.downloads import BulkDownloadSummary, DownloadProgress, DownloadStatus
 from app.domain.videos import (
     DiscoveryRunSummary,
+    DownloadStatus,
     LivestreamStatus,
     ProcessingStatus,
     VideoEntity,
@@ -19,7 +19,6 @@ from app.infrastructure.youtube_client import YouTubeApiClient
 from app.repositories.channels import ChannelRepository
 from app.repositories.videos import VideoRepository
 from app.services.discovery import DiscoveryService
-from app.services.downloader import VideoDownloadService
 
 logger = logging.getLogger("app.api.videos")
 
@@ -34,11 +33,6 @@ discovery_router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
 
 def _get_video_repo(request: Request) -> VideoRepository:
     return VideoRepository(request.app.state.sessions)
-
-
-def _get_download_service(request: Request) -> VideoDownloadService:
-    service: VideoDownloadService = request.app.state.download_service
-    return service
 
 
 def _get_discovery_service(request: Request) -> DiscoveryService:
@@ -66,7 +60,6 @@ def _get_discovery_service(request: Request) -> DiscoveryService:
 
 VideoRepoDep = Annotated[VideoRepository, Depends(_get_video_repo)]
 DiscoveryServiceDep = Annotated[DiscoveryService, Depends(_get_discovery_service)]
-DownloadServiceDep = Annotated[VideoDownloadService, Depends(_get_download_service)]
 
 
 # ------------------------------------------------------------------
@@ -147,71 +140,6 @@ class VideoResponse(BaseModel):
             excluded_keywords=entity.excluded_keywords,
             intermediates_cleaned=entity.intermediates_cleaned,
             intermediates_cleaned_at=entity.intermediates_cleaned_at,
-        )
-
-
-class DownloadProgressResponse(BaseModel):
-    model_config = ConfigDict(use_enum_values=True)
-
-    video_id: int
-    youtube_video_id: str
-    status: DownloadStatus
-    progress_percent: float
-    downloaded_bytes: int
-    total_bytes: int | None
-    speed_bytes_per_sec: float | None
-    eta_seconds: float | None
-    is_live: bool
-    error: str | None
-
-    @classmethod
-    def from_progress(cls, progress: DownloadProgress) -> "DownloadProgressResponse":
-        return cls(
-            video_id=progress.video_id,
-            youtube_video_id=progress.youtube_video_id,
-            status=progress.status,
-            progress_percent=progress.progress_percent,
-            downloaded_bytes=progress.downloaded_bytes,
-            total_bytes=progress.total_bytes,
-            speed_bytes_per_sec=progress.speed_bytes_per_sec,
-            eta_seconds=progress.eta_seconds,
-            is_live=progress.is_live,
-            error=progress.error,
-        )
-
-
-class BulkDownloadRequest(BaseModel):
-    video_ids: list[int] = Field(min_length=1, max_length=100)
-
-
-class BulkDownloadItemOutcome(BaseModel):
-    video_id: int
-    reason: str
-
-
-class BulkDownloadResponse(BaseModel):
-    started_ids: list[int]
-    skipped: list[BulkDownloadItemOutcome]
-    errors: list[BulkDownloadItemOutcome]
-
-    @classmethod
-    def from_summary(cls, summary: BulkDownloadSummary) -> "BulkDownloadResponse":
-        return cls(
-            started_ids=summary.started_ids,
-            skipped=[
-                BulkDownloadItemOutcome(
-                    video_id=int(item["video_id"]),
-                    reason=str(item["reason"]),
-                )
-                for item in summary.skipped
-            ],
-            errors=[
-                BulkDownloadItemOutcome(
-                    video_id=int(item["video_id"]),
-                    reason=str(item["reason"]),
-                )
-                for item in summary.errors
-            ],
         )
 
 
@@ -326,26 +254,6 @@ def list_videos(
     )
 
 
-@videos_router.get("/downloads/active", response_model=list[DownloadProgressResponse])
-def get_active_downloads(service: DownloadServiceDep) -> list[DownloadProgressResponse]:
-    """Return real-time progress for all currently active downloads."""
-    return [DownloadProgressResponse.from_progress(p) for p in service.get_active_progress()]
-
-
-@videos_router.post(
-    "/downloads/bulk",
-    response_model=BulkDownloadResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-def start_bulk_download(
-    payload: BulkDownloadRequest,
-    service: DownloadServiceDep,
-) -> BulkDownloadResponse:
-    """Start downloads for multiple selected videos without blocking request handling."""
-    summary = service.start_bulk_download(payload.video_ids)
-    return BulkDownloadResponse.from_summary(summary)
-
-
 @videos_router.get("/{video_id}", response_model=VideoResponse)
 def get_video(video_id: int, repo: VideoRepoDep) -> VideoResponse:
     entity = repo.get_by_id(video_id)
@@ -354,51 +262,6 @@ def get_video(video_id: int, repo: VideoRepoDep) -> VideoResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": {"code": "video_not_found", "message": "Video not found."}},
         )
-    return VideoResponse.from_entity(entity)
-
-
-@videos_router.post(
-    "/{video_id}/download",
-    response_model=VideoResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-def start_video_download(video_id: int, service: DownloadServiceDep) -> VideoResponse:
-    """Start a background download for an individual discovered video."""
-    entity = service.start_download(video_id)
-    return VideoResponse.from_entity(entity)
-
-
-@videos_router.get("/{video_id}/download/progress", response_model=DownloadProgressResponse)
-def get_video_download_progress(
-    video_id: int, service: DownloadServiceDep
-) -> DownloadProgressResponse:
-    """Retrieve live or persisted download progress for a video."""
-    progress = service.get_progress(video_id)
-    return DownloadProgressResponse.from_progress(progress)
-
-
-@videos_router.post("/{video_id}/download/cancel", response_model=VideoResponse)
-def cancel_video_download(video_id: int, service: DownloadServiceDep) -> VideoResponse:
-    """Cancel an active download for a video."""
-    entity = service.cancel_download(video_id)
-    return VideoResponse.from_entity(entity)
-
-
-@videos_router.post(
-    "/{video_id}/download/retry",
-    response_model=VideoResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-def retry_video_download(video_id: int, service: DownloadServiceDep) -> VideoResponse:
-    """Retry a failed or cancelled video download."""
-    entity = service.retry_download(video_id)
-    return VideoResponse.from_entity(entity)
-
-
-@videos_router.delete("/{video_id}/download", response_model=VideoResponse)
-def delete_local_video(video_id: int, service: DownloadServiceDep) -> VideoResponse:
-    """Remove a locally downloaded video file and reset download metadata."""
-    entity = service.delete_local_video(video_id)
     return VideoResponse.from_entity(entity)
 
 

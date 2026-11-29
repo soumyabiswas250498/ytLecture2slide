@@ -108,7 +108,6 @@ def test_channel_crud_and_persistence(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "database" / "app.db"))
-    monkeypatch.setenv("TEMP_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("DEFAULT_SEARCH_KEYWORD", "SSC")
 
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
@@ -390,7 +389,6 @@ def test_csv_export_template_and_round_trip(
     fresh_dir = tmp_path / "fresh"
     monkeypatch.setenv("STORAGE_DIR", str(fresh_dir))
     monkeypatch.setenv("DATABASE_PATH", str(fresh_dir / "database" / "app.db"))
-    monkeypatch.setenv("TEMP_DIR", str(fresh_dir / "jobs"))
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(alembic_cfg, "head")
     with TestClient(create_app(Settings(_env_file=None))) as fresh_client:

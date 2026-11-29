@@ -48,7 +48,6 @@ test.describe("Videos page", () => {
     ).toBeVisible();
     await expect(page.getByLabel("Filter by channel")).toBeVisible();
     await expect(page.getByLabel("Filter by processing status")).toBeVisible();
-    await expect(page.getByLabel("Filter by download status")).toBeVisible();
     await expect(page.getByLabel("Filter by eligibility")).toBeVisible();
     await expect(page.getByLabel("Published after")).toBeVisible();
     await expect(page.getByLabel("Published before")).toBeVisible();
@@ -64,7 +63,7 @@ test.describe("Videos page", () => {
     ).toBeVisible();
   });
 
-  test("renders unified bulk toolbar and avoids horizontal overflow across 1280, 1440, and 1920 viewports", async ({
+  test("avoids horizontal overflow across 1280, 1440, and 1920 viewports", async ({
     page,
   }) => {
     for (const width of [1280, 1440, 1920]) {
@@ -80,7 +79,7 @@ test.describe("Videos page", () => {
 
       await page.goto("/videos");
       await expect(
-        page.getByRole("region", { name: "Bulk actions" }),
+        page.getByRole("heading", { name: "Videos", exact: true }),
       ).toBeVisible();
       const videosOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,

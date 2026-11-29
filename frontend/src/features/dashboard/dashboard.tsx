@@ -20,7 +20,7 @@ export function Dashboard() {
       <PageHeader
         eyebrow="YOUR WORKSPACE"
         title="Dashboard"
-        description="A home for your lectures. Local video discovery, frame extraction, and smartboard processing."
+        description="A home for your lectures. Video discovery, Chrome lecture capture, and PDF downloads."
       />
       <section
         className="rounded-xl bg-primary p-5 text-primary-foreground sm:p-6"
@@ -36,8 +36,8 @@ export function Dashboard() {
           From long lectures to lasting knowledge.
         </h2>
         <p className="mt-2 max-w-2xl text-sm leading-5 text-white/80">
-          Turn educational videos into clean slide collections, with all video
-          and image processing running locally on your server.
+          Turn educational videos into clean slide collections, with Canvas
+          capture in your browser and PDF generation on your server.
         </p>
         <div className="mt-4 flex items-center gap-1.5 text-xs text-white/80">
           <ArrowUpRight size={14} aria-hidden="true" />

@@ -111,9 +111,6 @@ def test_storage_is_idempotent_and_preserves_content(settings: Settings) -> None
     assert all(
         path.is_dir()
         for path in (
-            storage.videos,
-            storage.frames,
-            storage.slides,
             storage.pdfs,
             storage.logs,
             storage.database,
@@ -123,8 +120,8 @@ def test_storage_is_idempotent_and_preserves_content(settings: Settings) -> None
 
 def test_storage_failure_stops_startup(settings: Settings) -> None:
     storage = Storage.from_settings(settings)
-    storage.videos.parent.mkdir(parents=True)
-    storage.videos.write_text("not a directory")
+    storage.pdfs.parent.mkdir(parents=True, exist_ok=True)
+    storage.pdfs.write_text("not a directory")
     with pytest.raises(FileExistsError), TestClient(create_app(settings)):
         pass
 
@@ -159,6 +156,9 @@ def test_migration_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     with TestClient(app):
         assert set(inspect(app.state.engine).get_table_names()) == {
             "alembic_version",
+            "capture_installations",
+            "capture_jobs",
+            "capture_frames",
             "channels",
             "videos",
             "extractions",
@@ -168,7 +168,6 @@ def test_migration_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             "pdf_generations",
             "pipeline_runs",
             "pipeline_run_videos",
-            "apscheduler_jobs",
         }
 
 

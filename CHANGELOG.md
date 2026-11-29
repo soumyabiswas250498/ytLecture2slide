@@ -4,6 +4,20 @@ Record actual changes to ytLecture2slide here. Maintain a chronological developm
 
 ## [Unreleased]
 
+### Removed / Changed — Phase 8.2A (2026-11-29)
+
+- Removed legacy download/FFmpeg/OpenCV image-processing services, executors, lifecycle
+  recovery, scheduling, corresponding endpoints, UI controls, configuration and dependencies.
+- Restricted new/resumed extension capture to Canvas; removed experimental tab/visible
+  capture and selection/fallback. Preserved IndexedDB recovery, pairing and capture contracts.
+- Kept historical PDF Library/download/ZIP behavior and read-only processing history without
+  invoking removed slide services. Retained migration history/schema and all historical media.
+- Added verified SQLite backups before pending schema migration; failure aborts migration.
+- Updated Docker/CI, current product/architecture/setup docs and phase report. No new runtime
+  dependency, future worker architecture, commit, push or merge. Actual verification and
+  limitations are recorded in `docs/PHASE8_2A_REPORT.md`.
+
+
 ### Added — Phase 8 Automated Pipeline, Scheduling and Storage Cleanup (2026-11-27)
 
 - **Phase 8 Stabilization (2026-11-27)**:
@@ -233,3 +247,20 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - Added meaningful quality categories (`clear_original`, `improved_original`, `reconstructed`, `incomplete`, `uncertain`) and separate `crop_reliability`, `visible_coverage`, and `grouping_confidence` indicators; updated frontend Zod schemas and `SlidePreview`.
 - Reduced intermediate output storage by referencing immutable Phase 5 frames for unmodified originals, avoiding duplicate crop/slide copies, and making diagnostic masks opt-in (`save_diagnostics=False` by default).
 - Verified 245 backend tests (1 opt-in skipped), Ruff lint/format, strict mypy (56 source files), 40 frontend Vitest tests, ESLint/Prettier/`tsc -b`/Vite build, and 11 local Playwright E2E tests. Authorized 86-minute lecture benchmark (`vqYNwaqFPJM`): 87 inputs → 76 slides (11 duplicates excluded, 0 distinct questions lost), 65 distributed adaptive samples, 58 manual reviews (down from 86), 152.6 MB output (down from 351.8 MB, -56.6%). See `docs/PHASE6_REPORT.md`.
+
+## 2026-11-29 — Phase 8.1A implementation prepared; live validation pending
+
+- Added a separate regular-Chrome Manifest V3 extension with strict TypeScript/Vite, canvas/tabCapture/visible-tab strategies, paused seeks, full-frame geometry crop, one JPEG 85 encode, local IndexedDB pending uploads, minimal controls and explicit interruption recovery.
+- Added default-disabled authenticated `/api/v1/capture-poc` endpoints, installation ownership, additive isolated SQLite tables, retry-safe bounded JPEG uploads, completeness/integrity checks, exact JPEG embedding through the existing PDF generator and measurement exports.
+- Added POC Docker configuration and nginx upload handling, automated regression tests and a report with installation instructions, API/security details, limitations and pending real-world acceptance. Legacy processing and outputs are preserved; no replacement or future phase is accepted.
+
+## 2026-11-29 — Chrome capture resolution support
+
+- Allow decoded 360p and 480p playback alongside 720p at start/resume and after seeking. Preserve native screenshot dimensions without upscaling; retain JPEG quality 85.
+- Centralize supported heights/output cap, add regression tests for accepted/rejected resolutions and native-size rendered captures, and update popup guidance and POC documentation. No new dependencies or backend contracts.
+
+## 2026-11-29 — Chrome capture 409 recovery
+
+- Diagnose rejected Start while an existing capture awaited user action with 66/81 screenshots saved after a stale-frame check.
+- Show validated backend capture errors, recover unfinished job status/progress before creating a new job, preserve active tab/generation and screenshots, and guide explicit Resume/Cancel. Clear superseded new-job request metadata when resuming/recovering; retain the IndexedDB screenshot outbox.
+- Add regression tests for actionable errors, safe fallback errors, recovery without automatic capture, running-job identity and completed/cancelled/failed jobs.

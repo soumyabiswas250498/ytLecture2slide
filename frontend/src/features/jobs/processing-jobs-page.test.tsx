@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as pipelineApi from "@/services/pipeline";
@@ -94,16 +94,6 @@ const sampleRun: pipelineApi.PipelineRun = {
 describe("ProcessingJobsPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(pipelineApi.getSchedulerStatus).mockResolvedValue({
-      enabled: true,
-      frequency: "daily",
-      time: "03:00",
-      timezone: "Asia/Kolkata",
-      next_run_at: "2026-11-28T03:00:00+05:30",
-      last_run_at: null,
-      is_running: false,
-    });
-    vi.mocked(pipelineApi.getActivePipelineRun).mockResolvedValue(null);
     vi.mocked(pipelineApi.listPipelineRuns).mockResolvedValue({
       items: [sampleRun],
       total: 1,
@@ -111,50 +101,21 @@ describe("ProcessingJobsPage", () => {
       page_size: 15,
       total_pages: 1,
     });
-    vi.mocked(pipelineApi.triggerPipelineRun).mockResolvedValue({
-      ...sampleRun,
-      id: 2,
-      status: "running",
-      current_stage: "discovering",
-    });
-    vi.mocked(pipelineApi.retryFailedPipelineRun).mockResolvedValue({
-      ...sampleRun,
-      id: 3,
-      status: "running",
-      current_stage: "evaluating",
-    });
   });
-
-  it("displays scheduler status, run history, Run Now, Retry Failed, and logs modal", async () => {
+  it("displays read-only history and recorded logs", async () => {
     const user = userEvent.setup();
     render(<ProcessingJobsPage />, { wrapper });
-
-    expect(await screen.findByText("03:00 IST")).toBeInTheDocument();
-    expect(screen.getByText("#1")).toBeInTheDocument();
-    expect(screen.getByText("1 / 2")).toBeInTheDocument();
-
-    // Open logs modal
+    expect(await screen.findByText("#1")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Run Now" }),
+    ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "View logs for run #1" }),
     );
     expect(
       await screen.findByText("Run #1 Execution Logs"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Pipeline run #1 started.")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-
-    // Trigger Retry Failed
-    await user.click(
-      screen.getByRole("button", { name: "Retry failed videos in run #1" }),
-    );
-    await waitFor(() =>
-      expect(pipelineApi.retryFailedPipelineRun).toHaveBeenCalledWith(1),
-    );
-
-    // Trigger Run Now
-    await user.click(screen.getByRole("button", { name: "Run Now" }));
-    await waitFor(() =>
-      expect(pipelineApi.triggerPipelineRun).toHaveBeenCalledWith({}),
-    );
+    expect(screen.getByText(/Pipeline run #1 started./)).toBeInTheDocument();
+    expect(screen.getByText(/Lecture 2: failed/)).toBeInTheDocument();
   });
 });
