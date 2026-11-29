@@ -31,17 +31,14 @@ export default defineConfig({
           source: JSON.stringify(
             {
               manifest_version: 3,
-              name: "Lecture frame capture POC",
-              version: "0.1.0",
+              name: "Lecture frame capture",
+              version: "0.2.0",
               minimum_chrome_version: "116",
-              permissions: [
-                "activeTab",
-                "scripting",
-                "storage",
-                "offscreen",
-                "alarms",
+              permissions: ["activeTab", "scripting", "storage", "tabs"],
+              host_permissions: [
+                `${backendOrigin.origin}/*`,
+                "https://www.youtube.com/*",
               ],
-              host_permissions: [`${backendOrigin.origin}/*`],
               background: { service_worker: "worker.js", type: "module" },
               action: { default_popup: "popup.html" },
               content_security_policy: {
@@ -60,7 +57,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: "popup.html",
-        offscreen: "offscreen.html",
         worker: "src/worker.ts",
       },
       output: {

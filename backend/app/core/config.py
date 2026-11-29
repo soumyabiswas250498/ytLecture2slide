@@ -36,17 +36,52 @@ class Settings(BaseSettings):
     pdf_generation: PdfConfig = Field(default_factory=PdfConfig)
 
     capture_enabled: bool = False
-    capture_concurrent_limit: int = Field(default=1, ge=1, le=3)
+    capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
+    capture_max_workers: int = Field(default=4, ge=1, le=4)
     capture_pairing_key: SecretStr | None = Field(default=None, min_length=32)
+    capture_admin_token: SecretStr | None = Field(default=None, min_length=32)
     capture_max_upload_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=32 * 1024 * 1024)
     capture_max_pixels: int = Field(default=1280 * 720 * 4, ge=1, le=7680 * 4320)
+    capture_interval_seconds: int = Field(default=60, ge=1, le=3600)
+    capture_timestamp_tolerance_seconds: float = Field(default=0.3, gt=0.0, le=5.0)
+    capture_heartbeat_interval_seconds: int = Field(default=10, ge=1, le=300)
+    capture_lease_timeout_seconds: int = Field(default=45, ge=5, le=600)
+    capture_max_retries: int = Field(default=3, ge=0, le=10)
+    capture_retry_base_delay_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
+    capture_retry_max_delay_seconds: float = Field(default=120.0, ge=1.0, le=3600.0)
+    capture_instruction_batch_size: int = Field(default=10, ge=1, le=200)
+    capture_min_free_disk_mb: int = Field(default=500, ge=0)
+    capture_pdf_concurrent_limit: int = Field(default=1, ge=1, le=1)
 
     @model_validator(mode="after")
     def validate_capture(self) -> "Settings":
-        if self.capture_enabled and self.capture_pairing_key is None:
-            raise ValueError(
-                "CAPTURE_PAIRING_KEY (32+ characters) is required when capture is enabled"
-            )
+        from urllib.parse import urlsplit
+
+        if self.capture_enabled:
+            if self.capture_pairing_key is None:
+                raise ValueError(
+                    "CAPTURE_PAIRING_KEY (32+ characters) is required when capture is enabled"
+                )
+            if self.capture_admin_token is None:
+                raise ValueError(
+                    "CAPTURE_ADMIN_TOKEN (32+ characters) is required when capture is enabled"
+                )
+            if (
+                self.capture_admin_token.get_secret_value()
+                == self.capture_pairing_key.get_secret_value()
+            ):
+                raise ValueError(
+                    "CAPTURE_ADMIN_TOKEN and CAPTURE_PAIRING_KEY must be distinct credentials"
+                )
+        if self.app_env == "production":
+            for origin in self.cors_origins:
+                parsed = urlsplit(origin)
+                if parsed.scheme == "http" and parsed.hostname not in {
+                    "localhost",
+                    "127.0.0.1",
+                    "::1",
+                }:
+                    raise ValueError("Remote CORS origins must use HTTPS in production")
         return self
 
     def __repr__(self) -> str:
@@ -58,9 +93,9 @@ class Settings(BaseSettings):
             f"database_path={self.database_path!r})"
         )
 
-    @field_validator("capture_pairing_key", mode="before")
+    @field_validator("capture_pairing_key", "capture_admin_token", mode="before")
     @classmethod
-    def empty_pairing_key_to_none(cls, value: object) -> object:
+    def empty_secret_to_none(cls, value: object) -> object:
         return None if value == "" else value
 
     @field_validator("default_search_keyword")

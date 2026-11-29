@@ -1,6 +1,15 @@
-"""Isolated POC tables; production video/slide records are never touched."""
+"""SQLAlchemy models for Chrome capture orchestration, workers, frames, and retries."""
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database import Base
@@ -14,10 +23,31 @@ class CaptureInstallationRecord(Base):
 
 class CaptureJobRecord(Base):
     __tablename__ = "capture_jobs"
-    __table_args__ = (UniqueConstraint("owner_id", "request_id"),)
+    __table_args__ = (
+        UniqueConstraint("owner_id", "request_id"),
+        Index("ix_capture_jobs_video_id", "video_id"),
+        Index("ix_capture_jobs_youtube_video_id", "youtube_video_id"),
+        Index("ix_capture_jobs_status", "status"),
+        Index("ix_capture_jobs_created_at", "created_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    owner_id: Mapped[str] = mapped_column(ForeignKey("capture_installations.id"))
-    request_id: Mapped[str] = mapped_column(String(36))
+    owner_id: Mapped[str | None] = mapped_column(
+        ForeignKey("capture_installations.id"), nullable=True
+    )
+    request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    video_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("videos.id", ondelete="SET NULL"), nullable=True
+    )
+    youtube_video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    assigned_installation_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("capture_installations.id"), nullable=True
+    )
+    assigned_worker_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    assignment_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     payload: Mapped[str] = mapped_column(Text)
 
 
@@ -26,3 +56,37 @@ class CaptureFrameRecord(Base):
     job_id: Mapped[str] = mapped_column(ForeignKey("capture_jobs.id"), primary_key=True)
     timestamp: Mapped[int] = mapped_column(Integer, primary_key=True)
     payload: Mapped[str] = mapped_column(Text)
+
+
+class CaptureWorkerRecord(Base):
+    __tablename__ = "capture_workers"
+    __table_args__ = (Index("ix_capture_workers_lease_expires_at", "lease_expires_at"),)
+    installation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("capture_installations.id"), primary_key=True
+    )
+    worker_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    assigned_job_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("capture_jobs.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="idle")
+    last_heartbeat_at: Mapped[float] = mapped_column(Float, nullable=False)
+    lease_expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    assignment_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class CaptureFrameRetryRecord(Base):
+    __tablename__ = "capture_frame_retries"
+    job_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("capture_jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    timestamp: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    next_retry_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    exhausted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False)

@@ -4,6 +4,45 @@ Record actual changes to ytLecture2slide here. Maintain a chronological developm
 
 ## [Unreleased]
 
+### Added / Changed / Removed — Phase 8.2C & 8.2D (2026-11-29)
+
+- **Removed IndexedDB & Extension-Side Orchestration (8.2C)**: Removed `persistence.ts`,
+  `offscreen.ts`, `offscreen.html`, `jobs.ts`, `state.ts`, `controller.ts`, `browser.ts`, and
+  `fake-indexeddb`; simplified the Chrome extension into a lightweight capture worker uploading
+  JPEG quality 85 bytes directly to `/api/v1/capture/*` with only one unacknowledged image in
+  memory per worker.
+- **Removed Legacy POC API (8.2C)**: Removed `/api/v1/capture-poc/*` endpoints, `PocCaptureJobView`,
+  `PocCaptureStatus`, `to_poc_status`/`from_poc_status`, `CaptureUpdate`, and `create`/`update`
+  compatibility methods while preserving existing credentials, jobs, screenshots, and PDFs.
+- **Secured Management Endpoints (8.2C)**: Added `CAPTURE_ADMIN_TOKEN` (distinct from
+  `CAPTURE_PAIRING_KEY` and installation worker tokens), `Origin`/`Referer` cross-origin CSRF
+  protection, production HTTPS enforcement for remote origins, and per-IP sliding-window rate
+  limiting on `POST /api/v1/capture/register`.
+- **Non-Blocking PDF Generation (8.2C)**: Moved lossless PyMuPDF generation onto a dedicated
+  single-worker `ThreadPoolExecutor` (`CAPTURE_PDF_CONCURRENT_LIMIT=1`) so `/complete` releases
+  capture workers immediately, prevents duplicate PDF generation, and automatically resumes
+  interrupted `generating_pdf` jobs on startup without recapturing frames.
+- **Four Parallel Chrome Workers & Recovery Verification (8.2D)**: Implemented 1–4 independent
+  Chrome worker tab loops (`worker-1`..`worker-4`) with background-tab `rAF` throttling
+  mitigation in `content.ts`, verified Docker backend restart and container recreation recovery
+  with active jobs, and recorded 300/500-frame PDF and 1/2/4-worker benchmarks in
+  `docs/PHASE8_2C_REPORT.md` and `docs/PHASE8_2D_REPORT.md`.
+
+### Added / Changed — Phase 8.2B (2026-11-29)
+
+- Added Alembic revision `d9e2f3a4b5c6` extending `capture_jobs` (nullable `owner_id`/`request_id`,
+  `video_id`, `youtube_video_id`, `status`, worker assignment/lease columns) and creating
+  `capture_workers` and `capture_frame_retries` while preserving and backfilling existing jobs.
+- Added backend-controlled capture orchestration under `/api/v1/capture/*`: individual and bulk
+  job queueing with exclusion/duplicate/valid-PDF checks, deterministic schedule generation,
+  atomic worker registration/claim/heartbeat/lease recovery, missing-frame detection and bounded
+  instruction batches, centralized per-timestamp exponential-backoff retries and intervention
+  classification, pause/resume/cancel/retry-frames controls, automatic lossless PDF generation on
+  completion, and startup recovery.
+- Retained `/api/v1/capture-poc/*` as a temporary compatibility adapter for the Phase 8.1A
+  extension until Phase 8.2C.
+- Recorded verification results and known limitations in `docs/PHASE8_2B_REPORT.md`.
+
 ### Removed / Changed — Phase 8.2A (2026-11-29)
 
 - Removed legacy download/FFmpeg/OpenCV image-processing services, executors, lifecycle

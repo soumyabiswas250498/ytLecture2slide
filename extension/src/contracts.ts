@@ -3,17 +3,30 @@ import { z } from "zod";
 declare global {
   const __BACKEND_ORIGIN__: string;
 }
-export const statusSchema = z.enum([
-  "ready",
+
+export const captureStatusSchema = z.enum([
+  "queued",
+  "assigned",
   "capturing",
+  "retrying",
   "paused",
   "awaiting_user_action",
+  "generating_pdf",
   "completed",
   "failed",
   "cancelled",
 ]);
-// Historical tags remain readable until all pending IndexedDB frames are recovered.
-export const strategySchema = z.enum(["canvas", "tab", "visible"]);
+export type CaptureStatus = z.infer<typeof captureStatusSchema>;
+
+export const workerStatusSchema = z.enum([
+  "idle",
+  "assigned",
+  "capturing",
+  "offline",
+  "error",
+]);
+export type WorkerStatus = z.infer<typeof workerStatusSchema>;
+
 export const geometrySchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -24,6 +37,8 @@ export const geometrySchema = z.object({
   videoWidth: z.number().positive(),
   videoHeight: z.number().positive(),
 });
+export type Geometry = z.infer<typeof geometrySchema>;
+
 export const snapshotSchema = z.object({
   videoId: z.string().regex(/^[\w-]{11}$/),
   title: z.string().min(1),
@@ -34,53 +49,93 @@ export const snapshotSchema = z.object({
   geometry: geometrySchema,
   seekMs: z.number().nonnegative(),
 });
-export const jobSchema = z.object({
+export type Snapshot = z.infer<typeof snapshotSchema>;
+
+export const configSchema = z.object({
+  token: z.string().min(32),
+  installationId: z.string().uuid(),
+});
+
+export const workerStateSchema = z.object({
+  installation_id: z.string(),
+  worker_id: z.string(),
+  assigned_job_id: z.string().nullable(),
+  status: workerStatusSchema,
+  last_heartbeat_at: z.number(),
+  lease_expires_at: z.number().nullable(),
+  assignment_generation: z.number().int().nonnegative(),
+  last_error: z.string().nullable(),
+});
+export type WorkerState = z.infer<typeof workerStateSchema>;
+
+export const workerRegistrationResponseSchema = z.object({
+  worker: workerStateSchema,
+  heartbeat_interval_seconds: z.number().int().positive(),
+  lease_timeout_seconds: z.number().int().positive(),
+});
+
+export const captureJobSchema = z.object({
   id: z.string().uuid(),
   request: z.object({
     video_id: z.string(),
     title: z.string(),
     duration: z.number(),
   }),
-  status: statusSchema,
+  status: captureStatusSchema,
   timestamps: z.array(z.number().int().nonnegative()),
   captured: z.array(z.number().int().nonnegative()),
+  missing_timestamps: z.array(z.number().int().nonnegative()),
+  progress_percent: z.number().min(0).max(100),
+  assignment_generation: z.number().int().nonnegative(),
   message: z.string().nullable(),
-  pdf_size: z.number(),
 });
-export type Job = z.infer<typeof jobSchema>;
-export type Snapshot = z.infer<typeof snapshotSchema>;
-export type Geometry = z.infer<typeof geometrySchema>;
-export type Strategy = z.infer<typeof strategySchema>;
-export const configSchema = z.object({
-  token: z.string().min(32),
-  installationId: z.string().uuid(),
+export type CaptureJob = z.infer<typeof captureJobSchema>;
+
+export const workerClaimResponseSchema = z.object({
+  assigned: z.boolean(),
+  job: captureJobSchema.nullable(),
+  assignment_generation: z.number().int().positive().nullable(),
+  lease_expires_at: z.number().nullable(),
+  missing_timestamps: z.array(z.number().int().nonnegative()),
+  reason: z.string().nullable(),
 });
-export const sessionSchema = z.object({
-  jobId: z.string().uuid(),
-  tabId: z.number().int(),
-  windowId: z.number().int(),
-  videoId: z.string(),
-  strategy: z.enum(["auto", "canvas", "tab", "visible"]),
-  status: statusSchema,
-  count: z.number(),
-  timestamp: z.number(),
-  error: z.string().nullable(),
-  generation: z.string().uuid(),
-  strategies: z.record(z.string(), z.string()).default({}),
+export type WorkerClaimResponse = z.infer<typeof workerClaimResponseSchema>;
+
+export const captureInstructionsResponseSchema = z.object({
+  job_id: z.string().uuid(),
+  worker_id: z.string(),
+  assignment_generation: z.number().int().positive(),
+  youtube_video_id: z.string(),
+  status: captureStatusSchema,
+  total_timestamps: z.number().int().nonnegative(),
+  committed_count: z.number().int().nonnegative(),
+  missing_timestamps: z.array(z.number().int().nonnegative()),
+  assigned_batch: z.array(z.number().int().nonnegative()),
+  next_retry_at: z.number().nullable(),
 });
-export type Session = z.infer<typeof sessionSchema>;
-export interface PendingFrame {
-  key: string;
-  jobId: string;
-  timestamp: number;
-  actual_time: number;
-  width: number;
-  height: number;
-  strategy: Strategy;
-  seek_ms: number;
-  capture_ms: number;
-  blob: Blob;
-}
+export type CaptureInstructionsResponse = z.infer<
+  typeof captureInstructionsResponseSchema
+>;
+
+export const workerSlotViewSchema = z.object({
+  workerId: z.string(),
+  tabId: z.number().int().nullable(),
+  jobId: z.string().nullable(),
+  videoId: z.string().nullable(),
+  status: z.string(),
+  committedCount: z.number().int().nonnegative(),
+  totalTimestamps: z.number().int().nonnegative(),
+  lastError: z.string().nullable(),
+});
+export type WorkerSlotView = z.infer<typeof workerSlotViewSchema>;
+
+export const poolStatusSchema = z.object({
+  running: z.boolean(),
+  concurrency: z.number().int().min(1).max(4),
+  workers: z.array(workerSlotViewSchema),
+});
+export type PoolStatus = z.infer<typeof poolStatusSchema>;
+
 export function lectureId(url: string): string {
   const parsed = new URL(url);
   if (
@@ -92,16 +147,17 @@ export function lectureId(url: string): string {
   }
   return parsed.searchParams.get("v")!;
 }
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
 export async function message<T>(
-  target: "worker" | "offscreen",
   action: string,
   data: object = {},
 ): Promise<T> {
   const raw: unknown = await chrome.runtime.sendMessage({
-    target,
+    target: "worker",
     action,
     ...data,
   });

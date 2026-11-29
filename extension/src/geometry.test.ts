@@ -4,7 +4,7 @@ import {
   isSafeVideoTransform,
   fitPreservesFrame,
 } from "./geometry";
-import { lectureId, sessionSchema } from "./contracts";
+import { lectureId, poolStatusSchema } from "./contracts";
 
 describe("full-frame layout", () => {
   it("accounts for letterboxing and pillarboxing", () => {
@@ -31,7 +31,7 @@ describe("capture origin boundary", () => {
   );
   it("rejects corrupted persisted state", () =>
     expect(
-      sessionSchema.safeParse({ status: "capturing", tabId: "other" }).success,
+      poolStatusSchema.safeParse({ running: "yes", concurrency: 9 }).success,
     ).toBe(false));
 });
 

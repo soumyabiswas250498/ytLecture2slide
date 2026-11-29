@@ -4,10 +4,13 @@ A self-hosted workspace for discovering educational YouTube lectures, capturing 
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
 Channels and search keywords are configurable for different examinations.
 
-Phase 8.2A removes the legacy download, FFmpeg/OpenCV processing and scheduled pipeline.
-The accepted HTMLVideoElement + Canvas capture path remains extension-controlled. Backend
-worker assignment, missing-frame recovery and parallel capture are deferred. See
-[the cleanup report](docs/PHASE8_2A_REPORT.md) for actual verification and acceptance status.
+Phase 8.2C/8.2D stabilizes backend-controlled capture orchestration and simplifies the Chrome
+extension into a lightweight 1–4 worker capture client: IndexedDB screenshot storage,
+extension-side orchestration, and `/api/v1/capture-poc/*` are removed; management endpoints
+are secured with `CAPTURE_ADMIN_TOKEN`, origin/CSRF checks, and pairing rate limiting; lossless
+PDF generation runs asynchronously without blocking worker uploads/heartbeats; and up to 4
+parallel Chrome worker tabs are supported. See [the Phase 8.2C report](docs/PHASE8_2C_REPORT.md)
+and [the Phase 8.2D report](docs/PHASE8_2D_REPORT.md).
 Older phase reports describe historical behavior and are not current operating instructions.
 
 ## Workflow
@@ -57,8 +60,9 @@ The backend API documentation is at http://127.0.0.1:8000/docs.
 
 ## Extension installation and recovery
 
-Set `CAPTURE_ENABLED=true` and a random `CAPTURE_PAIRING_KEY` of at least 32 characters
-in the backend environment, then restart it. Keep the key private. Build:
+Set `CAPTURE_ENABLED=true` and distinct random `CAPTURE_PAIRING_KEY` and
+`CAPTURE_ADMIN_TOKEN` values (at least 32 characters each) in the backend environment, then
+restart it. Keep both credentials private. Build:
 
 ```sh
 cd extension
@@ -102,8 +106,8 @@ Retired environment keys are ignored and can be removed manually from private co
 | `PDF_DIR`, `PDF_MIN_FREE_DISK_MB` | `<storage>/pdfs`, `500` for ZIP bundling |
 | `PDF_ZIP_MAX_FILES`, `PDF_ZIP_MAX_TOTAL_BYTES` | `100`, `2147483648` |
 | `PDF_GENERATION` | Typed standalone PDF options; historical persisted compression settings remain available |
-| `CAPTURE_ENABLED`, `CAPTURE_PAIRING_KEY` | `false`; private bootstrap key required when enabled |
-| `CAPTURE_CONCURRENT_LIMIT` | `1`; existing POC capacity limit, not parallel worker assignment |
+| `CAPTURE_ENABLED`, `CAPTURE_PAIRING_KEY`, `CAPTURE_ADMIN_TOKEN` | `false`; distinct 32+ char pairing key and admin token required when enabled |
+| `CAPTURE_CONCURRENT_LIMIT`, `CAPTURE_MAX_WORKERS` | `1` (configurable `1–4` after live verification), `4` |
 | `CAPTURE_MAX_UPLOAD_BYTES`, `CAPTURE_MAX_PIXELS` | `8388608`, `3686400` |
 | `VITE_API_URL`, `BACKEND_PROXY_URL` | `/api/v1`, `http://127.0.0.1:8000` |
 | `FRONTEND_PORT` | Compose loopback port `8080` |
@@ -132,9 +136,13 @@ Errors use `{"error":{"code":"...","message":"..."}}` without internal exception
 - `GET pdfs`, `GET pdfs/{id}`, `GET pdfs/{id}/preview`, `GET pdfs/{id}/download`,
   `POST pdfs/download-zip`, `DELETE pdfs/{id}`: historical library and explicit deletion.
   `GET/DELETE videos/{id}/pdf` remain for historical metadata/deletion compatibility.
-- `capture-poc/register`: bootstrap pairing. Other capture endpoints require the installation
-  token: `health`, `jobs` (GET/POST), `jobs/{uuid}` (GET/PATCH), idempotent PUT
-  `jobs/{uuid}/screenshots`, POST `complete`, GET/POST `pdf`, GET `metrics`.
+- `capture/*`: backend-controlled capture orchestration:
+  - Public/Bootstrap: `GET capture/health`, `POST capture/register` (rate-limited pairing key).
+  - Admin-authenticated (`CAPTURE_ADMIN_TOKEN` + origin/CSRF checks): `POST/GET capture/jobs`,
+    `GET capture/jobs/{uuid}`, `pause`, `resume`, `cancel`, `retry-frames`, `pdf` (POST/GET),
+    `metrics`, and `GET capture/admin/workers`.
+  - Worker-authenticated (installation Bearer token): `workers/register`, `workers`,
+    `workers/{id}/claim`, `heartbeat`, `instructions`, `screenshots`, `failures`, `complete`.
 
 Download actions, extraction/slide/crop routes, scheduling/settings, pipeline execution,
 intermediate cleanup routes and slide-based PDF generation/retry/cancel are removed.

@@ -146,9 +146,14 @@ async function seek(expectedId: string, timestamp: number) {
   if (Math.abs(video.currentTime - timestamp) > 0.05) {
     await new Promise<void>((resolve, reject) => {
       const frameIdHolder: { id?: number } = {};
+      const onSeeked = () => {
+        cleanup();
+        resolve();
+      };
       const cleanup = () => {
         clearTimeout(timer);
         video.removeEventListener("error", failed);
+        video.removeEventListener("seeked", onSeeked);
         if (frameIdHolder.id !== undefined)
           video.cancelVideoFrameCallback(frameIdHolder.id);
       };
@@ -163,36 +168,47 @@ async function seek(expectedId: string, timestamp: number) {
         );
       }, 30000);
       video.addEventListener("error", failed, { once: true });
-      frameIdHolder.id = video.requestVideoFrameCallback((_now, metadata) => {
-        cleanup();
-        if (Math.abs(metadata.mediaTime - timestamp) > 0.3)
-          reject(
-            new Error(
-              "Rendered frame is stale; resume to retry this timestamp",
-            ),
-          );
-        else resolve();
-      });
+      if (document.visibilityState === "visible") {
+        frameIdHolder.id = video.requestVideoFrameCallback((_now, metadata) => {
+          cleanup();
+          if (Math.abs(metadata.mediaTime - timestamp) > 0.3)
+            reject(
+              new Error(
+                "Rendered frame is stale; resume to retry this timestamp",
+              ),
+            );
+          else resolve();
+        });
+      } else {
+        // Background/minimized tabs throttle compositor BeginFrame so requestVideoFrameCallback
+        // may never fire; wait for decoder seeked event instead.
+        video.addEventListener("seeked", onSeeked, { once: true });
+      }
       video.currentTime = timestamp;
     });
   }
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            "Viewport rendering is suspended; activate the lecture tab and resume",
+  if (document.visibilityState === "visible") {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              "Viewport rendering is suspended; activate the lecture tab and resume",
+            ),
           ),
-        ),
-      5000,
-    );
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        clearTimeout(timer);
-        resolve();
-      }),
-    );
-  });
+        5000,
+      );
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        }),
+      );
+    });
+  } else {
+    // Background tabs throttle requestAnimationFrame; yield briefly after requestVideoFrameCallback.
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  }
   const info = snapshot(expectedId, performance.now() - started);
   if (video.seeking || !video.paused || Math.abs(info.time - timestamp) > 0.3)
     throw new Error("Video frame is not stable after seeking");

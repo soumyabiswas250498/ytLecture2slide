@@ -1,61 +1,51 @@
 import "./popup.css";
-import { api } from "./api";
-import { errorMessage, message, sessionSchema } from "./contracts";
+import { errorMessage, message, poolStatusSchema } from "./contracts";
 
 function element<T extends HTMLElement>(id: string): T {
   const result = document.getElementById(id);
   if (!result) throw new Error(`Missing UI element: ${id}`);
   return result as T;
 }
+
 async function refresh(): Promise<void> {
-  const state = sessionSchema
-    .nullable()
-    .parse(await message("worker", "state"));
-  element("status").textContent = state
-    ? `${state.status} · ${state.count} screenshots · ${state.timestamp}s`
-    : "Ready";
-  element("error").textContent = state?.error ?? "";
+  const pool = poolStatusSchema.parse(await message("status"));
+  const list = element<HTMLUListElement>("workers");
+  list.replaceChildren(
+    ...pool.workers.map((w) => {
+      const li = document.createElement("li");
+      const progress = w.totalTimestamps
+        ? `${w.committedCount}/${w.totalTimestamps}`
+        : "idle";
+      li.textContent = `${w.workerId}: ${w.status}${w.videoId ? ` · ${w.videoId} (${progress})` : ""}${w.lastError ? ` · ${w.lastError}` : ""}`;
+      return li;
+    }),
+  );
 }
-async function perform(action: string): Promise<void> {
+
+element("start").addEventListener("click", () => {
   element("error").textContent = "";
-  try {
-    if (action === "pdf") {
-      await message("worker", "pdf");
-      const session = sessionSchema.parse(await message("worker", "state"));
-      const blob = (await api(`/jobs/${session.jobId}/pdf`)) as Blob;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "lecture-capture.pdf";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } else if (action === "metrics") {
-      const data = await message("worker", "metrics");
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "capture-measurements.json";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } else
-      await message("worker", action, {
-        mode: element<HTMLSelectElement>("mode").value,
-        authorized: element<HTMLInputElement>("authorized").checked,
-      });
-    await refresh();
-  } catch (error) {
-    element("error").textContent = errorMessage(error);
-  }
-}
-for (const action of ["start", "pause", "resume", "cancel", "pdf", "metrics"])
-  element(action).addEventListener("click", () => {
-    void perform(action);
-  });
+  void message("start", {
+    authorized: element<HTMLInputElement>("authorized").checked,
+    concurrency: Number(element<HTMLSelectElement>("concurrency").value),
+  })
+    .then(refresh)
+    .catch((err) => {
+      element("error").textContent = errorMessage(err);
+    });
+});
+
+element("stop").addEventListener("click", () => {
+  element("error").textContent = "";
+  void message("stop")
+    .then(refresh)
+    .catch((err) => {
+      element("error").textContent = errorMessage(err);
+    });
+});
+
 async function pair(key: string): Promise<void> {
   try {
-    await message("worker", "pair", { key });
+    await message("pair", { key });
     element<HTMLInputElement>("key").value = "";
     element<HTMLInputElement>("key-file").value = "";
     element("connection").textContent = "Backend connected";
@@ -64,10 +54,12 @@ async function pair(key: string): Promise<void> {
     element("error").textContent = errorMessage(error);
   }
 }
+
 element("pair").addEventListener("submit", (event) => {
   event.preventDefault();
   void pair(element<HTMLInputElement>("key").value);
 });
+
 element("key-file").addEventListener("change", () => {
   const file = element<HTMLInputElement>("key-file").files?.[0];
   if (!file) return;
@@ -82,7 +74,8 @@ element("key-file").addEventListener("change", () => {
       element("error").textContent = errorMessage(error);
     });
 });
-void message("worker", "health")
+
+void message("health")
   .then(() => {
     element("connection").textContent = "Backend connected";
     element("pair").hidden = true;
@@ -90,12 +83,15 @@ void message("worker", "health")
   .catch(() => {
     element("connection").textContent = "Backend disconnected — connect below";
   });
+
 void refresh().catch((error) => {
   element("error").textContent = errorMessage(error);
 });
+
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.session)
+  if (changes.poolStatus) {
     void refresh().catch((error) => {
       element("error").textContent = errorMessage(error);
     });
+  }
 });

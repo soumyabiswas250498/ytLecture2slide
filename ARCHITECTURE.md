@@ -1,7 +1,7 @@
 # Architecture — ytLecture2slide
 
-Current architecture after Phase 8.2A. Earlier design/implementation evidence is preserved in
-`docs/PHASE1_REPORT.md` through `docs/PHASE8_REPORT.md` and the Chrome POC report.
+Current architecture after Phase 8.2C/8.2D. Earlier design/implementation evidence is preserved
+in `docs/PHASE1_REPORT.md` through `docs/PHASE8_2B_REPORT.md` and the Chrome POC report.
 
 The application remains a modular monolith: React dashboard, FastAPI backend and SQLite.
 A separate regular-Chrome Manifest V3 extension captures lectures. No scheduler, download
@@ -13,11 +13,10 @@ flowchart LR
     API --> Channels[Channel and discovery services]
     Channels --> YouTube[YouTube Data API]
     API --> Library[Historical PDF Library]
-    Extension[Chrome Canvas capture] --> Outbox[IndexedDB outbox]
-    Outbox --> Capture[Authenticated capture API]
+    Extension[Chrome 1-4 worker tabs] --> Capture[Authenticated capture API]
     Capture --> Service[CaptureService]
     Service --> JPEG[Atomic JPEG storage]
-    Service --> PDF[PyMuPDF generation and validation]
+    Service --> PDF[Async PyMuPDF executor concurrency=1]
     PDF --> Published[Capture PDFs]
     API --> History[Read-only processing history]
     Channels --> DB[(SQLite)]
@@ -43,21 +42,19 @@ flowchart LR
 ## Capture and storage
 
 Content scripts inspect the authorized watch page and its HTMLVideoElement, perform paused
-seeks and readiness checks, then draw native frames into Canvas and encode JPEG once at 0.85.
-The worker authenticates backend calls. An offscreen document runs the current single capture
-loop and persists frames in IndexedDB before upload. Successful acknowledgement deletes only
-that extension outbox entry; committed backend screenshots remain. Explicit Resume drains
-pending images before continuing. Stale frames and access failures pause for human action.
-Only Canvas executes; no tab stream, visible-tab call, strategy selection or fallback remains.
-Historical strategy tags in stored sessions/frames remain readable to recover pending data;
-resumed capture is explicitly Canvas. Keep installation IDs, storage keys and backend contracts.
+seeks and readiness checks (adapting background-tab `requestAnimationFrame` throttling), then
+draw native frames into Canvas and encode JPEG once at 0.85. Up to 4 independent worker tabs
+claim queued jobs, upload each JPEG directly, wait for backend acknowledgment, and release
+the image from memory without IndexedDB or offscreen documents. Stale frames and access
+failures are reported to the backend for centralized retry or user intervention.
 
-Capture jobs have installation ownership and unique timestamp records. SQLite transactions
-serialize mutation and protect idempotency. Capture capacity remains configured by the existing
-POC limit; it is not a worker lease. Captures live under `STORAGE_DIR/chrome-capture-poc`.
-The capture PDF generator uses the exact ordered JPEGs, independent of removed slide services.
-PDF validation checks page count and embedded dimensions before atomic publication. The existing
-POC PDF transaction can still delay other capture writes; redesign is deferred.
+Capture jobs have backend ownership, unique timestamp records, and renewable worker leases.
+SQLite `BEGIN IMMEDIATE` transactions serialize short metadata writes while non-blocking
+PyMuPDF generation runs on a dedicated single-worker `ThreadPoolExecutor` without holding DB
+write transactions. Interrupted `generating_pdf` jobs recover automatically on startup if all
+frames are valid. Captures live under `STORAGE_DIR/chrome-capture-poc`. Management endpoints
+require `CAPTURE_ADMIN_TOKEN`, origin/CSRF validation, and HTTPS for remote production origins,
+while `/api/v1/capture/register` enforces pairing rate limiting.
 
 Historical PDFs use `PDF_DIR`. Their library/preview/download/ZIP paths remain bounded to this
 root and preserve saved metadata even after channel deletion. Capture PDFs remain owned by the
@@ -67,13 +64,10 @@ descriptor-based storage cleanup utility remains independently testable and unre
 
 ## Database compatibility
 
-Alembic history is unchanged; the current head is `c8a1b2c3d4e5`. No schema deletion or new
-revision is needed. Retain channels/videos/app_settings, capture installations/jobs/frames,
-PDF generations, extraction and slide records, channel board profiles and historical run/video
-records. Their columns, indexes and foreign keys remain for history and migration compatibility;
-PDF `source_slide_generation` references are preserved. Old persistent pipeline settings are
-inert data, without a read/write scheduling API. A pre-existing APScheduler table may remain
-in an older database but is never loaded or executed.
+Alembic head is `d9e2f3a4b5c6` (`capture_orchestration`, extending `capture_jobs` with
+orchestration/lease columns and adding `capture_workers` and `capture_frame_retries`). All
+historical tables, columns, indexes and foreign keys remain intact for history and migration
+compatibility; existing `capture_jobs` rows are preserved and backfilled during upgrade.
 
 Online migration checks compare current and expected revisions. Before changing an existing
 database, SQLite's online backup API includes committed WAL data, validates integrity and
@@ -93,13 +87,11 @@ contracts/configuration), SQLAlchemy/Alembic (persistence/migrations), tzdata (I
 python-multipart (CSV uploads), httpx/isodate (YouTube HTTP/durations), PyMuPDF (JPEG/PDF work).
 Dev dependencies: Pytest, Ruff, mypy and httpx2 (Starlette TestClient/capture response types).
 Frontend runtime dependencies remain used by retained React/UI/query/router/schema/style code.
-Extension runtime Zod validates messages/API/storage; its dev tools and fake-indexeddb support
-packaging, strict checks and durable-outbox tests. No new dependency is introduced.
+Extension runtime Zod validates messages/API/storage; its dev tools support packaging and
+strict checks (`fake-indexeddb` and offscreen processing removed). No new dependency is added.
 
 ## Decisions and deferred work
 
 Remove executable legacy code while preserving historical schema and records. Keep a read-only
-history page and existing capture/API behavior throughout cleanup. Do not add compatibility
-executors or a replacement pipeline. IndexedDB, offscreen orchestration and its watchdog remain
-because backend-controlled missing-frame recovery is not yet operational. Four workers, leases,
-assignment, discovery optimization and final dashboard redesign need a later approved phase.
+history page and existing historical PDF Library intact. Phase 8.2E dashboard redesign and
+PDF Library integration for capture PDFs remain deferred.

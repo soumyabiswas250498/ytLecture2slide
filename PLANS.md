@@ -1,6 +1,33 @@
 # Development plan — ytLecture2slide
 
-## Current phase — 8.2A (2026-11-29)
+## Current phase — 8.2C & 8.2D (2026-11-29)
+
+Phase 8.2C (IndexedDB removal, extension simplification, legacy `/api/v1/capture-poc/*`
+removal, management endpoint security, and non-blocking PDF generation) and Phase 8.2D
+(4-worker Chrome extension pool, Docker restart/recreation recovery, and 1/2/4-worker
+benchmarks) are implemented and verified within documented limits on
+`feature/chrome-extension-capture`. See [the Phase 8.2C report](docs/PHASE8_2C_REPORT.md) and
+[the Phase 8.2D report](docs/PHASE8_2D_REPORT.md) for actual checks, benchmarks, and remaining
+live-YouTube verification items. Stop here for user acceptance.
+
+Next phase requires explicit approval: Phase 8.2E dashboard redesign and PDF Library
+integration.
+
+## Previous phase — 8.2B (2026-11-29)
+
+Backend-controlled capture job orchestration implemented and verified on
+`feature/chrome-extension-capture`: persistent SQLite queue (`capture_jobs`), deterministic
+timestamp schedules, worker registration and renewable leases (`capture_workers`),
+backend-controlled missing-frame detection and bounded instruction batches, centralized
+per-timestamp retries (`capture_frame_retries`), automatic lossless PyMuPDF generation on
+completion, startup recovery, and temporary `/api/v1/capture-poc/*` compatibility for the
+Phase 8.1A extension. See [the Phase 8.2B report](docs/PHASE8_2B_REPORT.md) for actual checks
+and acceptance status. Stop here for user acceptance.
+
+Next phases require explicit approval: Phase 8.2C extension simplification, Phase 8.2D parallel
+browser worker validation, and Phase 8.2E PDF Library integration and dashboard/cleanup.
+
+## Previous phase — 8.2A (2026-11-29)
 
 The user accepted the Chrome Canvas POC and authorized legacy cleanup. Download, FFmpeg,
 OpenCV smartboard processing and scheduling phases below are historical and retired.

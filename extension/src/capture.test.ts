@@ -1,24 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureFrame } from "./capture";
-import type { Session, Snapshot } from "./contracts";
+import type { Snapshot } from "./contracts";
 
 const sendMessage = vi.fn();
-const session: Session = {
-  jobId: crypto.randomUUID(),
-  tabId: 1,
-  windowId: 1,
-  videoId: "KJ0OdCpIcZ4",
-  strategy: "canvas",
-  status: "capturing",
-  count: 0,
-  timestamp: 0,
-  error: null,
-  generation: crypto.randomUUID(),
-  strategies: {},
-};
+const VIDEO_ID = "KJ0OdCpIcZ4";
+
 function snapshot(height = 720): Snapshot {
   return {
-    videoId: session.videoId,
+    videoId: VIDEO_ID,
     title: "Lecture",
     duration: 121,
     time: 60,
@@ -37,13 +26,15 @@ function snapshot(height = 720): Snapshot {
     },
   };
 }
+
 beforeEach(() => {
   sendMessage.mockReset();
-  vi.stubGlobal("chrome", { runtime: { sendMessage } });
+  vi.stubGlobal("chrome", { tabs: { sendMessage } });
 });
-describe("Canvas screenshot boundary", () => {
+
+describe("Canvas screenshot boundary (no IndexedDB)", () => {
   it.each([360, 480, 720])(
-    "keeps native %ip frame bytes for durable upload",
+    "captures native %ip JPEG bytes directly in memory",
     async (height) => {
       const info = snapshot(height);
       sendMessage
@@ -57,25 +48,24 @@ describe("Canvas screenshot boundary", () => {
           },
         })
         .mockResolvedValueOnce({ ok: true, data: info });
-      const frame = await captureFrame(session, info, 60);
+      const frame = await captureFrame(1, VIDEO_ID, info, 60);
       expect(frame.width).toBe(info.geometry.videoWidth);
       expect(frame.height).toBe(height);
-      expect(frame.strategy).toBe("canvas");
-      expect([...new Uint8Array(await frame.blob.arrayBuffer())]).toEqual([
-        1, 2, 3,
-      ]);
+      expect([...frame.bytes]).toEqual([1, 2, 3]);
     },
   );
+
   it("surfaces Canvas security failures without acquiring another capture surface", async () => {
     sendMessage.mockResolvedValueOnce({
       ok: false,
       error: "Canvas is tainted",
     });
-    await expect(captureFrame(session, snapshot(), 60)).rejects.toThrow(
+    await expect(captureFrame(1, VIDEO_ID, snapshot(), 60)).rejects.toThrow(
       "tainted",
     );
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
+
   it.each([{ time: 61 }, { paused: false }, { seeking: true }])(
     "rejects a frame changed during capture: %o",
     async (patch) => {
@@ -91,7 +81,7 @@ describe("Canvas screenshot boundary", () => {
           },
         })
         .mockResolvedValueOnce({ ok: true, data: { ...info, ...patch } });
-      await expect(captureFrame(session, info, 60)).rejects.toThrow(
+      await expect(captureFrame(1, VIDEO_ID, info, 60)).rejects.toThrow(
         "changed during capture",
       );
     },

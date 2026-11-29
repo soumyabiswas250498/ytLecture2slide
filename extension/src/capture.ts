@@ -1,25 +1,19 @@
 import { z } from "zod";
-import {
-  type PendingFrame,
-  type Session,
-  type Snapshot,
-  message,
-  snapshotSchema,
-} from "./contracts";
-function dataUrlBlob(value: string): Blob {
+import { snapshotSchema, type Snapshot } from "./contracts";
+
+function dataUrlToBytes(value: string): Uint8Array {
   const [header, encoded] = value.split(",", 2);
   if (
-    !/^data:image\/(jpeg|png);base64$/.test(header) ||
+    header !== "data:image/jpeg;base64" ||
     !encoded ||
     encoded.length > 32 * 1024 * 1024
-  )
+  ) {
     throw new Error("Invalid or oversized capture data");
+  }
   const binary = atob(encoded);
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return new Blob([bytes], {
-    type: header.includes("jpeg") ? "image/jpeg" : "image/png",
-  });
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
+
 const canvasSchema = z.object({
   dataUrl: z.string().startsWith("data:image/jpeg;base64,"),
   width: z.number().positive(),
@@ -27,39 +21,66 @@ const canvasSchema = z.object({
   snapshot: snapshotSchema,
 });
 
+export interface CapturedFrame {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  actualTime: number;
+  seekMs: number;
+  captureMs: number;
+}
+
+export async function tabCommand(
+  tabId: number,
+  videoId: string,
+  action: "inspect" | "seek" | "canvas" | "restore",
+  timestamp?: number,
+): Promise<unknown> {
+  const raw: unknown = await chrome.tabs.sendMessage(tabId, {
+    action,
+    videoId,
+    timestamp,
+  });
+  const result = z
+    .object({
+      ok: z.boolean(),
+      error: z.string().optional(),
+      data: z.unknown().optional(),
+    })
+    .parse(raw);
+  if (!result.ok) {
+    throw new Error(result.error ?? "Lecture access check failed");
+  }
+  return result.data;
+}
+
 export async function captureFrame(
-  session: Session,
+  tabId: number,
+  videoId: string,
   info: Snapshot,
   timestamp: number,
-): Promise<PendingFrame> {
+): Promise<CapturedFrame> {
   const started = performance.now();
   const raw = canvasSchema.parse(
-    await message("worker", "content", {
-      session,
-      command: "canvas",
-      timestamp,
-    }),
+    await tabCommand(tabId, videoId, "canvas", timestamp),
   );
   const after = snapshotSchema.parse(
-    await message("worker", "content", { session, command: "inspect" }),
+    await tabCommand(tabId, videoId, "inspect"),
   );
   if (
     !after.paused ||
     after.seeking ||
     Math.abs(after.time - timestamp) > 0.3 ||
     JSON.stringify(after.geometry) !== JSON.stringify(info.geometry)
-  )
+  ) {
     throw new Error("Video or player geometry changed during capture");
+  }
   return {
-    key: `${session.jobId}:${timestamp}`,
-    jobId: session.jobId,
-    timestamp,
-    actual_time: after.time,
+    bytes: dataUrlToBytes(raw.dataUrl),
     width: raw.width,
     height: raw.height,
-    blob: dataUrlBlob(raw.dataUrl),
-    strategy: "canvas",
-    seek_ms: info.seekMs,
-    capture_ms: performance.now() - started,
+    actualTime: after.time,
+    seekMs: info.seekMs,
+    captureMs: performance.now() - started,
   };
 }

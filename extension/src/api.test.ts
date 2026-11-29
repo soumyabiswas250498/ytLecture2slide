@@ -23,13 +23,13 @@ afterEach(() => {
 describe("backend boundary", () => {
   it("sends bearer auth, omits browser credentials and rejects redirects", async () => {
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ status: "connected" }), {
+      new Response(JSON.stringify({ status: "ready" }), {
         headers: { "Content-Type": "application/json" },
       }),
     );
     await api("/health");
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/capture-poc/health"),
+      expect.stringContaining("/api/v1/capture/health"),
       expect.objectContaining({
         headers: { Authorization: `Bearer ${"a".repeat(43)}` },
         credentials: "omit",

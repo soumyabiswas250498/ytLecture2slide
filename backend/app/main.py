@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect
 
 from app.api.capture import router as capture_router
 from app.api.channels import router as channels_router
@@ -44,23 +45,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.engine = engine
             app.state.sessions = sessions
             app.state.storage = storage
-            app.state.capture_service = CaptureService(
-                CaptureRepository(sessions), config, PyMuPdfGenerator()
-            )
+            video_repo = VideoRepository(sessions)
             app.state.exclusion_service = VideoExclusionService(
                 settings_repo=SettingsRepository(sessions),
-                video_repo=VideoRepository(sessions),
+                video_repo=video_repo,
                 lock=threading.RLock(),
             )
             app.state.pdf_service = PdfService(
-                videos=VideoRepository(sessions),
+                videos=video_repo,
                 repository=PdfRepository(sessions),
                 settings=config,
                 media_lock=threading.RLock(),
             )
+            app.state.capture_service = CaptureService(
+                CaptureRepository(sessions),
+                config,
+                PyMuPdfGenerator(),
+                videos=video_repo,
+                pdfs=PdfRepository(sessions),
+                exclusion=app.state.exclusion_service,
+            )
+            if inspect(engine).has_table("capture_jobs") and inspect(engine).has_table(
+                "capture_workers"
+            ):
+                app.state.capture_service.recover_on_startup()
             logging.getLogger("app").info("Application started")
             yield
         finally:
+            if hasattr(app.state, "capture_service"):
+                app.state.capture_service.shutdown()
             engine.dispose()
             logging.getLogger("app").info("Database connections closed")
 

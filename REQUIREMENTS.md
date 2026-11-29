@@ -1,8 +1,9 @@
 # Requirements — ytLecture2slide
 
-Current approved scope: Phase 8.2A cleanup following user acceptance of the Chrome Canvas
-proof of concept. This supersedes retired download/image-processing/scheduling requirements.
-AGENTS.md governs engineering. Historical evidence remains in the phase reports.
+Current approved scope: Phase 8.2C/8.2D stabilization — lightweight 1–4 worker Chrome extension
+without IndexedDB or legacy `/api/v1/capture-poc/*`, secured management endpoints, and
+non-blocking PDF generation. This supersedes retired download/image-processing/scheduling
+requirements. AGENTS.md governs engineering. Historical evidence remains in the phase reports.
 
 | ID | Current requirement |
 | --- | --- |
@@ -11,8 +12,8 @@ AGENTS.md governs engineering. Historical evidence remains in the phase reports.
 | FR-03 | Persist video metadata and Unicode exclusion rules; reevaluate title eligibility without deleting history. |
 | FR-04 | Capture authorized lectures in regular Chrome using HTMLVideoElement + Canvas only; no full media download or server browser acquisition. |
 | FR-05 | Pause and randomly seek; verify frame readiness, timestamp and full-frame dimensions; accept native 360p/480p/720p and encode JPEG quality 85 without upscaling. Full mode uses 60-second intervals. |
-| FR-06 | Preserve installation authentication, pairing, ownership, durable pending screenshots, timestamp completeness, idempotent uploads and recoverable state. Pause/resume/cancel remain extension-controlled with explicit intervention when needed. |
-| FR-07 | Generate and validate image PDFs locally using PyMuPDF, preserve chronology, source identification and JPEG bytes; publish atomically only after validation. |
+| FR-06 | Preserve installation authentication, pairing, ownership, backend-controlled missing-frame recovery, idempotent uploads and recoverable state. Management operations require `CAPTURE_ADMIN_TOKEN`. |
+| FR-07 | Generate and validate image PDFs asynchronously (concurrency 1) using PyMuPDF without blocking worker uploads/heartbeats; preserve chronology, source identification and JPEG bytes; publish atomically only after validation. |
 | FR-08 | Preserve existing PDF Library metadata, preview, downloads, selected ZIPs and historical slide-generation references. Capture PDFs remain in the authenticated existing capture API. |
 | FR-09 | Preserve dashboard/sidebar, Channels, Videos, Processing Jobs, PDF Library, Settings, compact tables and shared accessible UI. Jobs shows read-only historical runs; current capture control stays in the extension. |
 | FR-10 | Preserve user configuration, credentials, source videos, frames, slides, captures, PDFs and recoverable intermediates. Physical historical-media deletion needs separate approval. |
@@ -33,6 +34,5 @@ Acceptance includes retained capture/upload/PDF behavior, historical data and PD
 clean builds/startup/Docker deployment, regression checks and honest recorded limitations.
 Mocked tests alone do not certify a live authorized-lecture run.
 
-Deferred: four capture workers, leases, backend assignment, backend-controlled missing-frame
-recovery, IndexedDB removal, discovery optimization and final dashboard redesign. Do not begin
-a later phase without explicit user approval.
+Deferred: Phase 8.2E dashboard redesign, PDF Library integration for capture PDFs, and discovery
+optimization. Do not begin a later phase without explicit user approval.
