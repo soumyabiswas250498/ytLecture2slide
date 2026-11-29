@@ -1,3 +1,11 @@
+import { getAdminSession } from "@/services/extensions";
+import { queueCaptures, listCaptureJobs } from "@/services/capture";
+vi.mock("@/services/extensions");
+vi.mock("@/services/capture", async (original) => ({
+  ...(await original<typeof import("@/services/capture")>()),
+  queueCaptures: vi.fn(),
+  listCaptureJobs: vi.fn(),
+}));
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -118,6 +126,15 @@ const discoveryResult: videosService.DiscoveryRun = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getAdminSession).mockResolvedValue({ authenticated: true });
+  vi.mocked(listCaptureJobs).mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 100,
+    total_pages: 1,
+  });
+  vi.mocked(queueCaptures).mockResolvedValue({ created: [], skipped: [] });
   vi.mocked(channelsService.listChannels).mockResolvedValue(emptyChannels);
 });
 
@@ -155,7 +172,9 @@ describe("VideosPage", () => {
     await waitFor(() => expect(screen.getByText("42")).toBeInTheDocument());
     expect(screen.getByText("38")).toBeInTheDocument();
     expect(screen.getByText("4")).toBeInTheDocument();
-    expect(screen.getByText("10")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Pending", { exact: true }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders excluded metadata, watch link and eligibility filter", async () => {
@@ -374,5 +393,56 @@ describe("VideosPage", () => {
     expect(await screen.findByText("BSSEI Competitive")).toBeInTheDocument();
     expect(screen.getByText("Unknown Channel")).toBeInTheDocument();
     expect(screen.queryByText("Deleted channel")).not.toBeInTheDocument();
+  });
+  it("recaptures selected lectures only after explicit confirmation", async () => {
+    vi.mocked(videosService.listVideos).mockResolvedValue(videoList);
+    render(<VideosPage />, { wrapper });
+    const all = await screen.findByRole("checkbox", {
+      name: "Select all eligible videos on page",
+    });
+    await waitFor(() => expect(all).toBeEnabled());
+    await userEvent.click(all);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Recapture selected" }),
+    );
+    expect(queueCaptures).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Queue new captures" }),
+    );
+    await waitFor(() =>
+      expect(queueCaptures).toHaveBeenCalledWith([sampleVideo.id], true),
+    );
+  });
+
+  it("selects eligible rows and queues only selected video IDs", async () => {
+    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
+    vi.mocked(videosService.listVideos).mockResolvedValue({
+      ...videoList,
+      items: [
+        sampleVideo,
+        {
+          ...sampleVideo,
+          id: 2,
+          title: "Excluded lecture",
+          is_excluded: true,
+          excluded_keywords: ["Excluded"],
+        },
+      ],
+    });
+    render(<VideosPage />, { wrapper });
+    const all = await screen.findByRole("checkbox", {
+      name: "Select all eligible videos on page",
+    });
+    await waitFor(() => expect(all).toBeEnabled());
+    expect(
+      screen.getByRole("checkbox", { name: "Select Excluded lecture" }),
+    ).toBeDisabled();
+    await userEvent.click(all);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Queue selected" }),
+    );
+    await waitFor(() =>
+      expect(queueCaptures).toHaveBeenCalledWith([sampleVideo.id]),
+    );
   });
 });

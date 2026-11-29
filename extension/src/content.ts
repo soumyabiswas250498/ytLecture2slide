@@ -1,11 +1,40 @@
-import { MAX_CAPTURE_HEIGHT } from "./resolution";
 import { z } from "zod";
+import { seekDecodedFrame } from "./decoded-frame";
 import { errorMessage, lectureId, snapshotSchema } from "./contracts";
 import {
   fitPreservesFrame,
   isSafeVideoTransform,
   objectFitFrame,
 } from "./geometry";
+import {
+  assertPreparedResolution,
+  parseQualityLabel,
+  selectTargetQualityHeight,
+  type TargetQualityHeight,
+} from "./resolution";
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+class NonRetryablePreparationError extends Error {}
+
+function assertNoBlockers(expectedId: string): void {
+  if (lectureId(location.href) !== expectedId) {
+    throw new NonRetryablePreparationError(
+      "Lecture changed. Open the intended video and explicitly resume.",
+    );
+  }
+  if (
+    displayed(
+      'input[type="password"], ytd-consent-bump-v2-lightbox, tp-yt-paper-dialog, .ytp-error, #error-screen',
+    ) ||
+    document.querySelector(".ad-showing, .ad-interrupting")
+  ) {
+    throw new NonRetryablePreparationError(
+      "Advertisement, access restriction or dialog detected. Resolve it manually in the lecture tab.",
+    );
+  }
+}
 
 function displayed(selector: string): boolean {
   return [...document.querySelectorAll<HTMLElement>(selector)].some(
@@ -20,33 +49,25 @@ function displayed(selector: string): boolean {
   );
 }
 function checkedVideo(expectedId: string): HTMLVideoElement {
-  if (lectureId(location.href) !== expectedId)
-    throw new Error(
-      "Lecture changed. Open the intended video and explicitly resume.",
-    );
-  if (
-    displayed(
-      'input[type="password"], ytd-consent-bump-v2-lightbox, tp-yt-paper-dialog, .ytp-error, #error-screen',
-    ) ||
-    document.querySelector(".ad-showing, .ad-interrupting")
-  ) {
-    throw new Error(
-      "Advertisement, access restriction or dialog detected. Resolve it manually in the lecture tab.",
-    );
-  }
+  assertNoBlockers(expectedId);
   const video = document.querySelector<HTMLVideoElement>(
     "video.html5-main-video",
   );
-  if (
-    !video ||
-    video.mediaKeys ||
-    !Number.isFinite(video.duration) ||
-    video.duration <= 0 ||
-    video.readyState < 2
-  ) {
-    throw new Error(
-      "A permitted, buffered, unprotected lecture video is required",
-    );
+  if (video && !video.muted) {
+    video.muted = true;
+  }
+  if (video && video.readyState === 0 && video.paused) {
+    // Background tabs may defer MSE manifest/segment loading until playback is requested.
+    void video.play().catch(() => undefined);
+  }
+  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
+    throw new Error("Lecture video player is not ready");
+  }
+  if (video.mediaKeys) {
+    throw new Error("Protected DRM video cannot be captured");
+  }
+  if (video.readyState < 2) {
+    throw new Error("Video is still buffering at requested timestamp");
   }
   return video;
 }
@@ -143,81 +164,297 @@ async function seek(expectedId: string, timestamp: number) {
     behavior: "instant",
   });
   const started = performance.now();
-  if (Math.abs(video.currentTime - timestamp) > 0.05) {
-    await new Promise<void>((resolve, reject) => {
-      const frameIdHolder: { id?: number } = {};
-      const onSeeked = () => {
-        cleanup();
-        resolve();
-      };
-      const cleanup = () => {
-        clearTimeout(timer);
-        video.removeEventListener("error", failed);
-        video.removeEventListener("seeked", onSeeked);
-        if (frameIdHolder.id !== undefined)
-          video.cancelVideoFrameCallback(frameIdHolder.id);
-      };
-      const failed = () => {
-        cleanup();
-        reject(new Error("Video failed while seeking"));
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(
-          new Error("Frame rendering timed out. Check buffering and resume."),
-        );
-      }, 30000);
-      video.addEventListener("error", failed, { once: true });
-      if (document.visibilityState === "visible") {
-        frameIdHolder.id = video.requestVideoFrameCallback((_now, metadata) => {
-          cleanup();
-          if (Math.abs(metadata.mediaTime - timestamp) > 0.3)
-            reject(
-              new Error(
-                "Rendered frame is stale; resume to retry this timestamp",
-              ),
-            );
-          else resolve();
-        });
-      } else {
-        // Background/minimized tabs throttle compositor BeginFrame so requestVideoFrameCallback
-        // may never fire; wait for decoder seeked event instead.
-        video.addEventListener("seeked", onSeeked, { once: true });
-      }
-      video.currentTime = timestamp;
-    });
-  }
-  if (document.visibilityState === "visible") {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () =>
-          reject(
-            new Error(
-              "Viewport rendering is suspended; activate the lecture tab and resume",
-            ),
-          ),
-        5000,
-      );
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          clearTimeout(timer);
-          resolve();
-        }),
-      );
-    });
-  } else {
-    // Background tabs throttle requestAnimationFrame; yield briefly after requestVideoFrameCallback.
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
-  }
+  await seekDecodedFrame(video, timestamp);
   const info = snapshot(expectedId, performance.now() - started);
   if (video.seeking || !video.paused || Math.abs(info.time - timestamp) > 0.3)
     throw new Error("Video frame is not stable after seeking");
   return info;
 }
+async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs: number,
+  intervalMs = 100,
+): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    if (predicate()) return true;
+    await sleep(intervalMs);
+  }
+  return predicate();
+}
+
+function hasSeekableRange(video: HTMLVideoElement): boolean {
+  return Array.from(
+    { length: video.seekable.length },
+    (_, i) => video.seekable.end(i) > video.seekable.start(i),
+  ).some(Boolean);
+}
+
+async function waitForPlayerInitialized(
+  expectedId: string,
+): Promise<HTMLVideoElement> {
+  const deadline = performance.now() + 30000;
+  while (performance.now() < deadline) {
+    assertNoBlockers(expectedId);
+    const video = document.querySelector<HTMLVideoElement>(
+      "video.html5-main-video",
+    );
+    if (video) {
+      // Mute immediately before any playback or quality transition occurs.
+      if (!video.muted) video.muted = true;
+      if (video.mediaKeys) {
+        throw new NonRetryablePreparationError(
+          "Protected DRM video cannot be captured",
+        );
+      }
+      if (video.readyState === 0 && video.paused) {
+        // Background tabs may defer MSE manifest/segment loading until playback is requested.
+        void video.play().catch(() => undefined);
+      }
+      if (
+        Number.isFinite(video.duration) &&
+        video.duration > 0 &&
+        document.querySelector(".ytp-settings-button") !== null
+      ) {
+        return video;
+      }
+    }
+    await sleep(250);
+  }
+  throw new Error("Lecture video player is not ready");
+}
+
+function getQualityMenuItems(settingsMenu: HTMLElement): HTMLElement[] {
+  const qualityMenu =
+    settingsMenu.querySelector<HTMLElement>(".ytp-quality-menu");
+  const scope = qualityMenu ?? settingsMenu;
+  return [
+    ...scope.querySelectorAll<HTMLElement>(".ytp-panel-menu .ytp-menuitem"),
+  ];
+}
+
+function isQualitySubmenuOpen(settingsMenu: HTMLElement): boolean {
+  if (settingsMenu.querySelector(".ytp-quality-menu")) return true;
+  const title = settingsMenu
+    .querySelector<HTMLElement>(".ytp-panel-title")
+    ?.textContent?.trim();
+  if (title && /quality/i.test(title)) return true;
+  return getQualityMenuItems(settingsMenu).some((item) => {
+    const label =
+      item.querySelector<HTMLElement>(".ytp-menuitem-label")?.textContent ?? "";
+    return parseQualityLabel(label) !== null;
+  });
+}
+
+async function applyPlayerQualityOnce(
+  expectedId: string,
+): Promise<TargetQualityHeight> {
+  assertNoBlockers(expectedId);
+  const playerRoot =
+    document.querySelector("#movie_player, .html5-video-player") ?? document;
+  const settingsButton = playerRoot.querySelector<HTMLElement>(
+    ".ytp-settings-button",
+  );
+  if (!settingsButton) {
+    throw new Error("YouTube player settings button not found");
+  }
+  const settingsMenu =
+    playerRoot.querySelector<HTMLElement>(".ytp-settings-menu");
+  const isMenuVisible = () =>
+    settingsMenu !== null && getComputedStyle(settingsMenu).display !== "none";
+  const closeMenu = async () => {
+    if (isMenuVisible()) {
+      settingsButton.click();
+      await sleep(50);
+    }
+  };
+
+  if (!isMenuVisible()) {
+    settingsButton.click();
+    const opened = await waitForCondition(
+      () =>
+        isMenuVisible() &&
+        (settingsMenu?.querySelectorAll(".ytp-menuitem").length ?? 0) > 0,
+      1500,
+      50,
+    );
+    if (!opened || !settingsMenu) {
+      await closeMenu();
+      throw new Error("YouTube player settings menu did not open");
+    }
+  }
+  if (!settingsMenu) {
+    throw new Error("YouTube player settings menu not found");
+  }
+
+  if (!isQualitySubmenuOpen(settingsMenu)) {
+    const qualityRow = [
+      ...settingsMenu.querySelectorAll<HTMLElement>(
+        ".ytp-panel-menu .ytp-menuitem",
+      ),
+    ].find((item) => {
+      const label = (
+        item.querySelector<HTMLElement>(".ytp-menuitem-label")?.textContent ??
+        ""
+      ).trim();
+      if (/^quality$/i.test(label)) return true;
+      const content = (
+        item.querySelector<HTMLElement>(".ytp-menuitem-content")?.textContent ??
+        ""
+      ).trim();
+      return /^(?:auto\b|\d{3,4}p)/i.test(content);
+    });
+    if (!qualityRow) {
+      await closeMenu();
+      throw new Error("YouTube quality menu item not found");
+    }
+    qualityRow.click();
+    const submenuOpened = await waitForCondition(
+      () => isQualitySubmenuOpen(settingsMenu),
+      1500,
+      50,
+    );
+    if (!submenuOpened) {
+      await closeMenu();
+      throw new Error("YouTube quality submenu did not open");
+    }
+  }
+
+  const manualOptions = getQualityMenuItems(settingsMenu)
+    .map((item) => {
+      const label =
+        item.querySelector<HTMLElement>(".ytp-menuitem-label")?.textContent ??
+        item.textContent ??
+        "";
+      return {
+        item,
+        disabled: item.getAttribute("aria-disabled") === "true",
+        parsed: parseQualityLabel(label),
+      };
+    })
+    .filter(
+      (
+        entry,
+      ): entry is {
+        item: HTMLElement;
+        disabled: boolean;
+        parsed: { height: number; isAuto: boolean };
+      } => !entry.disabled && entry.parsed !== null && !entry.parsed.isAuto,
+    );
+
+  const targetHeight = selectTargetQualityHeight(
+    manualOptions.map((entry) => entry.parsed.height),
+  );
+  if (targetHeight === null) {
+    await closeMenu();
+    throw new NonRetryablePreparationError(
+      "Neither 480p nor 360p quality is available in YouTube player",
+    );
+  }
+
+  const chosen = manualOptions.find(
+    (entry) => entry.parsed.height === targetHeight,
+  );
+  if (!chosen) {
+    await closeMenu();
+    throw new Error(`Quality option ${targetHeight}p not found`);
+  }
+  if (chosen.item.getAttribute("aria-checked") !== "true") {
+    chosen.item.click();
+  }
+  await sleep(50);
+  await closeMenu();
+  return targetHeight;
+}
+
+async function verifyDecodedResolution(
+  video: HTMLVideoElement,
+  expectedId: string,
+  targetHeight: TargetQualityHeight,
+  timeoutMs = 8000,
+): Promise<boolean> {
+  if (!video.muted) video.muted = true;
+  if (video.paused) {
+    void video.play().catch(() => undefined);
+  }
+  const started = performance.now();
+  let nudged = false;
+  while (performance.now() - started < timeoutMs) {
+    assertNoBlockers(expectedId);
+    if (!video.muted) video.muted = true;
+    if (
+      video.videoHeight === targetHeight &&
+      video.videoWidth >= video.videoHeight
+    ) {
+      return true;
+    }
+    if (
+      !nudged &&
+      performance.now() - started >= 3000 &&
+      hasSeekableRange(video) &&
+      video.duration > 2
+    ) {
+      nudged = true;
+      video.currentTime = Math.min(
+        video.duration - 0.5,
+        video.currentTime + 0.25,
+      );
+    }
+    await sleep(200);
+  }
+  return (
+    video.videoHeight === targetHeight && video.videoWidth >= video.videoHeight
+  );
+}
+
+async function prepareVideo(expectedId: string): Promise<{
+  snapshot: ReturnType<typeof snapshot>;
+  targetHeight: TargetQualityHeight;
+}> {
+  const video = await waitForPlayerInitialized(expectedId);
+  const targetHeight = await applyPlayerQualityOnce(expectedId);
+  if (!(await verifyDecodedResolution(video, expectedId, targetHeight))) {
+    throw new Error(
+      `Automatic quality preparation failed: expected ${targetHeight}p decoded video resolution, got ${video.videoHeight}p`,
+    );
+  }
+
+  const seekReady = await waitForCondition(
+    () => {
+      assertNoBlockers(expectedId);
+      if (!video.muted) video.muted = true;
+      return (
+        video.readyState >= 2 &&
+        hasSeekableRange(video) &&
+        video.videoHeight === targetHeight
+      );
+    },
+    15000,
+    200,
+  );
+
+  if (!seekReady) {
+    if (video.videoHeight !== targetHeight) {
+      assertPreparedResolution(video.videoHeight, targetHeight);
+    }
+    throw new Error("Video is not ready for seeking yet");
+  }
+
+  if (!video.muted) video.muted = true;
+  video.pause();
+  await waitForCondition(() => !video.seeking, 3000, 50);
+  assertPreparedResolution(video.videoHeight, targetHeight);
+
+  return {
+    snapshot: snapshot(expectedId),
+    targetHeight,
+  };
+}
+
 async function handle(raw: unknown): Promise<unknown> {
   const input = z
     .object({
-      action: z.enum(["inspect", "seek", "canvas", "restore"]),
+      action: z.enum(["prepare", "inspect", "seek", "canvas", "restore"]),
       videoId: z.string(),
       timestamp: z.number().optional(),
     })
@@ -226,6 +463,7 @@ async function handle(raw: unknown): Promise<unknown> {
     restoreLayout();
     return null;
   }
+  if (input.action === "prepare") return prepareVideo(input.videoId);
   if (input.action === "inspect") return snapshot(input.videoId);
   if (input.action === "seek") return seek(input.videoId, input.timestamp ?? 0);
   const info = snapshot(input.videoId);
@@ -236,10 +474,9 @@ async function handle(raw: unknown): Promise<unknown> {
     Math.abs(video.currentTime - (input.timestamp ?? 0)) > 0.3
   )
     throw new Error("Video is no longer paused at the requested timestamp");
-  const scale = Math.min(1, MAX_CAPTURE_HEIGHT / video.videoHeight);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.floor(video.videoWidth * scale);
-  canvas.height = Math.floor(video.videoHeight * scale);
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Canvas unavailable");
   context.drawImage(video, 0, 0, canvas.width, canvas.height);

@@ -1,119 +1,261 @@
+import { useCaptureSession } from "@/features/capture/use-capture-session";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ScrollText } from "lucide-react";
-import { ActionButton } from "@/components/shared/action-button";
+import { Link } from "react-router-dom";
 import { DataTable } from "@/components/shared/data-table";
 import { PageContainer } from "@/components/shared/page-container";
 import { PageHeader } from "@/components/shared/page-header";
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
-import { formatISTDateTime } from "@/lib/utils";
-import { listPipelineRuns, type PipelineRun } from "@/services/pipeline";
+import {
+  getCaptureWorkers,
+  listCaptureJobs,
+  isLiveJob,
+  getCaptureStats,
+} from "@/services/capture";
+import { CaptureSessionNotice } from "@/features/capture/capture-session";
+import {
+  CaptureActions,
+  CaptureProgress,
+} from "@/features/capture/capture-controls";
 
 export function ProcessingJobsPage() {
+  const session = useCaptureSession();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<PipelineRun | null>(null);
-  const query = useQuery({
-    queryKey: ["processing-history", page],
-    queryFn: ({ signal }) => listPipelineRuns(page, 20, signal),
+  const [oldest, setOldest] = useState(false);
+  const enabled = session.data?.authenticated === true;
+  const jobs = useQuery({
+    queryKey: ["capture", "jobs", search, status, page, oldest],
+    queryFn: ({ signal }) =>
+      listCaptureJobs({ search, status, page, oldest_first: oldest }, signal),
+    enabled,
+    refetchInterval: (q) =>
+      q.state.data?.items.some(isLiveJob) ? 2000 : 15000,
+    retry: false,
+  });
+  const workers = useQuery({
+    queryKey: ["capture", "workers"],
+    queryFn: ({ signal }) => getCaptureWorkers(signal),
+    enabled,
+    refetchInterval: 5000,
+    retry: false,
+  });
+  const stats = useQuery({
+    queryKey: ["capture", "stats"],
+    queryFn: ({ signal }) => getCaptureStats(signal),
+    enabled,
+    refetchInterval: 5000,
+    retry: false,
   });
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="WORKSPACE"
         title="Processing Jobs"
-        description="Historical processing runs are read-only. Start, pause, resume and cancel lecture capture in the paired Chrome extension."
+        description="Backend capture queue. Connect extension in Settings, then start workers from its popup."
       />
-      {query.isPending ? (
-        <LoadingState message="Loading processing history…" />
-      ) : query.isError ? (
-        <ErrorState
-          message={query.error.message}
-          onRetry={() => void query.refetch()}
-        />
-      ) : query.data.total === 0 ? (
-        <EmptyState
-          title="No processing history"
-          description="Capture jobs remain available in the paired Chrome extension."
-        />
-      ) : (
-        <>
+      <CaptureSessionNotice>
+        <section aria-label="Worker monitoring" className="space-y-2">
+          <h2 className="text-sm font-semibold">
+            Workers · {stats.data?.active_workers ?? "—"}/
+            {stats.data?.capacity ?? "—"} active
+          </h2>
+          {workers.error && <p role="alert">{workers.error.message}</p>}
           <DataTable>
             <thead>
               <tr>
-                <th className="p-2 text-left">Run</th>
-                <th className="p-2 text-left">Recorded status</th>
-                <th className="p-2 text-left">Created</th>
-                <th className="p-2 text-right">Details</th>
+                {[
+                  "Worker",
+                  "Status",
+                  "Video",
+                  "Progress",
+                  "Last heartbeat",
+                  "Error",
+                ].map((text) => (
+                  <th className="px-2 py-2 text-xs" key={text}>
+                    {text}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {query.data.items.map((run) => (
-                <tr key={run.id} className="border-t border-border text-xs">
-                  <td className="p-2">#{run.id}</td>
-                  <td className="p-2">{run.status}</td>
-                  <td className="p-2">{formatISTDateTime(run.created_at)}</td>
-                  <td className="p-2 text-right">
-                    <ActionButton
-                      tooltip={`View logs for run #${run.id}`}
-                      ariaLabel={`View logs for run #${run.id}`}
-                      onClick={() => setSelected(run)}
-                    >
-                      <ScrollText size={14} aria-hidden="true" />
-                    </ActionButton>
-                  </td>
-                </tr>
-              ))}
+              {workers.data?.map((worker) => {
+                const job = jobs.data?.items.find(
+                  (item) => item.id === worker.assigned_job_id,
+                );
+                return (
+                  <tr
+                    key={`${worker.installation_id}/${worker.worker_id}`}
+                    className="border-t text-xs"
+                  >
+                    <td className="p-2">
+                      {worker.worker_id}{" "}
+                      <span className="text-muted-foreground">
+                        {worker.installation_id.slice(0, 8)}
+                      </span>
+                    </td>
+                    <td>{worker.status}</td>
+                    <td>
+                      {worker.video_title ??
+                        job?.request.title ??
+                        (worker.assigned_job_id
+                          ? "Assigned (outside current page)"
+                          : worker.status === "offline"
+                            ? "Disconnected"
+                            : "Awaiting assignment")}
+                    </td>
+                    <td>
+                      {worker.captured_count ?? 0}/{worker.expected_count ?? 0}{" "}
+                      · {worker.current_timestamp ?? "—"}s
+                    </td>
+                    <td>
+                      {new Date(
+                        worker.last_heartbeat_at * 1000,
+                      ).toLocaleTimeString()}
+                    </td>
+                    <td>{worker.last_error ?? "—"}</td>
+                  </tr>
+                );
+              })}
+              {Array.from(
+                {
+                  length: Math.max(
+                    0,
+                    (stats.data?.capacity ?? 0) - (workers.data?.length ?? 0),
+                  ),
+                },
+                (_, index) => (
+                  <tr
+                    key={`unregistered-${index}`}
+                    className="border-t text-xs"
+                  >
+                    <td className="p-2">
+                      Slot {(workers.data?.length ?? 0) + index + 1}
+                    </td>
+                    <td>Offline</td>
+                    <td colSpan={4}>
+                      Start workers in the connected Chrome extension.
+                    </td>
+                  </tr>
+                ),
+              )}
             </tbody>
           </DataTable>
-          {query.data.total_pages > 1 && (
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page === 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
+        </section>
+        <div className="flex flex-wrap gap-2">
+          <input
+            aria-label="Search capture jobs"
+            placeholder="Search video title…"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="rounded border p-2 text-sm"
+          />
+          <select
+            aria-label="Filter capture jobs"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
+            className="rounded border p-2 text-sm"
+          >
+            {[
+              "",
+              "queued",
+              "active",
+              "paused",
+              "awaiting_user_action",
+              "completed",
+              "failed",
+              "cancelled",
+            ].map((value) => (
+              <option value={value} key={value}>
+                {value ? value.replaceAll("_", " ") : "All jobs"}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setOldest(!oldest);
+              setPage(1);
+            }}
+          >
+            {oldest ? "Oldest first" : "Newest first"}
+          </Button>
+          <Link to="/videos" className="p-2 text-sm text-primary">
+            Queue videos
+          </Link>
+        </div>
+        {jobs.isPending ? (
+          <p role="status">Loading capture jobs…</p>
+        ) : jobs.error ? (
+          <p role="alert">{jobs.error.message}</p>
+        ) : jobs.data?.total === 0 ? (
+          <p>No capture jobs. Queue eligible videos from Videos.</p>
+        ) : (
+          <>
+            <DataTable>
+              <thead>
+                <tr>
+                  {[
+                    "Video",
+                    "Worker",
+                    "Screenshots",
+                    "Elapsed",
+                    "Remaining",
+                    "Actions",
+                  ].map((text) => (
+                    <th className="p-2 text-xs" key={text}>
+                      {text}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.data?.items.map((job) => {
+                  const elapsed = job.elapsed_seconds;
+                  return (
+                    <tr key={job.id} className="border-t text-xs">
+                      <td className="max-w-72 p-2">{job.request.title}</td>
+                      <td>{job.assigned_worker_id ?? "—"}</td>
+                      <td>
+                        <CaptureProgress job={job} />
+                      </td>
+                      <td>{Math.round(elapsed)}s</td>
+                      <td>
+                        {job.estimated_remaining_seconds !== null
+                          ? `~${Math.round(job.estimated_remaining_seconds)}s`
+                          : "—"}
+                      </td>
+                      <td className="p-2">
+                        <CaptureActions job={job} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </DataTable>
+            <div className="flex items-center gap-3 text-sm">
+              <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>
                 Previous
               </Button>
+              <span>
+                Page {page} of {jobs.data?.total_pages}
+              </span>
               <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= query.data.total_pages}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={page >= (jobs.data?.total_pages ?? 1)}
+                onClick={() => setPage(page + 1)}
               >
                 Next
               </Button>
             </div>
-          )}
-        </>
-      )}
-      <Modal
-        open={selected !== null}
-        title={`Run #${selected?.id ?? ""} Execution Logs`}
-        onClose={() => setSelected(null)}
-      >
-        <div className="space-y-2 text-xs">
-          {selected?.videos.map((video) => (
-            <p key={video.id}>
-              {video.video_title}: {video.status}
-              {video.error ? ` — ${video.error}` : ""}
-            </p>
-          ))}
-          {selected?.logs.map((entry, index) => (
-            <p key={index}>
-              {formatISTDateTime(entry.timestamp)} · {entry.level} ·{" "}
-              {entry.message}
-            </p>
-          ))}
-          {selected?.logs.length === 0 && <p>No recorded logs.</p>}
-        </div>
-      </Modal>
+          </>
+        )}
+      </CaptureSessionNotice>
     </PageContainer>
   );
 }

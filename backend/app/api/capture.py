@@ -1,5 +1,6 @@
 """Authenticated Chrome capture orchestration API."""
 
+import hashlib
 import secrets
 import threading
 import time
@@ -8,20 +9,28 @@ from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 
 from app.domain.capture import (
+    AdminSessionLoginRequest,
+    AdminSessionStatusResponse,
     CaptureError,
     CaptureFrame,
     CaptureInstructionsResponse,
     CaptureJob,
     CreateCaptureJobsRequest,
     CreateCaptureJobsResponse,
+    CreatePairingRequest,
+    CreatePairingResponse,
+    ExtensionInstallationView,
+    ExtensionsOverviewResponse,
     JobControlRequest,
-    Registration,
+    PairingRequestView,
+    PollPairingRequest,
+    PollPairingResponse,
     ReportFailureRequest,
     RetryFramesRequest,
     WorkerClaimRequest,
@@ -81,6 +90,56 @@ class _PairingRateLimiter:
             failures.append(now)
 
 
+ADMIN_SESSION_COOKIE = "ytl2s_admin_session"
+
+
+class _AdminSessionStore:
+    """In-memory server-side store for authenticated dashboard admin sessions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sessions: dict[str, float] = {}
+
+    @staticmethod
+    def _hash(session_id: str) -> str:
+        return hashlib.sha256(session_id.encode()).hexdigest()
+
+    def create(self, ttl_seconds: int) -> str:
+        session_id = secrets.token_urlsafe(32)
+        expires_at = time.time() + ttl_seconds
+        with self._lock:
+            self._sessions[self._hash(session_id)] = expires_at
+        return session_id
+
+    def is_valid(self, session_id: str | None) -> bool:
+        if not session_id:
+            return False
+        now = time.time()
+        key = self._hash(session_id)
+        with self._lock:
+            expires_at = self._sessions.get(key)
+            if expires_at is None:
+                return False
+            if now > expires_at:
+                self._sessions.pop(key, None)
+                return False
+            return True
+
+    def revoke(self, session_id: str | None) -> None:
+        if not session_id:
+            return
+        with self._lock:
+            self._sessions.pop(self._hash(session_id), None)
+
+
+def _get_admin_sessions(request: Request) -> _AdminSessionStore:
+    store: _AdminSessionStore | None = getattr(request.app.state, "admin_sessions", None)
+    if store is None:
+        store = _AdminSessionStore()
+        request.app.state.admin_sessions = store
+    return store
+
+
 def _get_pairing_limiter(request: Request) -> _PairingRateLimiter:
     limiter: _PairingRateLimiter | None = getattr(request.app.state, "pairing_limiter", None)
     if limiter is None:
@@ -122,7 +181,16 @@ def _extract_origin(header_value: str) -> str | None:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def require_admin(request: Request, capture: Service, credential: Credential) -> None:
+def _check_admin_origin_and_https(request: Request, capture: Service) -> None:
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise CaptureError("Cross-site administrative request rejected", 403)
+    if (
+        request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.cookies.get(ADMIN_SESSION_COOKIE)
+        and not request.headers.get("authorization")
+        and request.headers.get("x-csrf-protection") != "1"
+    ):
+        raise CaptureError("CSRF protection header required", 403)
     settings = capture.settings
     if settings.app_env == "production":
         host_header = request.headers.get("host")
@@ -137,14 +205,24 @@ def require_admin(request: Request, capture: Service, credential: Credential) ->
         if origin is None or (origin not in settings.cors_origins and origin != same_origin):
             raise CaptureError("Cross-origin administrative request rejected", 403)
 
-    admin_token = settings.capture_admin_token
+
+def _is_authenticated_admin(request: Request, capture: Service, credential: Credential) -> bool:
+    admin_token = capture.settings.capture_admin_token
     if (
-        credential is None
-        or admin_token is None
-        or not secrets.compare_digest(
+        credential is not None
+        and admin_token is not None
+        and secrets.compare_digest(
             credential.credentials.encode(), admin_token.get_secret_value().encode()
         )
     ):
+        return True
+    session_id = request.cookies.get(ADMIN_SESSION_COOKIE)
+    return _get_admin_sessions(request).is_valid(session_id)
+
+
+def require_admin(request: Request, capture: Service, credential: Credential) -> None:
+    _check_admin_origin_and_https(request, capture)
+    if not _is_authenticated_admin(request, capture, credential):
         raise CaptureError("Administrator credential required", 401)
 
 
@@ -174,27 +252,122 @@ def orchestration_health(capture: Service) -> dict[str, object]:
     }
 
 
-@router.post("/register")
-def register(
-    payload: Registration,
+@router.post("/pairing/requests", response_model=CreatePairingResponse)
+def create_pairing_request(
+    payload: CreatePairingRequest,
     request: Request,
     capture: Service,
-    credential: Credential,
-) -> dict[str, str]:
+) -> CreatePairingResponse:
+    client_key = request.client.host if request.client else "unknown"
+    _get_pairing_limiter(request).check_and_record_request(client_key)
+    return capture.create_pairing_request(payload)
+
+
+@router.post("/pairing/requests/{request_id}/poll", response_model=PollPairingResponse)
+def poll_pairing_request(
+    request_id: str,
+    payload: PollPairingRequest,
+    request: Request,
+    capture: Service,
+) -> PollPairingResponse:
     client_key = request.client.host if request.client else "unknown"
     limiter = _get_pairing_limiter(request)
     limiter.check_and_record_request(client_key)
-    key = capture.settings.capture_pairing_key
-    if (
-        credential is None
-        or key is None
-        or not secrets.compare_digest(
-            credential.credentials.encode(), key.get_secret_value().encode()
-        )
+    try:
+        return capture.poll_pairing_request(request_id, payload)
+    except CaptureError as exc:
+        if exc.status_code == 401:
+            limiter.record_failure(client_key)
+        raise
+
+
+# --- Dashboard Administrator Session & Extension Management ---
+
+
+@router.get("/admin/session", response_model=AdminSessionStatusResponse)
+def get_admin_session(
+    request: Request, capture: Service, credential: Credential
+) -> AdminSessionStatusResponse:
+    _check_admin_origin_and_https(request, capture)
+    return AdminSessionStatusResponse(
+        authenticated=_is_authenticated_admin(request, capture, credential)
+    )
+
+
+@router.post("/admin/session", response_model=AdminSessionStatusResponse)
+def create_admin_session(
+    payload: AdminSessionLoginRequest,
+    request: Request,
+    response: Response,
+    capture: Service,
+) -> AdminSessionStatusResponse:
+    _check_admin_origin_and_https(request, capture)
+    client_key = request.client.host if request.client else "unknown"
+    limiter = _get_pairing_limiter(request)
+    limiter.check_and_record_request(client_key)
+
+    admin_token = capture.settings.capture_admin_token
+    if admin_token is None or not secrets.compare_digest(
+        payload.token.encode(), admin_token.get_secret_value().encode()
     ):
         limiter.record_failure(client_key)
-        raise CaptureError("Invalid pairing key", 401)
-    return {"token": capture.register(str(payload.installation_id))}
+        raise CaptureError("Invalid administrator credential", 401)
+
+    ttl = capture.settings.capture_admin_session_ttl_seconds
+    session_id = _get_admin_sessions(request).create(ttl)
+    host_header = request.headers.get("host")
+    secure_cookie = capture.settings.app_env == "production" and not _is_loopback_host(host_header)
+    response.set_cookie(
+        key=ADMIN_SESSION_COOKIE,
+        value=session_id,
+        max_age=ttl,
+        httponly=True,
+        samesite="lax",
+        secure=secure_cookie,
+        path="/api/v1",
+    )
+    return AdminSessionStatusResponse(authenticated=True)
+
+
+@router.delete("/admin/session", response_model=AdminSessionStatusResponse)
+def delete_admin_session(
+    request: Request, response: Response, capture: Service
+) -> AdminSessionStatusResponse:
+    _check_admin_origin_and_https(request, capture)
+    _get_admin_sessions(request).revoke(request.cookies.get(ADMIN_SESSION_COOKIE))
+    response.delete_cookie(key=ADMIN_SESSION_COOKIE, path="/api/v1")
+    return AdminSessionStatusResponse(authenticated=False)
+
+
+@router.get("/admin/extensions", response_model=ExtensionsOverviewResponse)
+def list_extensions(capture: Service, _admin: Admin) -> ExtensionsOverviewResponse:
+    return capture.list_extensions_overview()
+
+
+@router.post(
+    "/admin/pairing/requests/{request_id}/approve",
+    response_model=PairingRequestView,
+)
+def approve_pairing_request(request_id: str, capture: Service, _admin: Admin) -> PairingRequestView:
+    return capture.approve_pairing_request(request_id)
+
+
+@router.post(
+    "/admin/pairing/requests/{request_id}/reject",
+    response_model=PairingRequestView,
+)
+def reject_pairing_request(request_id: str, capture: Service, _admin: Admin) -> PairingRequestView:
+    return capture.reject_pairing_request(request_id)
+
+
+@router.post(
+    "/admin/extensions/{installation_id}/revoke",
+    response_model=ExtensionInstallationView,
+)
+def revoke_extension(
+    installation_id: UUID, capture: Service, _admin: Admin
+) -> ExtensionInstallationView:
+    return capture.revoke_installation(str(installation_id))
 
 
 # --- Authenticated Management Endpoints (Admin Token Required) ---
@@ -267,11 +440,15 @@ def generate_job_pdf(job_id: UUID, capture: Service, _admin: Admin) -> CaptureJo
 
 
 @router.get("/jobs/{job_id}/pdf")
-def download_job_pdf(job_id: UUID, capture: Service, _admin: Admin) -> FileResponse:
+def download_job_pdf(
+    job_id: UUID, capture: Service, _admin: Admin, preview: bool = False
+) -> FileResponse:
     return FileResponse(
         capture.pdf_path(None, str(job_id)),
         media_type="application/pdf",
         filename=f"capture-{job_id}.pdf",
+        content_disposition_type="inline" if preview else "attachment",
+        headers={"Cache-Control": "private, no-cache"},
     )
 
 

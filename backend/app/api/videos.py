@@ -99,6 +99,7 @@ class VideoResponse(BaseModel):
     download_error: str | None
     created_at: datetime
     updated_at: datetime
+    pdf_available: bool = False
     is_excluded: bool = False
     excluded_keywords: list[str] = []
     intermediates_cleaned: bool = False
@@ -245,8 +246,12 @@ def list_videos(
         page=page,
         page_size=page_size,
     )
+    pdf_ids = repo.pdf_available_ids([item.id for item in result.items])
     return VideoListResponse(
-        items=[VideoResponse.from_entity(item) for item in result.items],
+        items=[
+            VideoResponse.from_entity(item).model_copy(update={"pdf_available": item.id in pdf_ids})
+            for item in result.items
+        ],
         total=result.total,
         page=result.page,
         page_size=result.page_size,

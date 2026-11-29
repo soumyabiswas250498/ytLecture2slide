@@ -1,6 +1,34 @@
 # Development plan — ytLecture2slide
 
-## Current phase — 8.2C & 8.2D (2026-11-29)
+## Current phase — 8.2D stabilization (2026-11-29)
+
+Status: **In progress; live acceptance pending**. Bounded durable startup retries, decoded
+frame proof in every tab, and separate dashboard recapture are implemented. Original four
+PDFs pass 251-page byte/label checks, but the jjs repeated-frame sequence remains unacceptable
+for content accuracy. Full fresh comparison, four real workers, background/minimized/MV3
+checks, controlled live failures and 1/2/4-worker resource benchmarks remain outstanding.
+Production capacity stays 1. Private dashboard sign-in is needed after Docker deployment;
+pairing credentials and original artifacts are retained.
+
+See [stabilization report](docs/PHASE8_2D_STABILIZATION_REPORT.md) for exact evidence and limits.
+Do not declare acceptance or start Phase 8.2F. No commit/push/merge.
+
+## Previous phase — 8.2E (2026-11-29)
+
+Deployment consolidated onto original port 8080; temporary verification stacks stopped,
+all volumes retained. Existing extension remains paired to 8080.
+
+Dashboard capture integration implemented: backend statistics, selected/filtered queueing,
+job controls, independent worker monitoring, paginated native screenshot viewer, unified
+historical/capture PDF Library, protected previews/downloads/ZIPs and persistent GUI settings.
+Preserved existing pairing work and historical data. Automated and Docker evidence, screenshots,
+limitations and exact acceptance status: [Phase 8.2E report](docs/PHASE8_2E_REPORT.md).
+
+Live authorized YouTube discovery → four regular Chrome workers → quality/mute verification
+remains pending. HTTP-worker fixtures do not certify browser playback. Stop for user acceptance;
+Phase 8.2F discovery optimization/storage cleanup is not started.
+
+## Previous phase — 8.2C & 8.2D (2026-11-29)
 
 Phase 8.2C (IndexedDB removal, extension simplification, legacy `/api/v1/capture-poc/*`
 removal, management endpoint security, and non-blocking PDF generation) and Phase 8.2D

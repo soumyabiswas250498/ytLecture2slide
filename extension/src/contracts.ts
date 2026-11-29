@@ -2,6 +2,52 @@ import { z } from "zod";
 
 declare global {
   const __BACKEND_ORIGIN__: string;
+  const __DASHBOARD_ORIGIN__: string;
+}
+
+export const createPairingResponseSchema = z.object({
+  request_id: z.string().min(1),
+  expires_at: z.number(),
+});
+
+export const pollPairingResponseSchema = z.object({
+  status: z.enum(["pending", "approved", "rejected", "completed", "expired"]),
+  expires_at: z.number().nullable().optional(),
+  token: z.string().nullable().optional(),
+});
+
+export const pairingStatusSchema = z.object({
+  state: z.enum([
+    "idle",
+    "pending",
+    "connected",
+    "rejected",
+    "expired",
+    "error",
+  ]),
+  requestId: z.string().optional(),
+  error: z.string().optional(),
+});
+
+export function normalizeBackendOrigin(raw: string): string {
+  const parsed = new URL(raw.trim());
+  if (
+    (parsed.pathname !== "/" && parsed.pathname !== "") ||
+    parsed.search ||
+    parsed.hash ||
+    parsed.username ||
+    parsed.password ||
+    !(
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" &&
+        ["localhost", "127.0.0.1"].includes(parsed.hostname))
+    )
+  ) {
+    throw new Error(
+      "Backend URL must be an HTTPS origin or loopback HTTP origin (e.g. http://localhost:8080)",
+    );
+  }
+  return parsed.origin;
 }
 
 export const captureStatusSchema = z.enum([
@@ -50,6 +96,12 @@ export const snapshotSchema = z.object({
   seekMs: z.number().nonnegative(),
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
+
+export const preparedVideoSchema = z.object({
+  snapshot: snapshotSchema,
+  targetHeight: z.union([z.literal(480), z.literal(360)]),
+});
+export type PreparedVideo = z.infer<typeof preparedVideoSchema>;
 
 export const configSchema = z.object({
   token: z.string().min(32),

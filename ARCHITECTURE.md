@@ -1,6 +1,6 @@
 # Architecture — ytLecture2slide
 
-Current architecture after Phase 8.2C/8.2D. Earlier design/implementation evidence is preserved
+Current architecture after Phase 8.2E dashboard integration. Earlier design/implementation evidence is preserved
 in `docs/PHASE1_REPORT.md` through `docs/PHASE8_2B_REPORT.md` and the Chrome POC report.
 
 The application remains a modular monolith: React dashboard, FastAPI backend and SQLite.
@@ -42,7 +42,7 @@ flowchart LR
 ## Capture and storage
 
 Content scripts inspect the authorized watch page and its HTMLVideoElement, perform paused
-seeks and readiness checks (adapting background-tab `requestAnimationFrame` throttling), then
+seeks and decoded `requestVideoFrameCallback` media-time validation in every tab, then
 draw native frames into Canvas and encode JPEG once at 0.85. Up to 4 independent worker tabs
 claim queued jobs, upload each JPEG directly, wait for backend acknowledgment, and release
 the image from memory without IndexedDB or offscreen documents. Stale frames and access
@@ -52,9 +52,12 @@ Capture jobs have backend ownership, unique timestamp records, and renewable wor
 SQLite `BEGIN IMMEDIATE` transactions serialize short metadata writes while non-blocking
 PyMuPDF generation runs on a dedicated single-worker `ThreadPoolExecutor` without holding DB
 write transactions. Interrupted `generating_pdf` jobs recover automatically on startup if all
-frames are valid. Captures live under `STORAGE_DIR/chrome-capture-poc`. Management endpoints
-require `CAPTURE_ADMIN_TOKEN`, origin/CSRF validation, and HTTPS for remote production origins,
-while `/api/v1/capture/register` enforces pairing rate limiting.
+frames are valid. Captures live under `STORAGE_DIR/chrome-capture-poc`. Management endpoints accept either `CAPTURE_ADMIN_TOKEN` Bearer authentication or a server-side
+`HttpOnly` admin session cookie (`GET/POST/DELETE /api/v1/capture/admin/session`), with
+origin/CSRF validation and HTTPS enforcement for remote production origins. Extension pairing uses
+rate-limited, 5-minute single-use pairing requests (`/api/v1/capture/pairing/requests`) verified
+by a private client secret and approved in the dashboard Settings UI, with full connection
+revocation support.
 
 Historical PDFs use `PDF_DIR`. Their library/preview/download/ZIP paths remain bounded to this
 root and preserve saved metadata even after channel deletion. Capture PDFs remain owned by the
@@ -64,10 +67,13 @@ descriptor-based storage cleanup utility remains independently testable and unre
 
 ## Database compatibility
 
-Alembic head is `d9e2f3a4b5c6` (`capture_orchestration`, extending `capture_jobs` with
-orchestration/lease columns and adding `capture_workers` and `capture_frame_retries`). All
+Alembic head is `f1a2b3c4d5e6` (`extension_pairing_requests`, extending `capture_installations`
+with status/lifecycle columns and adding `capture_pairing_requests`, following `e1a2b3c4d5e6`
+which removed retired `apscheduler_jobs` and orphaned `_alembic_tmp_videos` tables, and
+`d9e2f3a4b5c6` `capture_orchestration`). All
 historical tables, columns, indexes and foreign keys remain intact for history and migration
-compatibility; existing `capture_jobs` rows are preserved and backfilled during upgrade.
+compatibility; existing `capture_jobs` and `capture_installations` rows are preserved and
+backfilled during upgrade.
 
 Online migration checks compare current and expected revisions. Before changing an existing
 database, SQLite's online backup API includes committed WAL data, validates integrity and
@@ -90,8 +96,58 @@ Frontend runtime dependencies remain used by retained React/UI/query/router/sche
 Extension runtime Zod validates messages/API/storage; its dev tools support packaging and
 strict checks (`fake-indexeddb` and offscreen processing removed). No new dependency is added.
 
+## Dashboard capture integration (Phase 8.2E)
+
+- The existing TanStack Query/REST client polls live job pages every 2 seconds and inactive
+  pages every 15 seconds; PDF Library refreshes every 10 seconds. Background polling follows
+  Query visibility defaults. Session state is shared across pages; no WebSocket or second
+  frontend job state machine is introduced.
+- `api/capture_dashboard.py` is a thin authenticated adapter. `repositories/capture_dashboard.py`
+  performs bounded SQL search/status/page queries and batched latest-job lookup for video IDs.
+  Timings and estimates originate in the backend. Worker summaries join assigned metadata in
+  one batch and independently mark stale heartbeats offline.
+- Existing capture list/get methods serve committed state without inspecting every JPEG.
+  Lease recovery, retry, completion and PDF generation retain full integrity checks. A failed
+  completion commits its integrity diagnosis before returning a conflict.
+- PDF Library uses a SQL UNION ALL view of existing `pdf_generations` and capture job payloads.
+  No parallel permanent library or historical-record rewrite is introduced. A nullable
+  `capture_job_id` distinguishes rows for the same video. Existing PDF services still handle
+  bounded on-disk ZIP generation; capture entries use their existing file resolver.
+- Capture PDFs generate into unique pending files, then atomically replace the published file
+  only while the job remains generating. Cancellation signals stop generation and preserve
+  an earlier published PDF. Completion callbacks release finished executor references.
+- `app_settings.capture_dashboard_settings` persists validated capacity/interval overrides;
+  no new schema revision is necessary. Existing jobs retain their saved schedules. The
+  historical orchestration migration gained a type guard for malformed non-text payloads;
+  no historical schema or valid-row behavior changes.
+- Shared session-cookie authentication protects capture and, when capture is enabled, PDF
+  library operations. Cookie mutations require a custom CSRF header, alongside origin and
+  fetch-metadata checks. Extension Bearer authentication remains separate. Sessions are
+  in-memory and expire across server restarts; installation credentials remain durable.
+
 ## Decisions and deferred work
 
-Remove executable legacy code while preserving historical schema and records. Keep a read-only
-history page and existing historical PDF Library intact. Phase 8.2E dashboard redesign and
-PDF Library integration for capture PDFs remain deferred.
+Preserve historical API records, tables, files and source references while removing the
+superseded frontend history client and unused progress component. Retain production capacity
+1 until actual authorized four-tab Chrome verification supports raising it. No new dependency,
+acquisition technology, scheduler, destructive migration or automatic media cleanup is added.
+Phase 8.2F requires explicit user approval. See `docs/PHASE8_2E_REPORT.md` for acceptance limits.
+
+## Phase 8.2D stabilization boundaries
+
+`extension/src/decoded-frame.ts` requires a callback for every requested seek, even when the
+clock is unchanged. Background `seeked` and elapsed-time shortcuts are removed. Callback
+media time must match the backend timestamp; absent evidence times out and reports failure.
+This protects accuracy without claiming reliable hidden/minimized throughput before live tests.
+
+The existing capture-job JSON payload persists `startup_failure_count` and
+`startup_next_retry_at`, with backward-compatible defaults and no schema migration. Backend
+claims skip backoff-delayed jobs; `CAPTURE_MAX_RETRIES` bounds reported startup failures.
+Timestamp and startup delays share `capture_recovery.retry_delay`. Explicit resume/failed
+recovery resets startup budget. Extension preparation/quality retry loops are removed.
+Lease expiry/restart reconciliation remains separate from reported startup failure counting.
+
+Confirmed dashboard recapture uses the existing regeneration contract to create new jobs;
+original files remain immutable. Job-row recapture passes the existing timestamp schedule and
+source metadata, including orphan/direct jobs. No new acquisition stack, API route, scheduler,
+dependency or Chrome permission. Capacity remains 1 pending live acceptance.

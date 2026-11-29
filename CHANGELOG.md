@@ -4,6 +4,70 @@ Record actual changes to ytLecture2slide here. Maintain a chronological developm
 
 ## [Unreleased]
 
+### Fixed — Phase 8.2D acceptance stabilization (2026-11-29)
+
+- Persist bounded startup failure count/backoff and skip delayed claims; explicit resume resets
+  budget. Share timestamp/startup backoff calculation; remove extension preparation retry loops.
+- Require decoded callback media-time proof in all tabs; remove unsafe background seeked/yield
+  shortcut. Missing callbacks fail safely; live background throughput remains unverified.
+- Add confirmed separate-job recapture through existing dashboard/API, preserving original
+  artifacts and saved job-row schedules. Restore invalid-resolution regression coverage.
+- Inspect original four PDFs: 251 pages preserve JPEG bytes and chronological labels. Original
+  jjs has 19 identical frames spanning 1560–2640s; fresh foreground near 1920s shows a different
+  question. Exact timestamp recapture and complete live acceptance remain pending.
+- Keep production capacity 1; no new dependency, permission, schema migration or Phase 8.2F.
+  Actual test evidence and remaining work: docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+
+### Fixed — Single dashboard deployment (2026-11-29)
+
+- Upgraded the original port 8080 stack with its existing runtime configuration and volume;
+  stopped temporary 18083/18082 stacks without deleting their volumes.
+- Created and integrity-checked a SQLite backup; verified unchanged pairing credentials,
+  63 video records, historical PDF metadata and all three existing PDF file hashes.
+- Clarified that dashboard and extension use the same 8080 URL, and administrator sign-in
+  is separate from the existing extension pairing. No application logic or dependencies changed.
+
+
+### Changed — Phase 8.2E dashboard integration (2026-11-29)
+
+- Added backend capture statistics and bounded searchable job summaries, batch video summaries,
+  worker metadata/independent heartbeat status and paginated authenticated screenshot access.
+- Replaced legacy Jobs UI with capture controls; added video selection, individual/bulk queue,
+  pause/resume/cancel/retry and one-image native screenshot navigation with keyboard controls.
+- Unified historical/capture PDF listing without rewriting historical rows; added mixed ZIPs,
+  capture preview/download, regeneration/deletion and automatic library refresh.
+- Persisted GUI capture capacity/interval settings without changing existing schedules; extended
+  HttpOnly administrator sessions with explicit cookie-mutation CSRF protection and PDF access.
+- Removed retired frontend pipeline client and unused progress component. No dependencies added.
+- Fixed completion diagnosis rollback, stale worker visibility, PDF regeneration cancellation
+  and long-filename action clipping. Previous PDF survives cancelled regeneration.
+- Actual checks and outstanding live Chrome acceptance are recorded in `docs/PHASE8_2E_REPORT.md`.
+  No Phase 8.2F work, commit, push or merge.
+
+### Added / Changed / Removed — Simplified Chrome Extension Pairing & Stabilization (2026-11-29)
+
+- **Dashboard-Based Extension Pairing & Admin Sessions**: Replaced manual `CAPTURE_PAIRING_KEY`
+  entry and `POST /api/v1/capture/register` with a one-click **Connect to Dashboard** flow:
+  - Backend: Added `capture_pairing_requests` and `capture_installations` lifecycle columns
+    (Alembic revision `f1a2b3c4d5e6`), 5-minute single-use pairing requests with SHA-256-hashed
+    verification secrets, rate-limited polling, server-side `HttpOnly` admin sessions
+    (`/api/v1/capture/admin/session`), and extension approve/reject/revoke endpoints.
+  - Frontend: Added **Connected Extensions** section under Settings
+    (`frontend/src/features/settings/connected-extensions-section.tsx`) for admin sign-in,
+    pending request approval/rejection, active worker/heartbeat visibility, and connection
+    revocation.
+  - Extension: Removed manual pairing-key inputs and file upload from `popup.html`/`popup.ts`;
+    added **Connect to Dashboard** button and background polling in `worker.ts` (never placing
+    secrets or tokens in URLs).
+  - Config: Removed `CAPTURE_PAIRING_KEY` from `Settings`, `.env.example`, and
+    `docker-compose.yml` while preserving existing valid `capture_installations` tokens.
+- **Alembic & Background-Tab Stabilization (8.2D)**: Added forward migration `e1a2b3c4d5e6`
+  dropping retired `apscheduler_jobs` and orphaned `_alembic_tmp_videos` so local and Docker
+  `alembic check` pass; fixed background-tab `seek()` in `content.ts` (`seeked` event when
+  `hidden`) and per-job abort isolation + video-readiness polling + `autoDiscardable: false` in
+  `worker.ts`.
+
 ### Added / Changed / Removed — Phase 8.2C & 8.2D (2026-11-29)
 
 - **Removed IndexedDB & Extension-Side Orchestration (8.2C)**: Removed `persistence.ts`,

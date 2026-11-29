@@ -1,5 +1,6 @@
 """Transactional SQLite persistence for capture jobs, workers, frames, and retries."""
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast
@@ -13,6 +14,9 @@ from app.domain.capture import (
     CaptureJob,
     FailureCategory,
     FrameRetryState,
+    InstallationStatus,
+    PairingRequestStatus,
+    PairingRequestView,
     WorkerState,
     WorkerStatus,
 )
@@ -21,6 +25,7 @@ from app.infrastructure.capture_models import (
     CaptureFrameRetryRecord,
     CaptureInstallationRecord,
     CaptureJobRecord,
+    CapturePairingRequestRecord,
     CaptureWorkerRecord,
 )
 
@@ -30,21 +35,40 @@ class CaptureTransaction:
         self.session = session
 
     def owner(self, token_hash: str) -> str:
-        owner = self.session.scalar(
-            select(CaptureInstallationRecord.id).where(
+        record = self.session.scalar(
+            select(CaptureInstallationRecord).where(
                 CaptureInstallationRecord.token_hash == token_hash
             )
         )
-        if owner is None:
+        if record is None:
             raise CaptureError("Invalid extension credential", 401)
-        return owner
+        if record.status != "connected":
+            raise CaptureError("Extension connection has been revoked", 401)
+        record.last_seen_at = time.time()
+        return record.id
 
-    def register(self, installation_id: str, token_hash: str) -> None:
+    def register(self, installation_id: str, token_hash: str, *, label: str | None = None) -> None:
+        now = time.time()
         record = self.session.get(CaptureInstallationRecord, installation_id)
         if record is None:
-            self.session.add(CaptureInstallationRecord(id=installation_id, token_hash=token_hash))
+            self.session.add(
+                CaptureInstallationRecord(
+                    id=installation_id,
+                    token_hash=token_hash,
+                    label=label,
+                    status="connected",
+                    created_at=now,
+                    last_seen_at=now,
+                    revoked_at=None,
+                )
+            )
         else:
             record.token_hash = token_hash
+            if label is not None:
+                record.label = label
+            record.status = "connected"
+            record.last_seen_at = now
+            record.revoked_at = None
 
     def jobs(
         self,
@@ -111,12 +135,15 @@ class CaptureTransaction:
             record.updated_at = job.updated_at
             record.payload = payload
 
-    def frames(self, job_id: str) -> list[CaptureFrame]:
+    def frames(self, job_id: str, timestamps: list[int] | None = None) -> list[CaptureFrame]:
+        filters = [CaptureFrameRecord.job_id == job_id]
+        if timestamps is not None:
+            filters.append(CaptureFrameRecord.timestamp.in_(timestamps))
         return [
             CaptureFrame.model_validate_json(row.payload)
             for row in self.session.scalars(
                 select(CaptureFrameRecord)
-                .where(CaptureFrameRecord.job_id == job_id)
+                .where(*filters)
                 .order_by(CaptureFrameRecord.timestamp.asc())
             )
         ]
@@ -243,6 +270,79 @@ class CaptureTransaction:
         record = self.session.get(CaptureFrameRetryRecord, (job_id, timestamp))
         if record is not None:
             self.session.delete(record)
+
+    def create_pairing_request(
+        self,
+        *,
+        request_id: str,
+        installation_id: str,
+        secret_hash: str,
+        label: str | None,
+        created_at: float,
+        expires_at: float,
+    ) -> CapturePairingRequestRecord:
+        record = CapturePairingRequestRecord(
+            id=request_id,
+            installation_id=installation_id,
+            secret_hash=secret_hash,
+            status="pending",
+            label=label,
+            created_at=created_at,
+            expires_at=expires_at,
+            decided_at=None,
+        )
+        self.session.add(record)
+        return record
+
+    def get_pairing_request(self, request_id: str) -> CapturePairingRequestRecord | None:
+        return self.session.get(CapturePairingRequestRecord, request_id)
+
+    def to_pairing_request_view(self, record: CapturePairingRequestRecord) -> PairingRequestView:
+        return PairingRequestView(
+            request_id=record.id,
+            installation_id=record.installation_id,
+            label=record.label,
+            status=cast(PairingRequestStatus, record.status),
+            created_at=record.created_at,
+            expires_at=record.expires_at,
+            decided_at=record.decided_at,
+        )
+
+    def list_pending_pairing_requests(self, now: float) -> list[PairingRequestView]:
+        statement = (
+            select(CapturePairingRequestRecord)
+            .where(CapturePairingRequestRecord.status == "pending")
+            .order_by(CapturePairingRequestRecord.created_at.desc())
+        )
+        results: list[PairingRequestView] = []
+        for record in self.session.scalars(statement):
+            if record.expires_at <= now:
+                record.status = "expired"
+                continue
+            results.append(self.to_pairing_request_view(record))
+        return results
+
+    def list_installations(self) -> list[CaptureInstallationRecord]:
+        return list(
+            self.session.scalars(
+                select(CaptureInstallationRecord).order_by(
+                    CaptureInstallationRecord.created_at.desc()
+                )
+            )
+        )
+
+    def get_installation(self, installation_id: str) -> CaptureInstallationRecord | None:
+        return self.session.get(CaptureInstallationRecord, installation_id)
+
+    def list_all_workers(self) -> list[WorkerState]:
+        statement = select(CaptureWorkerRecord).order_by(
+            CaptureWorkerRecord.installation_id.asc(),
+            CaptureWorkerRecord.worker_id.asc(),
+        )
+        return [self._to_worker(row) for row in self.session.scalars(statement)]
+
+    def installation_status(self, record: CaptureInstallationRecord) -> InstallationStatus:
+        return cast(InstallationStatus, record.status)
 
 
 class CaptureRepository:

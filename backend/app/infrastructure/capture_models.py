@@ -19,6 +19,27 @@ class CaptureInstallationRecord(Base):
     __tablename__ = "capture_installations"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="connected")
+    created_at: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    last_seen_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    revoked_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class CapturePairingRequestRecord(Base):
+    __tablename__ = "capture_pairing_requests"
+    __table_args__ = (
+        Index("ix_capture_pairing_requests_status", "status"),
+        Index("ix_capture_pairing_requests_expires_at", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    installation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    expires_at: Mapped[float] = mapped_column(Float, nullable=False)
+    decided_at: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class CaptureJobRecord(Base):

@@ -157,6 +157,7 @@ def test_migration_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         assert set(inspect(app.state.engine).get_table_names()) == {
             "alembic_version",
             "capture_installations",
+            "capture_pairing_requests",
             "capture_jobs",
             "capture_frames",
             "capture_workers",

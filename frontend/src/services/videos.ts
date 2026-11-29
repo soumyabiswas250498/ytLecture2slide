@@ -62,6 +62,7 @@ export const videoSchema = z.object({
   download_error: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
+  pdf_available: z.boolean().optional(),
   is_excluded: z.boolean().optional().default(false),
   excluded_keywords: z.array(z.string()).optional().default([]),
   intermediates_cleaned: z.boolean().optional(),

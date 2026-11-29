@@ -19,7 +19,14 @@ function buildApiUrl(path: string): string {
 
 async function rawFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(buildApiUrl(path), init);
+    const headers = new Headers(init?.headers);
+    if (init?.method && !["GET", "HEAD"].includes(init.method.toUpperCase()))
+      headers.set("X-CSRF-Protection", "1");
+    return await fetch(buildApiUrl(path), {
+      credentials: "include",
+      ...init,
+      headers,
+    });
   } catch (error) {
     if (
       (error instanceof Error || error instanceof DOMException) &&

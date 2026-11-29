@@ -3,6 +3,9 @@ import {
   captureInstructionsResponseSchema,
   captureJobSchema,
   configSchema,
+  createPairingResponseSchema,
+  normalizeBackendOrigin,
+  pollPairingResponseSchema,
   workerClaimResponseSchema,
   workerRegistrationResponseSchema,
   workerStateSchema,
@@ -11,6 +14,14 @@ import {
   type WorkerClaimResponse,
   type WorkerState,
 } from "./contracts";
+
+export async function getBackendOrigin(): Promise<string> {
+  const stored = await chrome.storage.local.get("backendUrl");
+  if (typeof stored.backendUrl === "string" && stored.backendUrl.trim()) {
+    return normalizeBackendOrigin(stored.backendUrl);
+  }
+  return __BACKEND_ORIGIN__;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -22,20 +33,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(
-  path: string,
-  init: RequestInit = {},
-  pairingKey?: string,
-): Promise<unknown> {
-  const stored = await chrome.storage.local.get("config");
-  const token = pairingKey ?? configSchema.parse(stored.config).token;
-  const response = await fetch(`${__BACKEND_ORIGIN__}/api/v1/capture${path}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${token}` },
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(120000),
-  });
+async function parseResponse(response: Response): Promise<unknown> {
   if (!response.ok) {
     const detail = z
       .object({
@@ -55,6 +53,60 @@ export async function api(
     );
   }
   return response.json();
+}
+
+export async function api(
+  path: string,
+  init: RequestInit = {},
+): Promise<unknown> {
+  const [stored, backendOrigin] = await Promise.all([
+    chrome.storage.local.get("config"),
+    getBackendOrigin(),
+  ]);
+  const token = configSchema.parse(stored.config).token;
+  const response = await fetch(`${backendOrigin}/api/v1/capture${path}`, {
+    ...init,
+    headers: { ...init.headers, Authorization: `Bearer ${token}` },
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(120000),
+  });
+  return parseResponse(response);
+}
+
+export async function createPairingRequest(
+  installationId: string,
+  secret: string,
+  label = "Chrome Extension",
+): Promise<z.infer<typeof createPairingResponseSchema>> {
+  const backendOrigin = await getBackendOrigin();
+  const response = await fetch(
+    `${backendOrigin}/api/v1/capture/pairing/requests`,
+    {
+      ...json("POST", { installation_id: installationId, secret, label }),
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  return createPairingResponseSchema.parse(await parseResponse(response));
+}
+
+export async function pollPairingRequest(
+  requestId: string,
+  secret: string,
+): Promise<z.infer<typeof pollPairingResponseSchema>> {
+  const backendOrigin = await getBackendOrigin();
+  const response = await fetch(
+    `${backendOrigin}/api/v1/capture/pairing/requests/${encodeURIComponent(requestId)}/poll`,
+    {
+      ...json("POST", { secret }),
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  return pollPairingResponseSchema.parse(await parseResponse(response));
 }
 
 export function json(method: string, body: unknown): RequestInit {

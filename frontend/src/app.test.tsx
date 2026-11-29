@@ -237,7 +237,15 @@ it("collapses and expands the sidebar and persists preference in localStorage", 
 });
 
 it("reports a failed backend connection and supports retry", async () => {
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+  const fallback = vi.mocked(fetch).getMockImplementation()!;
+  let healthFailed = false;
+  vi.mocked(fetch).mockImplementation((...args) => {
+    if (String(args[0]).endsWith("/health") && !healthFailed) {
+      healthFailed = true;
+      return Promise.reject(new TypeError("offline"));
+    }
+    return fallback(...args);
+  });
   renderApp();
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Cannot reach the backend",

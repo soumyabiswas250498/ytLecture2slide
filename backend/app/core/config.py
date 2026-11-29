@@ -38,8 +38,9 @@ class Settings(BaseSettings):
     capture_enabled: bool = False
     capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
     capture_max_workers: int = Field(default=4, ge=1, le=4)
-    capture_pairing_key: SecretStr | None = Field(default=None, min_length=32)
     capture_admin_token: SecretStr | None = Field(default=None, min_length=32)
+    capture_pairing_ttl_seconds: int = Field(default=300, ge=30, le=900)
+    capture_admin_session_ttl_seconds: int = Field(default=43200, ge=300, le=86400)
     capture_max_upload_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=32 * 1024 * 1024)
     capture_max_pixels: int = Field(default=1280 * 720 * 4, ge=1, le=7680 * 4320)
     capture_interval_seconds: int = Field(default=60, ge=1, le=3600)
@@ -57,22 +58,10 @@ class Settings(BaseSettings):
     def validate_capture(self) -> "Settings":
         from urllib.parse import urlsplit
 
-        if self.capture_enabled:
-            if self.capture_pairing_key is None:
-                raise ValueError(
-                    "CAPTURE_PAIRING_KEY (32+ characters) is required when capture is enabled"
-                )
-            if self.capture_admin_token is None:
-                raise ValueError(
-                    "CAPTURE_ADMIN_TOKEN (32+ characters) is required when capture is enabled"
-                )
-            if (
-                self.capture_admin_token.get_secret_value()
-                == self.capture_pairing_key.get_secret_value()
-            ):
-                raise ValueError(
-                    "CAPTURE_ADMIN_TOKEN and CAPTURE_PAIRING_KEY must be distinct credentials"
-                )
+        if self.capture_enabled and self.capture_admin_token is None:
+            raise ValueError(
+                "CAPTURE_ADMIN_TOKEN (32+ characters) is required when capture is enabled"
+            )
         if self.app_env == "production":
             for origin in self.cors_origins:
                 parsed = urlsplit(origin)
@@ -93,7 +82,7 @@ class Settings(BaseSettings):
             f"database_path={self.database_path!r})"
         )
 
-    @field_validator("capture_pairing_key", "capture_admin_token", mode="before")
+    @field_validator("capture_admin_token", mode="before")
     @classmethod
     def empty_secret_to_none(cls, value: object) -> object:
         return None if value == "" else value

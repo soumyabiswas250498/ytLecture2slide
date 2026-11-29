@@ -1,3 +1,4 @@
+import { CaptureSettingsSection } from "./capture-settings-section";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, Plus, Save, X } from "lucide-react";
@@ -6,6 +7,7 @@ import { PageContainer } from "@/components/shared/page-container";
 import { PageHeader } from "@/components/shared/page-header";
 import { ErrorState, LoadingState } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
+import { ConnectedExtensionsSection } from "@/features/settings/connected-extensions-section";
 import { ApiError } from "@/services/api";
 import {
   getExclusionKeywords,
@@ -317,6 +319,8 @@ export function SettingsPage() {
           )}
         </section>
       )}
+      <ConnectedExtensionsSection />
+      <CaptureSettingsSection />
     </PageContainer>
   );
 }

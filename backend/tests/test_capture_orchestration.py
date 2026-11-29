@@ -29,7 +29,6 @@ from app.main import create_app
 from app.repositories.videos import VideoRepository
 
 API = "/api/v1/capture"
-PAIRING_KEY = "test-only-pairing-key-with-32-characters"
 ADMIN_TOKEN = "test-only-admin-token-with-32-characters"
 ADMIN_AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
 
@@ -38,7 +37,6 @@ ADMIN_AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
 def orch_client(migrated_client: TestClient) -> Iterator[TestClient]:
     settings = migrated_client.app.state.settings  # type: ignore[attr-defined]
     settings.capture_enabled = True
-    settings.capture_pairing_key = SecretStr(PAIRING_KEY)
     settings.capture_admin_token = SecretStr(ADMIN_TOKEN)
     yield migrated_client
 
@@ -54,13 +52,24 @@ def _wait_for_pdf(client: TestClient, job_id: str, timeout: float = 5.0) -> dict
 
 
 def _register_installation(client: TestClient) -> dict[str, str]:
-    resp = client.post(
-        f"{API}/register",
-        json={"installation_id": str(uuid4())},
-        headers={"Authorization": f"Bearer {PAIRING_KEY}"},
+    secret = f"secret-{uuid4()}-{uuid4()}"
+    created = client.post(
+        f"{API}/pairing/requests",
+        json={"installation_id": str(uuid4()), "secret": secret},
     )
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['token']}"}
+    assert created.status_code == 200, created.text
+    request_id = created.json()["request_id"]
+    approved = client.post(
+        f"{API}/admin/pairing/requests/{request_id}/approve",
+        headers=ADMIN_AUTH,
+    )
+    assert approved.status_code == 200, approved.text
+    polled = client.post(
+        f"{API}/pairing/requests/{request_id}/poll",
+        json={"secret": secret},
+    )
+    assert polled.status_code == 200, polled.text
+    return {"Authorization": f"Bearer {polled.json()['token']}"}
 
 
 def _register_worker(client: TestClient, auth: dict[str, str], worker_id: str) -> None:
@@ -398,6 +407,103 @@ def test_lease_expiration_missing_frames_and_stale_worker_rejection(
         assert instr["committed_count"] == 3
 
 
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        ("auth_required", "awaiting_user_action"),
+        ("security_verification", "awaiting_user_action"),
+        ("video_unavailable", "failed"),
+    ],
+)
+def test_startup_access_failures_are_not_automatically_retried(
+    orch_client: TestClient, reason: str, status: str
+) -> None:
+    client = orch_client
+    created = client.post(
+        f"{API}/jobs",
+        json={"videos": [{"youtube_video_id": "access00001", "title": "Access", "duration": 125}]},
+        headers=ADMIN_AUTH,
+    ).json()["created"][0]
+    auth = _register_installation(client)
+    _register_worker(client, auth, "w1")
+    claim = client.post(f"{API}/workers/w1/claim", headers=auth).json()
+    failure = client.post(
+        f"{API}/workers/w1/jobs/{created['id']}/failures",
+        json={"assignment_generation": claim["assignment_generation"], "reason": reason},
+        headers=auth,
+    )
+    assert failure.status_code == 200
+    assert failure.json()["status"] == status
+    assert failure.json()["startup_next_retry_at"] is None
+    assert not client.post(f"{API}/workers/w1/claim", headers=auth).json()["assigned"]
+
+
+def test_startup_retries_are_durable_bounded_and_do_not_block_other_jobs(
+    orch_client: TestClient,
+) -> None:
+    client = orch_client
+    client.app.state.settings.capture_max_retries = 2  # type: ignore[attr-defined]
+    client.app.state.settings.capture_retry_base_delay_seconds = 5.0  # type: ignore[attr-defined]
+    response = client.post(
+        f"{API}/jobs",
+        json={
+            "videos": [
+                {"youtube_video_id": "startup0001", "title": "Startup", "duration": 125},
+                {"youtube_video_id": "healthy0001", "title": "Healthy", "duration": 125},
+            ]
+        },
+        headers=ADMIN_AUTH,
+    )
+    assert response.status_code == 200
+    job_id = response.json()["created"][0]["id"]
+    auth = _register_installation(client)
+    _register_worker(client, auth, "w1")
+    clock = [time.time()]
+    with patch("app.services.capture.time.time", side_effect=lambda: clock[0]):
+        for attempt, delay in [(1, 5), (2, 10), (3, None)]:
+            claim = client.post(f"{API}/workers/w1/claim", headers=auth).json()
+            assert claim["job"]["id"] == job_id
+            failure = client.post(
+                f"{API}/workers/w1/jobs/{job_id}/failures",
+                json={
+                    "assignment_generation": claim["assignment_generation"],
+                    "reason": "buffering_timeout",
+                },
+                headers=auth,
+            )
+            assert failure.status_code == 200
+            saved = client.get(f"{API}/jobs/{job_id}", headers=ADMIN_AUTH).json()
+            assert saved["startup_failure_count"] == attempt
+            if delay is None:
+                assert saved["status"] == "failed"
+                assert saved["startup_next_retry_at"] is None
+                assert not client.post(f"{API}/workers/w1/claim", headers=auth).json()["assigned"]
+                break
+            assert saved["startup_next_retry_at"] == clock[0] + delay
+            # Recreate application services against the same durable repository.
+            service = client.app.state.capture_service  # type: ignore[attr-defined]
+            from app.services.capture import CaptureService
+
+            recreated = CaptureService(service.repository, service.settings, service.generator)
+            try:
+                recreated.recover_on_startup()
+                with service.repository.transaction() as tx:
+                    assert tx.job(None, job_id).startup_failure_count == attempt
+            finally:
+                recreated.shutdown()
+            next_claim = client.post(f"{API}/workers/w1/claim", headers=auth).json()
+            if attempt == 1:
+                assert next_claim["job"]["request"]["video_id"] == "healthy0001"
+                client.post(f"{API}/jobs/{next_claim['job']['id']}/cancel", headers=ADMIN_AUTH)
+            else:
+                assert not next_claim["assigned"]
+            clock[0] += delay
+        resumed = client.post(f"{API}/jobs/{job_id}/resume", headers=ADMIN_AUTH)
+        assert resumed.status_code == 200
+        assert resumed.json()["startup_failure_count"] == 0
+        assert resumed.json()["startup_next_retry_at"] is None
+
+
 def test_retry_scheduling_exhaustion_intervention_and_explicit_retry(
     orch_client: TestClient,
 ) -> None:
@@ -605,7 +711,6 @@ def test_four_simulated_workers_hundreds_of_timestamps_and_restart_recovery(
         app_env="test",
         storage_dir=tmp_path,
         capture_enabled=True,
-        capture_pairing_key=SecretStr(PAIRING_KEY),
         capture_admin_token=SecretStr(ADMIN_TOKEN),
         capture_concurrent_limit=4,
         capture_lease_timeout_seconds=30,

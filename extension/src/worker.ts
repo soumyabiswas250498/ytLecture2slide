@@ -4,8 +4,10 @@ import {
   ApiError,
   claimJob,
   completeJob,
+  createPairingRequest,
+  getBackendOrigin,
   getInstructions,
-  json,
+  pollPairingRequest,
   registerWorker,
   reportFailure,
   sendHeartbeat,
@@ -16,11 +18,13 @@ import {
   configSchema,
   errorMessage,
   lectureId,
+  normalizeBackendOrigin,
+  preparedVideoSchema,
   snapshotSchema,
   type PoolStatus,
   type WorkerSlotView,
 } from "./contracts";
-import { assertSupportedResolution } from "./resolution";
+import { assertPreparedResolution } from "./resolution";
 
 void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
@@ -70,19 +74,44 @@ async function publishPoolState(): Promise<void> {
 
 export function classifyFailureReason(message: string): string {
   const lower = message.toLowerCase();
+  if (lower.includes("captcha") || lower.includes("security verification"))
+    return "security_verification";
+  if (lower.includes("unavailable") || lower.includes("removed video"))
+    return "video_unavailable";
   if (lower.includes("consent") || lower.includes("dialog"))
     return "consent_dialog";
   if (lower.includes("password") || lower.includes("sign in"))
     return "auth_required";
-  if (lower.includes("tainted") || lower.includes("protected"))
+  if (
+    lower.includes("tainted") ||
+    lower.includes("drm") ||
+    lower.includes("protected")
+  )
     return "protected_content";
   if (lower.includes("stale")) return "stale_frame";
+  if (
+    lower.includes("automatic quality preparation failed") ||
+    lower.includes("menu did not open") ||
+    lower.includes("submenu did not open")
+  )
+    return "buffering_timeout";
   if (lower.includes("timed out")) return "seek_timeout";
-  if (lower.includes("seekable") || lower.includes("buffered"))
+  if (
+    lower.includes("480p") ||
+    lower.includes("360p") ||
+    lower.includes("quality") ||
+    lower.includes("resolution") ||
+    lower.includes("upscaling")
+  )
+    return "unsupported_playback";
+  if (
+    lower.includes("seekable") ||
+    lower.includes("buffered") ||
+    lower.includes("buffering") ||
+    lower.includes("not ready")
+  )
     return "buffering_timeout";
   if (lower.includes("duration")) return "invalid_duration";
-  if (lower.includes("resolution") || lower.includes("upscaling"))
-    return "unsupported_playback";
   if (lower.includes("network") || lower.includes("disconnected"))
     return "upload_interrupted";
   return "worker_disconnected";
@@ -106,7 +135,7 @@ async function ensureWorkerTab(
           files: ["content.js"],
         });
         await chrome.tabs
-          .update(existing.id, { autoDiscardable: false })
+          .update(existing.id, { autoDiscardable: false, muted: true })
           .catch(() => undefined);
         return existing.id;
       }
@@ -120,7 +149,7 @@ async function ensureWorkerTab(
   }
   slot.tabId = created.id;
   await chrome.tabs
-    .update(created.id, { autoDiscardable: false })
+    .update(created.id, { autoDiscardable: false, muted: true })
     .catch(() => undefined);
   await waitForTabComplete(created.id);
   await chrome.scripting.executeScript({
@@ -128,30 +157,6 @@ async function ensureWorkerTab(
     files: ["content.js"],
   });
   return created.id;
-}
-
-async function waitForVideoReady(
-  tabId: number,
-  videoId: string,
-  shouldContinue: () => boolean,
-  timeoutMs = 20000,
-): Promise<z.infer<typeof snapshotSchema>> {
-  const deadline = Date.now() + timeoutMs;
-  while (shouldContinue()) {
-    try {
-      return snapshotSchema.parse(await tabCommand(tabId, videoId, "inspect"));
-    } catch (err) {
-      const msg = errorMessage(err);
-      const isBuffering = msg.includes(
-        "A permitted, buffered, unprotected lecture video is required",
-      );
-      if (!isBuffering || Date.now() >= deadline) {
-        throw err;
-      }
-      await sleep(500);
-    }
-  }
-  throw new Error("Worker stopped before video became ready");
 }
 
 async function waitForTabComplete(tabId: number): Promise<void> {
@@ -209,8 +214,10 @@ async function runAssignedJob(
 
   try {
     const tabId = await ensureWorkerTab(slot, videoId);
-    const initial = await waitForVideoReady(tabId, videoId, shouldContinue);
-    assertSupportedResolution(initial.geometry.videoHeight);
+    const prepared = await preparedVideoSchema.parse(
+      await tabCommand(tabId, videoId, "prepare"),
+    );
+    let targetHeight = prepared.targetHeight;
 
     while (shouldContinue()) {
       const instr = await getInstructions(slot.workerId, jobId, generation);
@@ -251,11 +258,21 @@ async function runAssignedJob(
       for (const timestamp of instr.assigned_batch) {
         if (!shouldContinue()) break;
         currentTimestamp = timestamp;
-        const info = snapshotSchema.parse(
+        let info = snapshotSchema.parse(
           await tabCommand(tabId, videoId, "seek", timestamp),
         );
-        assertSupportedResolution(info.geometry.videoHeight);
+        if (info.geometry.videoHeight !== targetHeight) {
+          const recovered = preparedVideoSchema.parse(
+            await tabCommand(tabId, videoId, "prepare"),
+          );
+          targetHeight = recovered.targetHeight;
+          info = snapshotSchema.parse(
+            await tabCommand(tabId, videoId, "seek", timestamp),
+          );
+        }
+        assertPreparedResolution(info.geometry.videoHeight, targetHeight);
         const frame = await captureFrame(tabId, videoId, info, timestamp);
+        assertPreparedResolution(frame.height, targetHeight);
         await uploadScreenshot(
           slot.workerId,
           jobId,
@@ -382,6 +399,122 @@ async function stopPool(): Promise<PoolStatus> {
   return snapshotPool();
 }
 
+let pairingInFlight = false;
+
+function generatePairingSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function pollForApproval(
+  requestId: string,
+  installationId: string,
+  secret: string,
+  expiresAt: number,
+): Promise<void> {
+  try {
+    while (Date.now() < expiresAt * 1000) {
+      const result = await pollPairingRequest(requestId, secret);
+      if (result.status === "approved" && result.token) {
+        await chrome.storage.local.set({
+          config: configSchema.parse({ token: result.token, installationId }),
+          pairingStatus: { state: "connected", requestId },
+        });
+        return;
+      }
+      if (result.status === "rejected" || result.status === "expired") {
+        await chrome.storage.local.set({
+          pairingStatus: {
+            state: result.status,
+            requestId,
+            error:
+              result.status === "rejected"
+                ? "Pairing request was rejected on the dashboard."
+                : "Pairing request expired. Try connecting again.",
+          },
+        });
+        return;
+      }
+      await sleep(2000);
+    }
+    await chrome.storage.local.set({
+      pairingStatus: {
+        state: "expired",
+        requestId,
+        error: "Pairing request expired. Try connecting again.",
+      },
+    });
+  } catch (err) {
+    await chrome.storage.local.set({
+      pairingStatus: {
+        state: "error",
+        requestId,
+        error: errorMessage(err),
+      },
+    });
+  } finally {
+    pairingInFlight = false;
+  }
+}
+
+function resolveDashboardOrigin(backendOrigin: string): string {
+  const parsed = new URL(backendOrigin);
+  if (
+    parsed.protocol === "http:" &&
+    ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
+    parsed.port === "8000"
+  ) {
+    return __DASHBOARD_ORIGIN__ !== __BACKEND_ORIGIN__
+      ? __DASHBOARD_ORIGIN__
+      : "http://localhost:5173";
+  }
+  return backendOrigin;
+}
+
+export async function connectToDashboard(): Promise<{
+  requestId: string;
+  expiresAt: number;
+}> {
+  if (pairingInFlight) {
+    throw new Error("A dashboard pairing request is already in progress");
+  }
+  pairingInFlight = true;
+  try {
+    const stored = await chrome.storage.local.get("installationId");
+    const installationId = z
+      .string()
+      .uuid()
+      .catch(() => crypto.randomUUID())
+      .parse(stored.installationId);
+    await chrome.storage.local.set({ installationId });
+
+    const secret = generatePairingSecret();
+    const created = await createPairingRequest(installationId, secret);
+    await chrome.storage.local.set({
+      pairingStatus: { state: "pending", requestId: created.request_id },
+    });
+
+    const dashboardOrigin = resolveDashboardOrigin(await getBackendOrigin());
+    const approvalUrl = `${dashboardOrigin}/settings?pairing_request=${encodeURIComponent(created.request_id)}`;
+    await chrome.tabs.create({ url: approvalUrl, active: true });
+
+    void pollForApproval(
+      created.request_id,
+      installationId,
+      secret,
+      created.expires_at,
+    );
+    return { requestId: created.request_id, expiresAt: created.expires_at };
+  } catch (err) {
+    pairingInFlight = false;
+    throw err;
+  }
+}
+
 async function handle(
   raw: unknown,
   sender: chrome.runtime.MessageSender,
@@ -396,37 +529,20 @@ async function handle(
   ) {
     throw new Error("Untrusted extension message");
   }
-  if (input.action === "pair") {
-    const pairingKey = z.string().min(32).parse(input.key);
-    const stored = await chrome.storage.local.get("installationId");
-    const installationId = z
-      .string()
-      .uuid()
-      .catch(() => crypto.randomUUID())
-      .parse(stored.installationId);
-    await chrome.storage.local.set({ installationId });
-    const registered = z
-      .object({ token: z.string() })
-      .parse(
-        await api(
-          "/register",
-          json("POST", { installation_id: installationId }),
-          pairingKey,
-        ),
-      );
-    await chrome.storage.local.set({
-      config: configSchema.parse({ token: registered.token, installationId }),
-    });
-    return "connected";
+  if (input.action === "getBackendUrl") {
+    return getBackendOrigin();
+  }
+  if (input.action === "setBackendUrl") {
+    const backendUrl = normalizeBackendOrigin(z.string().parse(input.url));
+    await chrome.storage.local.set({ backendUrl });
+    return backendUrl;
+  }
+  if (input.action === "connect") {
+    return connectToDashboard();
   }
   if (input.action === "health") return api("/workers");
   if (input.action === "status") return snapshotPool();
   if (input.action === "start") {
-    if (input.authorized !== true) {
-      throw new Error(
-        "Confirm permission to capture authorized lectures first",
-      );
-    }
     const concurrency = z
       .number()
       .int()

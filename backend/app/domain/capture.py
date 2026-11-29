@@ -145,10 +145,6 @@ class CaptureInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Registration(CaptureInput):
-    installation_id: UUID
-
-
 class CaptureRequest(CaptureInput):
     request_id: UUID
     video_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{11}$")
@@ -190,7 +186,7 @@ class QueueVideoSpec(CaptureInput):
 
 class CreateCaptureJobsRequest(CaptureInput):
     videos: list[QueueVideoSpec] = Field(min_length=1, max_length=200)
-    interval_seconds: int = Field(default=CAPTURE_INTERVAL, ge=1, le=3600)
+    interval_seconds: int | None = Field(default=None, ge=1, le=3600)
     regenerate: bool = False
     authorized: Literal[True] = True
 
@@ -236,6 +232,7 @@ class CaptureJob(CaptureInput):
     id: str
     request: CaptureRequest
     video_db_id: int | None = None
+    is_excluded: bool = False
     interval_seconds: int = CAPTURE_INTERVAL
     status: CaptureStatus = "queued"
     message: str | None = None
@@ -243,6 +240,8 @@ class CaptureJob(CaptureInput):
     captured: list[int] = Field(default_factory=list)
     missing_timestamps: list[int] = Field(default_factory=list)
     progress_percent: float = 0.0
+    elapsed_seconds: float = 0.0
+    estimated_remaining_seconds: float | None = None
     assigned_installation_id: str | None = None
     assigned_worker_id: str | None = None
     assignment_generation: int = 0
@@ -251,6 +250,8 @@ class CaptureJob(CaptureInput):
     created_at: float
     updated_at: float
     interventions: int = 0
+    startup_failure_count: int = Field(default=0, ge=0)
+    startup_next_retry_at: float | None = None
     retry_states: list[FrameRetryState] = Field(default_factory=list)
 
     @field_validator("status", mode="before")
@@ -274,6 +275,10 @@ class WorkerState(CaptureInput):
     lease_expires_at: float | None = None
     assignment_generation: int = 0
     last_error: str | None = None
+    video_title: str | None = None
+    current_timestamp: int | None = None
+    captured_count: int = 0
+    expected_count: int = 0
 
 
 class WorkerRegistrationResponse(CaptureInput):
@@ -329,3 +334,62 @@ class RetryFramesRequest(CaptureInput):
 class JobControlRequest(CaptureInput):
     message: str | None = Field(default=None, max_length=1000)
     access_confirmed: bool = False
+
+
+PairingRequestStatus = Literal["pending", "approved", "rejected", "completed", "expired"]
+InstallationStatus = Literal["connected", "revoked"]
+
+
+class CreatePairingRequest(CaptureInput):
+    installation_id: UUID
+    secret: str = Field(min_length=32, max_length=256)
+    label: str | None = Field(default=None, max_length=128)
+
+
+class CreatePairingResponse(CaptureInput):
+    request_id: str
+    expires_at: float
+
+
+class PollPairingRequest(CaptureInput):
+    secret: str = Field(min_length=32, max_length=256)
+
+
+class PollPairingResponse(CaptureInput):
+    status: PairingRequestStatus
+    expires_at: float | None = None
+    token: str | None = None
+
+
+class PairingRequestView(CaptureInput):
+    request_id: str
+    installation_id: str
+    label: str | None = None
+    status: PairingRequestStatus
+    created_at: float
+    expires_at: float
+    decided_at: float | None = None
+
+
+class ExtensionInstallationView(CaptureInput):
+    installation_id: str
+    label: str | None = None
+    status: InstallationStatus
+    created_at: float
+    last_seen_at: float | None = None
+    revoked_at: float | None = None
+    active_worker_count: int = 0
+    last_heartbeat_at: float | None = None
+
+
+class ExtensionsOverviewResponse(CaptureInput):
+    pending_requests: list[PairingRequestView]
+    extensions: list[ExtensionInstallationView]
+
+
+class AdminSessionLoginRequest(CaptureInput):
+    token: str = Field(min_length=1, max_length=512)
+
+
+class AdminSessionStatusResponse(CaptureInput):
+    authenticated: bool

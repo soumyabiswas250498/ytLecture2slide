@@ -1,9 +1,9 @@
 # Requirements — ytLecture2slide
 
-Current approved scope: Phase 8.2C/8.2D stabilization — lightweight 1–4 worker Chrome extension
-without IndexedDB or legacy `/api/v1/capture-poc/*`, secured management endpoints, and
-non-blocking PDF generation. This supersedes retired download/image-processing/scheduling
-requirements. AGENTS.md governs engineering. Historical evidence remains in the phase reports.
+Current approved scope: Phase 8.2D final live acceptance using the Phase 8.2E dashboard
+and existing backend capture architecture. Preserve the modular monolith, native local Canvas/JPEG processing,
+installation pairing and historical media. No Phase 8.2F work is authorized. Live four-tab
+Chrome acceptance remains separate from automated HTTP-worker coverage.
 
 | ID | Current requirement |
 | --- | --- |
@@ -11,11 +11,11 @@ requirements. AGENTS.md governs engineering. Historical evidence remains in the 
 | FR-02 | Manual YouTube Data API discovery with configurable rolling lookback, strictly greater than minimum duration, ownership checks, quota tracking and live/upcoming deferral. |
 | FR-03 | Persist video metadata and Unicode exclusion rules; reevaluate title eligibility without deleting history. |
 | FR-04 | Capture authorized lectures in regular Chrome using HTMLVideoElement + Canvas only; no full media download or server browser acquisition. |
-| FR-05 | Pause and randomly seek; verify frame readiness, timestamp and full-frame dimensions; accept native 360p/480p/720p and encode JPEG quality 85 without upscaling. Full mode uses 60-second intervals. |
-| FR-06 | Preserve installation authentication, pairing, ownership, backend-controlled missing-frame recovery, idempotent uploads and recoverable state. Management operations require `CAPTURE_ADMIN_TOKEN`. |
+| FR-05 | Pause and randomly seek; verify frame readiness, timestamp and full-frame dimensions; accept native 360p/480p/720p and encode JPEG quality 85 without upscaling. New jobs default to 60-second intervals; persisted GUI settings can change future schedules. |
+| FR-06 | Preserve installation authentication, pairing, ownership, backend-controlled missing-frame recovery, idempotent uploads and recoverable state. Management operations require a server-side administrator session or administrator Bearer credential. Cookie mutations require CSRF protection. |
 | FR-07 | Generate and validate image PDFs asynchronously (concurrency 1) using PyMuPDF without blocking worker uploads/heartbeats; preserve chronology, source identification and JPEG bytes; publish atomically only after validation. |
-| FR-08 | Preserve existing PDF Library metadata, preview, downloads, selected ZIPs and historical slide-generation references. Capture PDFs remain in the authenticated existing capture API. |
-| FR-09 | Preserve dashboard/sidebar, Channels, Videos, Processing Jobs, PDF Library, Settings, compact tables and shared accessible UI. Jobs shows read-only historical runs; current capture control stays in the extension. |
+| FR-08 | Preserve existing PDF Library metadata, preview, downloads, selected ZIPs and historical slide-generation references. Unify historical/capture listing, paginated search/filter/sort, native preview, individual/mixed ZIP downloads and screenshot-only PDF regeneration; preserve both records for the same video. |
+| FR-09 | Preserve dashboard/sidebar, Channels, Videos, Processing Jobs, PDF Library, Settings, compact tables and shared accessible UI. Videos and Jobs manage capture state, bulk queue/control operations and missing-frame recovery; show independent worker health and paginated native screenshot previews. |
 | FR-10 | Preserve user configuration, credentials, source videos, frames, slides, captures, PDFs and recoverable intermediates. Physical historical-media deletion needs separate approval. |
 | FR-11 | Keep migration history, use verified backups before pending migrations of existing databases, retain historical schema where safe removal cannot be proved. |
 | FR-12 | Remove obsolete acquisition, smartboard processing, deduplication, reconstruction, scheduling, executors, runtime dependencies and associated UI/configuration/tests. |
@@ -34,5 +34,23 @@ Acceptance includes retained capture/upload/PDF behavior, historical data and PD
 clean builds/startup/Docker deployment, regression checks and honest recorded limitations.
 Mocked tests alone do not certify a live authorized-lecture run.
 
-Deferred: Phase 8.2E dashboard redesign, PDF Library integration for capture PDFs, and discovery
-optimization. Do not begin a later phase without explicit user approval.
+FR-13: All dashboard statistics and processing state originate from backend state. Routine
+progress queries must not hash JPEG files; verify integrity at recovery/completion boundaries.
+FR-14: Preserve active schedules when saving capture settings; validate limits server-side.
+FR-15: Handle expired administrator sessions without persisting secrets or automatically
+resuming authentication-required work. Preserve extension credentials independently.
+
+Deferred to Phase 8.2F: discovery optimization and safe automatic storage cleanup.
+Do not begin a later phase without explicit user approval.
+
+FR-16: Every seek must provide decoded media-time evidence, including background/minimized
+tabs and an unchanged currentTime. A seeked event or Canvas success alone is insufficient.
+Preserve legitimate equal images at different timestamps. Suspended rendering must time out
+safely and report failure; full background reliability still requires live verification.
+FR-17: Backend persists bounded startup failure counts and exponential-backoff deadlines;
+delayed jobs must not block another eligible job. Explicit resume resets startup budget.
+Do not duplicate preparation retry scheduling in the extension.
+FR-18: Explicit dashboard recapture creates separate jobs and preserves original JPEGs/PDFs;
+job-row recapture preserves the saved schedule and supports lectures without discovered rows.
+
+Acceptance evidence and unresolved live checks: docs/PHASE8_2D_STABILIZATION_REPORT.md.

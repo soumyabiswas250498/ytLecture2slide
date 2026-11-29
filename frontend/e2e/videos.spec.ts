@@ -16,7 +16,7 @@ test.describe("Videos page", () => {
     await expect(summary.getByText("Total videos")).toBeVisible();
     await expect(summary.getByText("Eligible")).toBeVisible();
     await expect(summary.getByText("Excluded")).toBeVisible();
-    await expect(summary.getByText("Pending")).toBeVisible();
+    await expect(summary.getByText("Pending", { exact: true })).toHaveCount(0);
   });
 
   test("renders Discover Videos button", async ({ page }) => {
@@ -47,7 +47,7 @@ test.describe("Videos page", () => {
       page.getByRole("searchbox", { name: /search/i }),
     ).toBeVisible();
     await expect(page.getByLabel("Filter by channel")).toBeVisible();
-    await expect(page.getByLabel("Filter by processing status")).toBeVisible();
+    await expect(page.getByLabel("Filter by processing status")).toHaveCount(0);
     await expect(page.getByLabel("Filter by eligibility")).toBeVisible();
     await expect(page.getByLabel("Published after")).toBeVisible();
     await expect(page.getByLabel("Published before")).toBeVisible();
@@ -97,7 +97,7 @@ test.describe("Videos page", () => {
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(page.getByText("Local by design")).toHaveCount(0);
 
-    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Exclude Keywords" }),
     ).toBeVisible();

@@ -33,7 +33,7 @@ export interface CapturedFrame {
 export async function tabCommand(
   tabId: number,
   videoId: string,
-  action: "inspect" | "seek" | "canvas" | "restore",
+  action: "prepare" | "inspect" | "seek" | "canvas" | "restore",
   timestamp?: number,
 ): Promise<unknown> {
   const raw: unknown = await chrome.tabs.sendMessage(tabId, {

@@ -11,6 +11,7 @@ const listeners: Array<
 > = [];
 
 vi.stubGlobal("__BACKEND_ORIGIN__", "http://127.0.0.1:8000");
+vi.stubGlobal("__DASHBOARD_ORIGIN__", "http://127.0.0.1:8080");
 vi.stubGlobal(
   "fetch",
   vi.fn().mockResolvedValue(
@@ -53,18 +54,31 @@ vi.stubGlobal("chrome", {
     },
   },
   tabs: {
+    create: vi.fn().mockResolvedValue({ id: 99 }),
     onRemoved: { addListener: vi.fn() },
     onUpdated: { addListener: vi.fn() },
   },
 });
 
-const { classifyFailureReason } = await import("./worker");
+const { classifyFailureReason, connectToDashboard } = await import("./worker");
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe("worker failure classification and pool", () => {
+  it.each([
+    ["CAPTCHA required", "security_verification"],
+    ["Security verification required", "security_verification"],
+    ["Video unavailable", "video_unavailable"],
+    [
+      "Automatic quality preparation failed: expected 480p",
+      "buffering_timeout",
+    ],
+    ["YouTube player settings menu did not open", "buffering_timeout"],
+  ])("classifies %s as %s", (message, reason) => {
+    expect(classifyFailureReason(message)).toBe(reason);
+  });
   it("classifies intervention, transient, and permanent errors", () => {
     expect(classifyFailureReason("Consent dialog detected")).toBe(
       "consent_dialog",
@@ -90,23 +104,13 @@ describe("worker failure classification and pool", () => {
     );
   });
 
-  it("rejects unconfirmed start and spawns 4 independent worker slots when authorized", async () => {
+  it("spawns 4 independent worker slots on start", async () => {
     const handler = listeners[0];
     expect(handler).toBeDefined();
     const sender = {
       id: "ext-id",
       url: "chrome-extension://ext-id/popup.html",
     };
-
-    const unauth = await new Promise<{ ok: boolean; error?: string }>((res) => {
-      handler(
-        { target: "worker", action: "start", authorized: false },
-        sender,
-        res as (r: unknown) => void,
-      );
-    });
-    expect(unauth.ok).toBe(false);
-    expect(unauth.error).toContain("Confirm permission");
 
     const started = await new Promise<{
       ok: boolean;
@@ -144,5 +148,66 @@ describe("worker failure classification and pool", () => {
     });
     expect(stopped.ok).toBe(true);
     expect(stopped.data?.running).toBe(false);
+  });
+
+  it("creates pairing request, opens dashboard without secret in URL, and stores token on approval", async () => {
+    const expiresAt = Math.floor(Date.now() / 1000) + 300;
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ request_id: "req-abc", expires_at: expiresAt }),
+          { headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: "approved",
+            expires_at: expiresAt,
+            token: "issued-extension-token-1234567890",
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const res = await connectToDashboard();
+    expect(res.requestId).toBe("req-abc");
+    expect(chrome.tabs.create).toHaveBeenCalledWith({
+      url: "http://127.0.0.1:8080/settings?pairing_request=req-abc",
+      active: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        (storageData.config as { token?: string } | undefined)?.token,
+      ).toBe("issued-extension-token-1234567890");
+    });
+  });
+
+  it("classifies buffering, DRM, and unsupported playback messages accurately", () => {
+    expect(
+      classifyFailureReason("Video is still buffering at requested timestamp"),
+    ).toBe("buffering_timeout");
+    expect(classifyFailureReason("Lecture video player is not ready")).toBe(
+      "buffering_timeout",
+    );
+    expect(
+      classifyFailureReason("Protected DRM video cannot be captured"),
+    ).toBe("protected_content");
+    expect(
+      classifyFailureReason(
+        "Neither 480p nor 360p quality is available in YouTube player",
+      ),
+    ).toBe("unsupported_playback");
+    expect(
+      classifyFailureReason(
+        "Automatic quality preparation failed: expected 480p decoded video resolution, got 1080p",
+      ),
+    ).toBe("buffering_timeout");
+    expect(
+      classifyFailureReason(
+        "Video resolution mismatch: expected 480p, got 720p",
+      ),
+    ).toBe("unsupported_playback");
   });
 });

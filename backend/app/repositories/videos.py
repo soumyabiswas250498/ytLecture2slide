@@ -19,7 +19,7 @@ from app.domain.videos import (
     VideoPage,
     VideoSummary,
 )
-from app.infrastructure.models import ChannelRecord, VideoRecord, utc_now
+from app.infrastructure.models import ChannelRecord, PdfGenerationRecord, VideoRecord, utc_now
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -95,6 +95,18 @@ class VideoRepository:
 
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
+
+    def pdf_available_ids(self, video_ids: list[int]) -> set[int]:
+        with self._sessions() as session:
+            return set(
+                session.scalars(
+                    select(PdfGenerationRecord.video_id).where(
+                        PdfGenerationRecord.video_id.in_(video_ids),
+                        PdfGenerationRecord.pdf_path.is_not(None),
+                        PdfGenerationRecord.page_count > 0,
+                    )
+                )
+            )
 
     def create_or_skip(
         self,

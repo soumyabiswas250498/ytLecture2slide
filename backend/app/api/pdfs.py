@@ -4,16 +4,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.api.capture import Credential, require_admin
+from app.api.capture import service as capture_service
 from app.domain.pdfs import PdfConfig, PdfLibraryItem, PdfLibraryPage, PdfState
 from app.repositories.settings import SettingsRepository
 from app.services.pdfs import PdfService
 
-router = APIRouter(prefix="/api/v1", tags=["pdfs"])
+
+def library_admin(request: Request, credential: Credential) -> None:
+    if request.app.state.settings.capture_enabled:
+        require_admin(request, capture_service(request), credential)
+
+
+router = APIRouter(prefix="/api/v1", tags=["pdfs"], dependencies=[Depends(library_admin)])
 
 
 def service(request: Request) -> PdfService:
@@ -25,7 +34,8 @@ Service = Annotated[PdfService, Depends(service)]
 
 
 class PdfBulkZipRequest(BaseModel):
-    video_ids: list[int] = Field(min_length=1, max_length=1000)
+    video_ids: list[int] = Field(default_factory=list, max_length=1000)
+    capture_job_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
 
 def _content_disposition(disposition: Literal["inline", "attachment"], filename: str) -> str:
@@ -79,8 +89,17 @@ def download_pdfs_zip(
     payload: PdfBulkZipRequest,
     background_tasks: BackgroundTasks,
     jobs: Service,
+    request: Request,
+    credential: Credential,
 ) -> FileResponse:
-    zip_path, unavailable = jobs.build_zip_archive(payload.video_ids)
+    entries = []
+    if payload.capture_job_ids:
+        capture = capture_service(request)
+        require_admin(request, capture, credential)
+        for job_id in dict.fromkeys(payload.capture_job_ids):
+            path = capture.pdf_path(None, str(job_id))
+            entries.append((path, f"capture-{job_id}.pdf", path.stat().st_size))
+    zip_path, unavailable = jobs.build_zip_archive(payload.video_ids, capture_entries=entries)
     background_tasks.add_task(_cleanup_temp_file, zip_path)
     headers = {
         "Content-Disposition": _content_disposition("attachment", "lecture-slides.zip"),

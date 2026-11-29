@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect
 
 from app.api.capture import router as capture_router
+from app.api.capture_dashboard import router as capture_dashboard_router
 from app.api.channels import router as channels_router
 from app.api.health import router as health_router
 from app.api.pdfs import router as pdfs_router
@@ -65,6 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 pdfs=PdfRepository(sessions),
                 exclusion=app.state.exclusion_service,
             )
+            if inspect(engine).has_table("app_settings"):
+                app.state.capture_service.load_dashboard_settings()
             if inspect(engine).has_table("capture_jobs") and inspect(engine).has_table(
                 "capture_workers"
             ):
@@ -82,12 +85,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.cors_origins,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-CSRF-Protection"],
     )
     register_error_handlers(app)
     app.include_router(capture_router)
+    app.include_router(capture_dashboard_router)
     app.include_router(pipeline_router)
     app.include_router(pdfs_router)
     app.include_router(health_router)

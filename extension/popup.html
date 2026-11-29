@@ -8,20 +8,20 @@
     <main>
       <h1>Lecture capture workers</h1>
       <p id="connection" role="status">Checking backend…</p>
-      <form id="pair">
-        <label
-          >Backend pairing key
-          <input id="key" type="password" autocomplete="off" required /></label
-        ><button>Connect</button>
-        <label
-          >Or choose a local pairing key file
-          <input id="key-file" type="file" accept=".txt,text/plain"
-        /></label>
-      </form>
       <label
-        ><input id="authorized" type="checkbox" /> I have permission to capture
-        authorized lectures</label
-      >
+        >Backend URL
+        <input
+          id="backend-url"
+          type="url"
+          placeholder="http://localhost:8080"
+          autocomplete="off"
+      /></label>
+      <div class="buttons">
+        <button id="save-backend-url" type="button">Save URL</button>
+        <button id="connect-dashboard" type="button">
+          Connect to Dashboard
+        </button>
+      </div>
       <label
         >Parallel workers (1–4)
         <select id="concurrency">
@@ -37,8 +37,8 @@
       <ul id="workers" aria-live="polite"></ul>
       <p id="error" role="alert"></p>
       <p>
-        Select 360p, 480p or 720p in YouTube. Backend controls all job queues,
-        timestamps, retries and PDF generation.
+        Workers automatically mute videos and select 480p (or 360p fallback).
+        Backend controls all job queues, timestamps, retries and PDF generation.
       </p>
     </main>
     <script type="module" src="/src/popup.ts"></script>

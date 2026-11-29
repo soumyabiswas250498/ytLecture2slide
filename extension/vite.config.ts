@@ -3,21 +3,26 @@ import { defineConfig } from "vite";
 const backendOrigin = new URL(
   process.env.CAPTURE_BACKEND_ORIGIN ?? "http://127.0.0.1:8000",
 );
-if (
-  backendOrigin.pathname !== "/" ||
-  backendOrigin.search ||
-  backendOrigin.hash ||
-  backendOrigin.username ||
-  backendOrigin.password ||
-  !(
-    backendOrigin.protocol === "https:" ||
-    (backendOrigin.protocol === "http:" &&
-      ["localhost", "127.0.0.1"].includes(backendOrigin.hostname))
-  )
-) {
-  throw new Error(
-    "CAPTURE_BACKEND_ORIGIN must be an HTTPS origin or loopback HTTP origin",
-  );
+const dashboardOrigin = new URL(
+  process.env.CAPTURE_DASHBOARD_ORIGIN ?? backendOrigin.origin,
+);
+for (const origin of [backendOrigin, dashboardOrigin]) {
+  if (
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash ||
+    origin.username ||
+    origin.password ||
+    !(
+      origin.protocol === "https:" ||
+      (origin.protocol === "http:" &&
+        ["localhost", "127.0.0.1"].includes(origin.hostname))
+    )
+  ) {
+    throw new Error(
+      "CAPTURE_BACKEND_ORIGIN and CAPTURE_DASHBOARD_ORIGIN must be HTTPS or loopback HTTP origins",
+    );
+  }
 }
 
 export default defineConfig({
@@ -36,13 +41,16 @@ export default defineConfig({
               minimum_chrome_version: "116",
               permissions: ["activeTab", "scripting", "storage", "tabs"],
               host_permissions: [
-                `${backendOrigin.origin}/*`,
+                "http://127.0.0.1/*",
+                "http://localhost/*",
                 "https://www.youtube.com/*",
               ],
+              optional_host_permissions: ["https://*/*"],
               background: { service_worker: "worker.js", type: "module" },
               action: { default_popup: "popup.html" },
               content_security_policy: {
-                extension_pages: `script-src 'self'; object-src 'self'; connect-src 'self' ${backendOrigin.origin}`,
+                extension_pages:
+                  "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*",
               },
             },
             null,
@@ -52,7 +60,10 @@ export default defineConfig({
       },
     },
   ],
-  define: { __BACKEND_ORIGIN__: JSON.stringify(backendOrigin.origin) },
+  define: {
+    __BACKEND_ORIGIN__: JSON.stringify(backendOrigin.origin),
+    __DASHBOARD_ORIGIN__: JSON.stringify(dashboardOrigin.origin),
+  },
   build: {
     rollupOptions: {
       input: {

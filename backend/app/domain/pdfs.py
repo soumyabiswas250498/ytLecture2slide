@@ -127,6 +127,9 @@ class PdfState(BaseModel):
 class PdfLibraryItem(BaseModel):
     """Summary row for a generated PDF in the PDF Library."""
 
+    capture_job_id: str | None = None
+    screenshot_count: int = 0
+    status: str = "generated"
     video_id: int
     youtube_video_id: str
     video_title: str

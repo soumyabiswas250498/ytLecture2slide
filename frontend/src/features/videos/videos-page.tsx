@@ -1,6 +1,19 @@
+import { PdfPreviewModal } from "@/features/library/pdf-preview-modal";
+import { pdfDownloadUrl } from "@/services/pdfs";
+import { FileText, Download } from "lucide-react";
+import { useCaptureSession } from "@/features/capture/use-capture-session";
+import {
+  CaptureActions,
+  CaptureProgress,
+} from "@/features/capture/capture-controls";
+import { CaptureSessionNotice } from "@/features/capture/capture-session";
+import { VideoCaptureToolbar } from "@/features/capture/video-capture-toolbar";
+import { listCaptureJobs, queueCaptures, isLiveJob } from "@/services/capture";
+import { ActionButton } from "@/components/shared/action-button";
+import { Camera } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Play, RefreshCw, Search, X } from "lucide-react";
+import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { DataTable } from "@/components/shared/data-table";
 import { DetailsPopover } from "@/components/shared/details-popover";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
@@ -25,20 +38,9 @@ import {
   runDiscovery,
   type DiscoveryRun,
   type EligibilityFilter,
-  type ProcessingStatus,
 } from "@/services/videos";
 
 const PAGE_SIZE = 20;
-
-const PROCESSING_OPTIONS: readonly SelectOption<ProcessingStatus | "">[] = [
-  { value: "", label: "All statuses" },
-  { value: "pending", label: "Pending" },
-  { value: "queued", label: "Queued" },
-  { value: "running", label: "Running" },
-  { value: "succeeded", label: "Succeeded" },
-  { value: "failed", label: "Failed" },
-  { value: "skipped", label: "Skipped" },
-];
 
 const ELIGIBILITY_OPTIONS: readonly SelectOption<EligibilityFilter>[] = [
   { value: "all", label: "All videos" },
@@ -94,7 +96,12 @@ export function VideosPage() {
   const [channelIdFilter, setChannelIdFilter] = useState<number | undefined>(
     undefined,
   );
-  const [statusFilter, setStatusFilter] = useState<ProcessingStatus | "">("");
+  const session = useCaptureSession();
+  const [selected, setSelected] = useState<number[]>([]);
+  const [pdfPreview, setPdfPreview] = useState<{
+    id: number;
+    title: string;
+  } | null>(null);
   const [eligibilityFilter, setEligibilityFilter] =
     useState<EligibilityFilter>("all");
   const [publishedAfterDate, setPublishedAfterDate] = useState("");
@@ -159,7 +166,6 @@ export function VideosPage() {
       "videos",
       debouncedSearch,
       channelIdFilter,
-      statusFilter,
       eligibilityFilter,
       publishedAfterIso,
       publishedBeforeIso,
@@ -172,7 +178,6 @@ export function VideosPage() {
         {
           search: debouncedSearch || undefined,
           channel_id: channelIdFilter,
-          processing_status: statusFilter || undefined,
           eligibility: eligibilityFilter,
           published_after: publishedAfterIso,
           published_before: publishedBeforeIso,
@@ -185,6 +190,35 @@ export function VideosPage() {
       ),
   });
 
+  const captureJobs = useQuery({
+    queryKey: [
+      "capture",
+      "video-jobs",
+      videosQuery.data?.items.map((video) => video.id),
+    ],
+    queryFn: ({ signal }) =>
+      listCaptureJobs(
+        {
+          video_ids: videosQuery.data?.items.map((video) => video.id),
+          page_size: 100,
+        },
+        signal,
+      ),
+    enabled:
+      session.data?.authenticated === true &&
+      (videosQuery.data?.items.length ?? 0) > 0,
+    refetchInterval: (q) =>
+      q.state.data?.items.some(isLiveJob) ? 2000 : 15000,
+    retry: false,
+  });
+  const jobs = captureJobs.data?.items ?? [];
+  const queue = useMutation({
+    mutationFn: (id: number) => queueCaptures([id]),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["capture"] });
+    },
+    onError: (error) => setMutationError(error.message),
+  });
   const discoverMutation = useMutation({
     mutationFn: () => runDiscovery(),
     onSuccess: (run) => {
@@ -219,7 +253,6 @@ export function VideosPage() {
   const hasActiveFilters = Boolean(
     debouncedSearch ||
     channelIdFilter !== undefined ||
-    statusFilter ||
     eligibilityFilter !== "all" ||
     publishedAfterDate ||
     publishedBeforeDate,
@@ -229,7 +262,6 @@ export function VideosPage() {
     setSearch("");
     setDebouncedSearch("");
     setChannelIdFilter(undefined);
-    setStatusFilter("");
     setEligibilityFilter("all");
     setPublishedAfterDate("");
     setPublishedBeforeDate("");
@@ -321,7 +353,7 @@ export function VideosPage() {
       {/* 2. Compact summary statistics */}
       <section
         aria-label="Video summary"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-5"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4"
       >
         <StatCard label="Total videos" value={summary?.total ?? "—"} />
         <StatCard
@@ -334,7 +366,6 @@ export function VideosPage() {
           value={summary?.excluded ?? "—"}
           tone="muted"
         />
-        <StatCard label="Pending" value={summary?.pending ?? "—"} />
         <StatCard
           label="Latest run"
           value={
@@ -372,17 +403,6 @@ export function VideosPage() {
             setPage(1);
           }}
           className="w-40"
-        />
-
-        <Select
-          ariaLabel="Filter by processing status"
-          value={statusFilter}
-          options={PROCESSING_OPTIONS}
-          onValueChange={(val) => {
-            setStatusFilter(val);
-            setPage(1);
-          }}
-          className="w-36"
         />
 
         <Select
@@ -441,6 +461,20 @@ export function VideosPage() {
         )}
       </FilterToolbar>
 
+      <CaptureSessionNotice>
+        <VideoCaptureToolbar
+          selected={selected}
+          onClear={() => setSelected([])}
+          filters={{
+            eligibility: eligibilityFilter,
+            search: debouncedSearch || undefined,
+            channel_id: channelIdFilter,
+            published_after: publishedAfterIso,
+            published_before: publishedBeforeIso,
+          }}
+        />
+      </CaptureSessionNotice>
+      {captureJobs.error && <p role="alert">{captureJobs.error.message}</p>}
       {/* 5. Video table */}
       {videosQuery.isLoading ? (
         <LoadingState message="Loading videos…" />
@@ -455,7 +489,37 @@ export function VideosPage() {
             <thead>
               <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground uppercase">
                 <th className="w-14 px-1.5 py-1.5 text-left font-semibold">
-                  <span className="sr-only">Thumbnail</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all eligible videos on page"
+                    disabled={!session.data?.authenticated}
+                    checked={
+                      (videoList?.items.filter((video) => !video.is_excluded)
+                        .length ?? 0) > 0 &&
+                      videoList!.items
+                        .filter((video) => !video.is_excluded)
+                        .every((video) => selected.includes(video.id))
+                    }
+                    onChange={(event) =>
+                      setSelected(
+                        event.target.checked
+                          ? [
+                              ...new Set([
+                                ...selected,
+                                ...videoList!.items
+                                  .filter((video) => !video.is_excluded)
+                                  .map((video) => video.id),
+                              ]),
+                            ]
+                          : selected.filter(
+                              (id) =>
+                                !videoList!.items.some(
+                                  (video) => video.id === id,
+                                ),
+                            ),
+                      )
+                    }
+                  />
                 </th>
                 <th className="px-2 py-1.5 text-left font-semibold">Title</th>
                 <th className="px-2 py-1.5 text-left font-semibold">Channel</th>
@@ -465,7 +529,14 @@ export function VideosPage() {
                 <th className="px-2 py-1.5 text-left font-semibold">
                   Published
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">Details</th>
+                <th className="px-2 py-1.5 text-left font-semibold">
+                  Eligibility
+                </th>
+                <th className="px-2 py-1.5 text-left font-semibold">
+                  Screenshots
+                </th>
+                <th className="px-2 py-1.5 text-left font-semibold">PDF</th>
+                <th className="px-2 py-1.5 text-left font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -489,58 +560,42 @@ export function VideosPage() {
                     }
                   >
                     <td className="px-1.5 py-1.5">
-                      {video.thumbnail_url ? (
-                        <img
-                          src={video.thumbnail_url}
-                          alt={`Thumbnail for ${video.title}`}
-                          className="h-8 w-14 rounded object-cover"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div
-                          className="flex h-8 w-14 items-center justify-center rounded bg-muted"
-                          aria-hidden="true"
-                        >
-                          <Play size={14} className="text-muted-foreground" />
-                        </div>
-                      )}
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${video.title}`}
+                        disabled={
+                          video.is_excluded || !session.data?.authenticated
+                        }
+                        checked={selected.includes(video.id)}
+                        onChange={(event) =>
+                          setSelected((current) =>
+                            event.target.checked
+                              ? [...current, video.id]
+                              : current.filter((id) => id !== video.id),
+                          )
+                        }
+                      />
                     </td>
                     <td className="max-w-[200px] px-2 py-1.5">
                       <p className="line-clamp-2 text-xs font-medium leading-snug">
                         {video.title}
                       </p>
-                      {video.is_excluded && (
-                        <div
-                          className="mt-1 flex flex-wrap items-center gap-1"
-                          title={
-                            video.excluded_keywords.length > 0
-                              ? `Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`
-                              : "Excluded by keyword"
-                          }
-                        >
-                          <StatusBadge label="Excluded" tone="warning" />
-                          {video.excluded_keywords.length > 0 && (
-                            <span className="truncate text-[11px] text-amber-800">
-                              {video.excluded_keywords.join(", ")}
-                            </span>
-                          )}
-                        </div>
+                      {video.thumbnail_url && (
+                        <img
+                          loading="lazy"
+                          className="mt-1 h-8 w-14 rounded object-cover"
+                          src={video.thumbnail_url}
+                          alt={`Thumbnail for ${video.title}`}
+                        />
                       )}
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className="font-mono">
-                          {video.youtube_video_id}
-                        </span>
-                        <a
-                          href={video.video_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Watch ${video.title} on YouTube`}
-                          className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                      {video.is_excluded && (
+                        <span
+                          className="text-xs"
+                          title={`Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`}
                         >
-                          <ExternalLink size={11} aria-hidden="true" />
-                          Watch
-                        </a>
-                      </div>
+                          {video.excluded_keywords.join(", ")}
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
                       {channelLabel}
@@ -551,22 +606,113 @@ export function VideosPage() {
                     <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
                       {formatIST(video.published_at)}
                     </td>
-                    <td className="px-2 py-1.5">
-                      <DetailsPopover
-                        title="Video metadata"
-                        ariaLabel={`View details for ${video.title}`}
-                        items={[
-                          {
-                            label: "Discovered",
-                            value: formatIST(video.discovered_at),
-                          },
-                          {
-                            label: "YouTube ID",
-                            value: video.youtube_video_id,
-                          },
-                          { label: "Description", value: video.description },
-                        ]}
+                    <td className="px-2 py-1.5 text-xs">
+                      <StatusBadge
+                        label={video.is_excluded ? "Excluded" : "Eligible"}
+                        tone={video.is_excluded ? "warning" : "success"}
                       />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      {session.data?.authenticated &&
+                      !captureJobs.isPending &&
+                      !captureJobs.isError ? (
+                        <CaptureProgress
+                          job={jobs.find((job) => job.video_db_id === video.id)}
+                        />
+                      ) : (
+                        <span>—</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs">
+                      {jobs.find((job) => job.video_db_id === video.id)
+                        ?.pdf_size || video.pdf_available
+                        ? "Available"
+                        : "—"}
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <div className="flex flex-nowrap items-center gap-1">
+                        <a
+                          href={video.video_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open original YouTube video"
+                          aria-label={`Watch ${video.title} on YouTube`}
+                          className="inline-flex h-8 w-8 items-center justify-center"
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                        {video.pdf_available && (
+                          <>
+                            <ActionButton
+                              size="icon"
+                              tooltip="Preview historical PDF"
+                              onClick={() =>
+                                setPdfPreview({
+                                  id: video.id,
+                                  title: video.title,
+                                })
+                              }
+                            >
+                              <FileText size={14} />
+                            </ActionButton>
+                            <a
+                              href={pdfDownloadUrl(video.id)}
+                              title="Download historical PDF"
+                              aria-label="Download historical PDF"
+                              className="inline-flex h-8 w-8 items-center justify-center"
+                            >
+                              <Download size={14} />
+                            </a>
+                          </>
+                        )}
+                        {jobs.find((job) => job.video_db_id === video.id) ? (
+                          <CaptureActions
+                            job={jobs.find(
+                              (job) => job.video_db_id === video.id,
+                            )!}
+                            disabled={video.is_excluded}
+                          />
+                        ) : (
+                          <ActionButton
+                            size="icon"
+                            tooltip="Queue screenshot capture"
+                            disabled={
+                              video.is_excluded ||
+                              !session.data?.authenticated ||
+                              queue.isPending
+                            }
+                            onClick={() => queue.mutate(video.id)}
+                          >
+                            <Camera size={14} />
+                          </ActionButton>
+                        )}
+                        {jobs.find((job) => job.video_db_id === video.id)
+                          ?.status === "cancelled" && (
+                          <ActionButton
+                            size="icon"
+                            tooltip="Queue screenshot capture"
+                            disabled={video.is_excluded || queue.isPending}
+                            onClick={() => queue.mutate(video.id)}
+                          >
+                            <Camera size={14} />
+                          </ActionButton>
+                        )}
+                        <DetailsPopover
+                          title="Video metadata"
+                          ariaLabel={`View details for ${video.title}`}
+                          items={[
+                            {
+                              label: "Discovered",
+                              value: formatIST(video.discovered_at),
+                            },
+                            {
+                              label: "YouTube ID",
+                              value: video.youtube_video_id,
+                            },
+                            { label: "Description", value: video.description },
+                          ]}
+                        />
+                      </div>
                     </td>
                   </tr>
                 );
@@ -608,6 +754,12 @@ export function VideosPage() {
           description="Click 'Discover Videos' to search for lecture videos from your registered channels."
         />
       )}
+      <PdfPreviewModal
+        open={pdfPreview !== null}
+        videoId={pdfPreview?.id ?? null}
+        title={pdfPreview?.title ?? "PDF preview"}
+        onClose={() => setPdfPreview(null)}
+      />
     </PageContainer>
   );
 }

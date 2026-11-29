@@ -16,7 +16,6 @@ from app.domain.capture import CaptureError, CaptureRequest
 from app.infrastructure.capture_images import jpeg_dimensions
 
 PREFIX = "/api/v1/capture"
-PAIRING_KEY = "test-only-pairing-key-with-32-characters"
 ADMIN_TOKEN = "test-only-admin-token-with-32-characters"
 ADMIN_AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
 VIDEO = "KJ0OdCpIcZ4"
@@ -26,19 +25,29 @@ VIDEO = "KJ0OdCpIcZ4"
 def capture_client(migrated_client: TestClient) -> Iterator[TestClient]:
     settings = migrated_client.app.state.settings  # type: ignore[attr-defined]
     settings.capture_enabled = True
-    settings.capture_pairing_key = SecretStr(PAIRING_KEY)
     settings.capture_admin_token = SecretStr(ADMIN_TOKEN)
     yield migrated_client
 
 
-def register_installation(client: TestClient) -> dict[str, str]:
-    response = client.post(
-        f"{PREFIX}/register",
-        json={"installation_id": str(uuid4())},
-        headers={"Authorization": f"Bearer {PAIRING_KEY}"},
+def register_installation(client: TestClient, installation_id: str | None = None) -> dict[str, str]:
+    secret = f"secret-{uuid4()}-{uuid4()}"
+    created = client.post(
+        f"{PREFIX}/pairing/requests",
+        json={"installation_id": installation_id or str(uuid4()), "secret": secret},
     )
-    assert response.status_code == 200, response.text
-    return {"Authorization": f"Bearer {response.json()['token']}"}
+    assert created.status_code == 200, created.text
+    request_id = created.json()["request_id"]
+    approved = client.post(
+        f"{PREFIX}/admin/pairing/requests/{request_id}/approve",
+        headers=ADMIN_AUTH,
+    )
+    assert approved.status_code == 200, approved.text
+    polled = client.post(
+        f"{PREFIX}/pairing/requests/{request_id}/poll",
+        json={"secret": secret},
+    )
+    assert polled.status_code == 200, polled.text
+    return {"Authorization": f"Bearer {polled.json()['token']}"}
 
 
 def register_and_claim(
@@ -101,37 +110,28 @@ def test_disabled_by_default(migrated_client: TestClient) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, capture_enabled=True)
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, capture_pairing_key="short")
-    with pytest.raises(ValidationError):
-        Settings(
-            _env_file=None,
-            capture_enabled=True,
-            capture_pairing_key=SecretStr(PAIRING_KEY),
-            capture_admin_token=SecretStr(PAIRING_KEY),
-        )
+        Settings(_env_file=None, capture_admin_token="short")
 
 
-def test_legacy_poc_api_removed(capture_client: TestClient) -> None:
+def test_legacy_poc_and_manual_register_removed(capture_client: TestClient) -> None:
     client = capture_client
     assert client.get("/api/v1/capture-poc/health").status_code == 404
     reg_poc = client.post("/api/v1/capture-poc/register", json={"installation_id": str(uuid4())})
     assert reg_poc.status_code == 404
     assert client.get("/api/v1/capture-poc/jobs").status_code == 404
+    assert (
+        client.post(f"{PREFIX}/register", json={"installation_id": str(uuid4())}).status_code == 404
+    )
 
 
 def test_registration_auth_and_rotation(capture_client: TestClient) -> None:
     client = capture_client
-    installation = {"installation_id": str(uuid4())}
-    assert client.post(f"{PREFIX}/register", json=installation).status_code == 401
+    inst_id = str(uuid4())
     assert client.get(f"{PREFIX}/workers").status_code == 401
-    bootstrap = {"Authorization": f"Bearer {PAIRING_KEY}"}
-    first = client.post(f"{PREFIX}/register", json=installation, headers=bootstrap).json()["token"]
-    client.post(f"{PREFIX}/register", json=installation, headers=bootstrap)
-    assert (
-        client.get(f"{PREFIX}/workers", headers={"Authorization": f"Bearer {first}"}).status_code
-        == 401
-    )
-    assert client.get(f"{PREFIX}/workers", headers=register_installation(client)).status_code == 200
+    first_headers = register_installation(client, installation_id=inst_id)
+    second_headers = register_installation(client, installation_id=inst_id)
+    assert client.get(f"{PREFIX}/workers", headers=first_headers).status_code == 401
+    assert client.get(f"{PREFIX}/workers", headers=second_headers).status_code == 200
 
 
 def test_worker_ownership_and_assignment_generation(capture_client: TestClient) -> None:
@@ -244,11 +244,8 @@ def test_invalid_sample_schedule(timestamps: list[int]) -> None:
         )
 
 
-def test_empty_pairing_key_docker_default() -> None:
-    settings = Settings(
-        _env_file=None, capture_enabled=False, capture_pairing_key="", capture_admin_token=""
-    )
-    assert settings.capture_pairing_key is None
+def test_empty_admin_token_docker_default() -> None:
+    settings = Settings(_env_file=None, capture_enabled=False, capture_admin_token="")
     assert settings.capture_admin_token is None
 
 

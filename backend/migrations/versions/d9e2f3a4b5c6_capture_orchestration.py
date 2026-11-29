@@ -55,6 +55,8 @@ def upgrade() -> None:
     rows = conn.execute(sa.text("SELECT id, payload FROM capture_jobs")).fetchall()
     for row_id, raw_payload in rows:
         try:
+            if not isinstance(raw_payload, (str, bytes, bytearray)):
+                continue
             data = json.loads(raw_payload)
         except (TypeError, ValueError):
             continue

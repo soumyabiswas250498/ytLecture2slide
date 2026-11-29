@@ -4,34 +4,57 @@ A self-hosted workspace for discovering educational YouTube lectures, capturing 
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
 Channels and search keywords are configurable for different examinations.
 
-Phase 8.2C/8.2D stabilizes backend-controlled capture orchestration and simplifies the Chrome
-extension into a lightweight 1–4 worker capture client: IndexedDB screenshot storage,
-extension-side orchestration, and `/api/v1/capture-poc/*` are removed; management endpoints
-are secured with `CAPTURE_ADMIN_TOKEN`, origin/CSRF checks, and pairing rate limiting; lossless
-PDF generation runs asynchronously without blocking worker uploads/heartbeats; and up to 4
-parallel Chrome worker tabs are supported. See [the Phase 8.2C report](docs/PHASE8_2C_REPORT.md)
-and [the Phase 8.2D report](docs/PHASE8_2D_REPORT.md).
-Older phase reports describe historical behavior and are not current operating instructions.
+Phase 8.2E integrates backend-controlled captures into the dashboard. Videos supports selection,
+individual/bulk queueing and job controls; Processing Jobs monitors the queue and worker slots;
+the screenshot viewer loads one native image at a time; PDF Library combines historical and
+capture PDFs. See [the Phase 8.2E report](docs/PHASE8_2E_REPORT.md) for checks and pending live
+Chrome acceptance. Historical phase reports are evidence, not current operating instructions.
+
+Phase 8.2D stabilization found a stale decoded-frame sequence in the original environmental
+lecture. New seeks require decoded media-time proof in every tab; suspended background
+rendering times out safely. Full live acceptance and 1/2/4-worker benchmarks remain open;
+capacity stays 1. See [stabilization evidence](docs/PHASE8_2D_STABILIZATION_REPORT.md).
+
+## Which URL to use
+
+For Docker, use **http://127.0.0.1:8080** for both the dashboard and the extension's
+**Backend URL**. They address the same application through its frontend proxy. Temporary
+verification stacks are stopped after testing; they are not another backend to pair with.
+If the popup says **Backend connected**, pairing is already complete. Queue lectures in
+Videos, then click **Start workers** in the extension. The administrator token requested by
+Settings authenticates the dashboard administrator; it is not an extension pairing key.
 
 ## Workflow
 
-1. Manage channels or import a UTF-8 CSV in Channels.
-2. Select Discover Videos to query the YouTube Data API manually. Configure title exclusion
-   keywords in Settings; Videos retains metadata, filters and source links.
-3. Open an authorized YouTube watch page in regular Chrome. Select 360p, 480p or 720p manually.
-4. Pair the extension with the backend, confirm capture permission and start capture.
-5. Canvas captures native-size JPEGs at quality 85 after paused seeks and frame/timestamp checks.
-   Full mode uses 60-second intervals; single-frame and ten-random-timestamp modes remain available.
-6. Pause, resume or cancel in the extension. Access/readiness failures require explicit human
-   intervention. Pending uploads remain in IndexedDB and are retried before seeking more frames.
-7. Use Generate & save PDF in the extension after capture completes. Capture PDFs remain in
-   the authenticated capture API. The dashboard PDF Library continues to serve historical
-   slide PDFs with preview, individual download and ZIP downloads.
+1. Manage channels or import a UTF-8 CSV in Channels, then run manual Discover Videos.
+   Exclusion rules remain in Settings; excluded videos remain visible.
+2. Sign in once under **Settings → Connected Extensions** using the configured administrator
+   token. The server issues an HttpOnly session cookie; no administrator secret is persisted
+   in localStorage or embedded in frontend builds.
+3. In regular Chrome, click **Connect to Dashboard**, then approve its request in Settings.
+   Existing paired installations remain valid until revoked.
+4. Select authorized lectures in Videos and queue selected rows or all eligible filtered videos.
+   Duplicate unfinished jobs and videos with valid PDFs are skipped by the backend.
+   Use confirmed **Recapture selected**, or **Recapture lecture** on a terminal Processing
+   Jobs row, to create separate new captures while preserving original artifacts. Job-row
+   recapture preserves its saved timestamps, including lectures absent from Videos metadata.
+5. Start workers from the existing extension popup. Each worker mutes playback and requests
+   480p, falling back to native 360p. The backend supplies the timestamp schedule; Canvas
+   captures JPEG quality 85 without upscaling. Live four-tab reliability remains an acceptance
+   item; deployment capacity defaults to 1 and can be configured up to 4.
+6. Monitor Processing Jobs; pause, resume, cancel or retry there or in Videos. Resolve access
+   issues in Chrome before explicitly resuming. Preview chronological screenshots, navigate
+   with arrow keys, enlarge native images and retry missing timestamps.
+7. PDFs generate automatically and appear in the unified PDF Library. Preview, download,
+   select mixed historical/capture PDFs for ZIP, regenerate from saved screenshots, or explicitly
+   delete a PDF with confirmation. Cancelling regeneration preserves an earlier PDF.
 
-Processing Jobs shows recorded legacy history read-only. Historical `running` statuses are
-records, not live workers. Capture jobs remain in the paired extension; this phase does not
-introduce a new dashboard capture architecture. Images are not deduplicated, cropped to a
-smartboard, reconstructed, enhanced, OCRed or passed to an AI service.
+The backend owns jobs, leases, retries, recovery and PDF publication. Startup failures persist
+a bounded retry count and exponential-backoff deadline; delayed jobs do not block other
+assignments. Explicit resume/retry of failed work resets the startup budget. Extension
+preparation performs one attempt per assignment, without its own retry scheduler. The extension stores
+installation authentication and small worker state, not an image queue. Images are not
+cropped, deduplicated, enhanced, reconstructed, OCRed or sent to AI services.
 
 ## Setup
 
@@ -58,11 +81,10 @@ npm run dev
 Open http://localhost:5173. The Vite proxy forwards `/api` to loopback port 8000.
 The backend API documentation is at http://127.0.0.1:8000/docs.
 
-## Extension installation and recovery
+## Extension installation and pairing
 
-Set `CAPTURE_ENABLED=true` and distinct random `CAPTURE_PAIRING_KEY` and
-`CAPTURE_ADMIN_TOKEN` values (at least 32 characters each) in the backend environment, then
-restart it. Keep both credentials private. Build:
+Set `CAPTURE_ENABLED=true` and a random `CAPTURE_ADMIN_TOKEN` value (at least 32 characters) in
+the backend environment, then restart it. Keep `CAPTURE_ADMIN_TOKEN` private. Build:
 
 ```sh
 cd extension
@@ -71,20 +93,22 @@ npm run build
 ```
 
 Load `extension/dist` unpacked from `chrome://extensions` in regular Chrome. The default
-backend is `http://127.0.0.1:8000`. For deployment, set `CAPTURE_BACKEND_ORIGIN` while building
-to the backend's HTTPS origin (or `http://127.0.0.1:8080` when using local Compose).
-Only HTTPS and loopback HTTP origins are accepted. Host permissions and connection policy
-are restricted to that origin. Pair using the key input or a local key file. The backend
-exchanges the bootstrap key for an installation-owned token; it stores only the token hash.
+backend is `http://127.0.0.1:8000`. For deployment, set `CAPTURE_BACKEND_ORIGIN` (and optionally
+`CAPTURE_DASHBOARD_ORIGIN` if different) while building to the backend's HTTPS origin (or
+`http://127.0.0.1:8080` when using local Compose). Only HTTPS and loopback HTTP origins are
+accepted. Host permissions and connection policy follow the extension build configuration.
 
-Reload the existing extension after rebuilding; keep the same installation/profile.
-Do not uninstall it or clear its data while screenshots are pending. Existing IndexedDB
-frames, including those tagged with historical experimental strategies, can still upload.
-New and resumed captures use Canvas only. A pending job on Start prompts explicit Resume
-or Cancel; it never resumes automatically. Cancelled pending images are preserved.
-The offscreen document, alarms watchdog and extension orchestration remain until a later
-phase supplies backend-controlled recovery. `activeTab`, `scripting`, `storage`, `offscreen`
-and `alarms` remain necessary; `tabCapture` and visible-tab capture code are removed.
+Click **Connect to Dashboard** in the extension popup: the extension creates a 5-minute
+temporary pairing request with a private verification secret, opens **Settings → Connected
+Extensions** in the dashboard, and polls until an authenticated administrator approves the
+request. On approval, the backend issues an installation-owned Bearer token (storing only its
+SHA-256 hash) and persists the connection across Chrome and backend restarts until revoked.
+
+Reload the existing extension after rebuilding; retain the installation/profile and its
+connection. Do not clear its authentication to resolve a processing error. The popup can
+set a permitted backend URL; use an isolated test installation for another backend so the
+original pairing remains untouched. No offscreen document, IndexedDB outbox or alarms
+watchdog is used.
 
 ## Configuration
 
@@ -106,7 +130,7 @@ Retired environment keys are ignored and can be removed manually from private co
 | `PDF_DIR`, `PDF_MIN_FREE_DISK_MB` | `<storage>/pdfs`, `500` for ZIP bundling |
 | `PDF_ZIP_MAX_FILES`, `PDF_ZIP_MAX_TOTAL_BYTES` | `100`, `2147483648` |
 | `PDF_GENERATION` | Typed standalone PDF options; historical persisted compression settings remain available |
-| `CAPTURE_ENABLED`, `CAPTURE_PAIRING_KEY`, `CAPTURE_ADMIN_TOKEN` | `false`; distinct 32+ char pairing key and admin token required when enabled |
+| `CAPTURE_ENABLED`, `CAPTURE_ADMIN_TOKEN` | `false`; 32+ char admin token required when enabled |
 | `CAPTURE_CONCURRENT_LIMIT`, `CAPTURE_MAX_WORKERS` | `1` (configurable `1–4` after live verification), `4` |
 | `CAPTURE_MAX_UPLOAD_BYTES`, `CAPTURE_MAX_PIXELS` | `8388608`, `3686400` |
 | `VITE_API_URL`, `BACKEND_PROXY_URL` | `/api/v1`, `http://127.0.0.1:8000` |
@@ -132,15 +156,29 @@ Errors use `{"error":{"code":"...","message":"..."}}` without internal exception
 - `POST discovery/run`, `POST discovery/channel/{id}`: manual metadata discovery.
 - `GET/PUT settings/exclusion-keywords`: Unicode title rules and reevaluation.
 - `GET/PUT settings/pdf`, `GET pdfs/config`: retained persisted PDF configuration contracts.
-- `GET pipeline/runs`, `GET pipeline/runs/{id}`: recorded processing history only.
+- `GET pipeline/runs`, `GET pipeline/runs/{id}`: preserved historical API records; no legacy dashboard executor.
 - `GET pdfs`, `GET pdfs/{id}`, `GET pdfs/{id}/preview`, `GET pdfs/{id}/download`,
-  `POST pdfs/download-zip`, `DELETE pdfs/{id}`: historical library and explicit deletion.
+  `POST pdfs/download-zip`, `DELETE pdfs/{id}`: unified listing, historical files and explicit deletion.
+  ZIP bodies accept `video_ids` and `capture_job_ids`. With capture enabled, library operations
+  require the same administrator session as capture management.
   `GET/DELETE videos/{id}/pdf` remain for historical metadata/deletion compatibility.
 - `capture/*`: backend-controlled capture orchestration:
-  - Public/Bootstrap: `GET capture/health`, `POST capture/register` (rate-limited pairing key).
-  - Admin-authenticated (`CAPTURE_ADMIN_TOKEN` + origin/CSRF checks): `POST/GET capture/jobs`,
+  - Public/Pairing: `GET capture/health`, `POST capture/pairing/requests`,
+    `POST capture/pairing/requests/{id}/poll` (rate-limited, 5-minute TTL, secret-verified).
+  - Admin-authenticated (`CAPTURE_ADMIN_TOKEN` Bearer or `HttpOnly` admin session cookie +
+    origin/CSRF checks): `GET/POST/DELETE capture/admin/session`, `GET capture/admin/extensions`,
+    `POST capture/admin/pairing/requests/{id}/approve|reject`,
+    `POST capture/admin/extensions/{id}/revoke`, `POST/GET capture/jobs`,
     `GET capture/jobs/{uuid}`, `pause`, `resume`, `cancel`, `retry-frames`, `pdf` (POST/GET),
     `metrics`, and `GET capture/admin/workers`.
+  - Dashboard additions: `GET capture/dashboard`, `GET capture/dashboard/jobs` (paged search,
+    status, creation order and repeated `video_ids` filters), `GET capture/jobs/{id}/screenshots`
+    (paged metadata), `GET capture/jobs/{id}/screenshots/{timestamp}` (JPEG),
+    `DELETE capture/jobs/{id}/pdf`, and `GET/PUT capture/admin/settings`.
+    Capture PDF GET accepts `preview=true` for inline viewing.
+  - Cookie-authenticated mutations require `X-CSRF-Protection: 1`; the shared dashboard client
+    supplies it. Cross-site administrative requests are rejected. Sessions expire on backend
+    restart; sign in again through Settings. Installation tokens remain independently durable.
   - Worker-authenticated (installation Bearer token): `workers/register`, `workers`,
     `workers/{id}/claim`, `heartbeat`, `instructions`, `screenshots`, `failures`, `complete`.
 
@@ -148,6 +186,11 @@ Download actions, extraction/slide/crop routes, scheduling/settings, pipeline ex
 intermediate cleanup routes and slide-based PDF generation/retry/cancel are removed.
 Screenshot-derived PDF generation remains through the existing capture API and independent
 `PyMuPdfGenerator` Python interface. Historical PDF references to slide generations remain intact.
+
+Capture settings in the GUI persist concurrent video capacity (1–4, within the server worker
+limit) and screenshot interval (1–3600 seconds). Capacity affects new assignments; intervals
+apply only to newly queued jobs. Increasing capacity requires starting enough extension slots.
+Playback quality, JPEG quality, mute behavior and single PDF concurrency remain fixed defaults.
 
 ## Docker
 
@@ -162,7 +205,7 @@ published on loopback. Both containers run without root and have health checks.
 Stop using `docker compose down`; preserve the volume. Never use volume deletion to clean media.
 Backend images no longer install FFmpeg, Deno, OpenCV, yt-dlp, EJS or a scheduler.
 For remote access configure HTTPS and trusted access control; pairing alone does not secure
-the unauthenticated dashboard API. Nginx permits 8 MiB capture uploads by default; align its
+the remaining channel/discovery metadata API. Nginx permits 8 MiB capture uploads by default; align its
 limit if changing the backend upload setting.
 
 ## Quality checks

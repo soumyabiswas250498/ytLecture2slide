@@ -113,12 +113,14 @@ class PdfService:
             raise PdfNotFoundError("Generated PDF file is missing from storage.")
         return target, item
 
-    def build_zip_archive(self, video_ids: list[int]) -> tuple[Path, list[dict[str, object]]]:
+    def build_zip_archive(
+        self, video_ids: list[int], *, capture_entries: list[tuple[Path, str, int]] | None = None
+    ) -> tuple[Path, list[dict[str, object]]]:
         """Stream selected PDFs into a temporary ZIP file on disk."""
         unique_ids = list(dict.fromkeys(video_ids))
-        if not unique_ids:
+        if not unique_ids and not capture_entries:
             raise PdfError("Select at least one PDF to download.")
-        if len(unique_ids) > self.settings.pdf_zip_max_files:
+        if len(unique_ids) + len(capture_entries or []) > self.settings.pdf_zip_max_files:
             raise PdfError(
                 f"Cannot bundle more than {self.settings.pdf_zip_max_files} PDFs in a single ZIP."
             )
@@ -150,6 +152,8 @@ class PdfService:
             total_bytes += size
             valid_entries.append((path, archive_name, size))
 
+        valid_entries.extend(capture_entries or [])
+        total_bytes += sum(entry[2] for entry in capture_entries or [])
         if not valid_entries:
             raise PdfNotFoundError("None of the selected PDFs are available for download.")
         if total_bytes > self.settings.pdf_zip_max_total_bytes:

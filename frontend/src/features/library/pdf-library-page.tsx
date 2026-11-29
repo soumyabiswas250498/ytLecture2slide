@@ -1,3 +1,5 @@
+import { controlCapture } from "@/services/capture";
+import { RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Download, Eye, Search, Trash2, X } from "lucide-react";
@@ -31,6 +33,8 @@ import {
 import { PdfPreviewModal } from "./pdf-preview-modal";
 
 const PAGE_SIZE = 20;
+const itemKey = (item: PdfLibraryItem) =>
+  item.capture_job_id ?? String(item.video_id);
 
 const SORT_OPTIONS: readonly SelectOption<string>[] = [
   { value: "generated_at:desc", label: "Newest generated" },
@@ -58,8 +62,6 @@ function formatISTDate(iso: string): string {
       year: "numeric",
       month: "short",
       day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
     }).format(new Date(iso));
   } catch {
     return iso;
@@ -84,7 +86,7 @@ export function PdfLibraryPage() {
   const [sortOrder, setSortOrder] = useState<PdfSortOrder>("desc");
   const [page, setPage] = useState(1);
 
-  const [selectedMap, setSelectedMap] = useState<Map<number, PdfLibraryItem>>(
+  const [selectedMap, setSelectedMap] = useState<Map<string, PdfLibraryItem>>(
     new Map(),
   );
   const [previewTarget, setPreviewTarget] = useState<PdfLibraryItem | null>(
@@ -158,21 +160,31 @@ export function PdfLibraryPage() {
         },
         signal,
       ),
+    refetchInterval: 10000,
   });
 
+  const regenerate = useMutation({
+    mutationFn: (id: string) => controlCapture(id, "pdf"),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["capture"] });
+      setFeedback({ tone: "success", summary: "PDF regeneration queued." });
+    },
+    onError: (error) => setFeedback({ tone: "error", summary: error.message }),
+  });
   const deleteMutation = useMutation({
-    mutationFn: (videoId: number) => deletePdf(videoId),
-    onSuccess: (_data, videoId) => {
+    mutationFn: (item: PdfLibraryItem) =>
+      deletePdf(item.video_id, item.capture_job_id),
+    onSuccess: (_data, item) => {
       setDeleteTarget(null);
       setSelectedMap((prev) => {
         const next = new Map(prev);
-        next.delete(videoId);
+        next.delete(itemKey(item));
         return next;
       });
       setFeedback({ tone: "success", summary: "PDF deleted." });
       void queryClient.invalidateQueries({ queryKey: ["pdf-library"] });
       void queryClient.invalidateQueries({
-        queryKey: ["pdf-generation", videoId],
+        queryKey: ["pdf-generation", item.video_id],
       });
     },
     onError: (err) => {
@@ -182,7 +194,17 @@ export function PdfLibraryPage() {
   });
 
   const zipMutation = useMutation({
-    mutationFn: (ids: number[]) => downloadPdfsZip(ids),
+    mutationFn: (keys: string[]) => {
+      const items = keys.map((key) => selectedMap.get(key)!);
+      return downloadPdfsZip(
+        items
+          .filter((item) => !item.capture_job_id)
+          .map((item) => item.video_id),
+        items.flatMap((item) =>
+          item.capture_job_id ? [item.capture_job_id] : [],
+        ),
+      );
+    },
     onSuccess: ({ blob, filename, unavailableCount }) => {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -214,15 +236,15 @@ export function PdfLibraryPage() {
   const pageItems = useMemo(() => data?.items ?? [], [data?.items]);
   const allPageSelected =
     pageItems.length > 0 &&
-    pageItems.every((item) => selectedMap.has(item.video_id));
+    pageItems.every((item) => selectedMap.has(itemKey(item)));
 
   const toggleSelectAllOnPage = () => {
     setSelectedMap((prev) => {
       const next = new Map(prev);
       if (allPageSelected) {
-        for (const item of pageItems) next.delete(item.video_id);
+        for (const item of pageItems) next.delete(itemKey(item));
       } else {
-        for (const item of pageItems) next.set(item.video_id, item);
+        for (const item of pageItems) next.set(itemKey(item), item);
       }
       return next;
     });
@@ -231,8 +253,8 @@ export function PdfLibraryPage() {
   const toggleSelectOne = (item: PdfLibraryItem) => {
     setSelectedMap((prev) => {
       const next = new Map(prev);
-      if (next.has(item.video_id)) next.delete(item.video_id);
-      else next.set(item.video_id, item);
+      if (next.has(itemKey(item))) next.delete(itemKey(item));
+      else next.set(itemKey(item), item);
       return next;
     });
   };
@@ -266,6 +288,16 @@ export function PdfLibraryPage() {
         description="Preview and download generated lecture slide PDFs."
       />
 
+      {libraryQuery.error instanceof ApiError &&
+        libraryQuery.error.status === 401 && (
+          <p role="status">
+            Administrator session expired or missing.{" "}
+            <a className="text-primary underline" href="/settings">
+              Sign in through Connected Extensions
+            </a>
+            .
+          </p>
+        )}
       {feedback && (
         <NotificationAlert
           tone={feedback.tone}
@@ -414,6 +446,9 @@ export function PdfLibraryPage() {
                 <th className="px-2 py-1.5 text-left font-semibold">
                   Generated
                 </th>
+                <th className="px-2 py-1.5 text-left font-semibold">
+                  Screenshots
+                </th>
                 <th className="px-2 py-1.5 text-left font-semibold">Pages</th>
                 <th className="px-2 py-1.5 text-left font-semibold">Size</th>
                 <th className="px-2 py-1.5 text-right font-semibold">
@@ -424,24 +459,24 @@ export function PdfLibraryPage() {
             <tbody className="divide-y divide-border">
               {pageItems.map((item) => (
                 <tr
-                  key={item.video_id}
+                  key={itemKey(item)}
                   className="align-middle transition-colors hover:bg-muted/20"
                 >
                   <td className="px-2 py-1.5">
                     <input
                       type="checkbox"
                       aria-label={`Select ${item.video_title}`}
-                      checked={selectedMap.has(item.video_id)}
+                      checked={selectedMap.has(itemKey(item))}
                       onChange={() => toggleSelectOne(item)}
                       className="h-4 w-4 rounded border-border"
                     />
                   </td>
-                  <td className="max-w-[320px] px-2 py-1.5">
+                  <td className="max-w-[200px] px-2 py-1.5">
                     <p className="line-clamp-2 text-xs font-medium leading-snug">
                       {item.video_title}
                     </p>
                     <p
-                      className="mt-0.5 truncate text-[11px] text-muted-foreground"
+                      className="mt-0.5 max-w-[180px] truncate text-[11px] text-muted-foreground"
                       title={item.pdf_filename}
                     >
                       {item.pdf_filename}
@@ -455,6 +490,9 @@ export function PdfLibraryPage() {
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
                     {formatISTDate(item.generated_at)}
+                  </td>
+                  <td className="px-2 py-1.5 text-xs">
+                    {item.screenshot_count || "—"}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-xs tabular-nums">
                     {item.page_count}
@@ -473,7 +511,10 @@ export function PdfLibraryPage() {
                         <Eye size={14} aria-hidden="true" />
                       </ActionButton>
                       <a
-                        href={pdfDownloadUrl(item.video_id)}
+                        href={pdfDownloadUrl(
+                          item.video_id,
+                          item.capture_job_id,
+                        )}
                         download={item.pdf_filename}
                         title="Download PDF"
                         aria-label={`Download ${item.video_title}`}
@@ -481,6 +522,18 @@ export function PdfLibraryPage() {
                       >
                         <Download size={14} aria-hidden="true" />
                       </a>
+                      {item.capture_job_id && (
+                        <ActionButton
+                          size="icon"
+                          tooltip="Regenerate PDF from saved screenshots"
+                          disabled={regenerate.isPending || item.is_excluded}
+                          onClick={() =>
+                            regenerate.mutate(item.capture_job_id!)
+                          }
+                        >
+                          <RotateCcw size={14} />
+                        </ActionButton>
+                      )}
                       <ActionButton
                         size="icon"
                         variant="ghost"
@@ -527,13 +580,14 @@ export function PdfLibraryPage() {
       ) : (
         <EmptyState
           title="No generated PDFs yet"
-          description="Generate PDFs from processed lecture slides on the Videos page."
+          description="Completed captures appear here automatically."
         />
       )}
 
       <PdfPreviewModal
         open={previewTarget !== null}
         videoId={previewTarget?.video_id ?? null}
+        captureJobId={previewTarget?.capture_job_id}
         title={previewTarget?.video_title ?? "PDF preview"}
         filename={previewTarget?.pdf_filename}
         onClose={() => setPreviewTarget(null)}
@@ -544,14 +598,14 @@ export function PdfLibraryPage() {
         title="Delete generated PDF"
         description={
           deleteTarget
-            ? `Delete "${deleteTarget.pdf_filename}"? Source videos, extracted frames, and processed slides will be preserved.`
+            ? `Delete "${deleteTarget.pdf_filename}"? Saved screenshots and historical media will be preserved.`
             : undefined
         }
         confirmLabel="Confirm delete PDF"
         pendingLabel="Deleting…"
         isPending={deleteMutation.isPending}
         onConfirm={() => {
-          if (deleteTarget) deleteMutation.mutate(deleteTarget.video_id);
+          if (deleteTarget) deleteMutation.mutate(deleteTarget);
         }}
         onClose={() => setDeleteTarget(null)}
       />

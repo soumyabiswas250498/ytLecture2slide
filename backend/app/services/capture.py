@@ -21,6 +21,13 @@ from app.domain.capture import (
     CaptureRequest,
     CreateCaptureJobsRequest,
     CreateCaptureJobsResponse,
+    CreatePairingRequest,
+    CreatePairingResponse,
+    ExtensionInstallationView,
+    ExtensionsOverviewResponse,
+    PairingRequestView,
+    PollPairingRequest,
+    PollPairingResponse,
     ReportFailureRequest,
     WorkerClaimResponse,
     WorkerHeartbeatRequest,
@@ -29,6 +36,7 @@ from app.domain.capture import (
     generate_schedule,
     validate_job_transition,
 )
+from app.domain.capture_dashboard import CaptureDashboardSettings, ScreenshotItem, ScreenshotPage
 from app.domain.pdfs import PdfConfig, PdfDocumentMetadata, PdfError, PdfImageInput
 from app.infrastructure.capture_images import (
     jpeg_dimensions,
@@ -36,6 +44,7 @@ from app.infrastructure.capture_images import (
     validate_supported_resolution,
     verify_jpeg_file,
 )
+from app.infrastructure.models import AppSettingRecord
 from app.infrastructure.pdf_generator import PyMuPdfGenerator, validate_pdf_file
 from app.repositories.capture import CaptureRepository, CaptureTransaction
 from app.repositories.pdfs import PdfRepository
@@ -43,6 +52,7 @@ from app.repositories.videos import VideoRepository
 from app.services.capture_recovery import (
     compute_retry_update,
     inspect_job_frames,
+    retry_delay,
     select_instruction_batch,
 )
 from app.services.exclusion import VideoExclusionService
@@ -74,7 +84,39 @@ class CaptureService:
             thread_name_prefix="capture-pdf",
         )
         self._pdf_futures: dict[str, Future[None]] = {}
+        self._pdf_cancellations: dict[str, threading.Event] = {}
         self._shutting_down = False
+
+    def load_dashboard_settings(self) -> None:
+        with self.repository.sessions() as session:
+            saved = session.get(AppSettingRecord, "capture_dashboard_settings")
+            if saved is not None:
+                config = CaptureDashboardSettings.model_validate_json(saved.value_json)
+                self.settings.capture_concurrent_limit = config.concurrent_videos
+                self.settings.capture_interval_seconds = config.interval_seconds
+
+    def dashboard_settings(self) -> CaptureDashboardSettings:
+        return CaptureDashboardSettings(
+            concurrent_videos=self.settings.capture_concurrent_limit,
+            interval_seconds=self.settings.capture_interval_seconds,
+        )
+
+    def save_dashboard_settings(self, config: CaptureDashboardSettings) -> CaptureDashboardSettings:
+        if config.concurrent_videos > self.settings.capture_max_workers:
+            raise CaptureError("Concurrency exceeds configured maximum worker slots", 422)
+        with self.repository.transaction() as tx:
+            saved = tx.session.get(AppSettingRecord, "capture_dashboard_settings")
+            if saved is None:
+                tx.session.add(
+                    AppSettingRecord(
+                        key="capture_dashboard_settings", value_json=config.model_dump_json()
+                    )
+                )
+            else:
+                saved.value_json = config.model_dump_json()
+        self.settings.capture_concurrent_limit = config.concurrent_videos
+        self.settings.capture_interval_seconds = config.interval_seconds
+        return config
 
     def shutdown(self) -> None:
         self._shutting_down = True
@@ -120,7 +162,7 @@ class CaptureService:
         self, tx: CaptureTransaction, youtube_video_id: str, video_db_id: int | None
     ) -> bool:
         for existing in tx.jobs(youtube_video_id=youtube_video_id):
-            if existing.status == "completed" and existing.pdf_size > 0:
+            if existing.pdf_size > 0:
                 pdf_path = self._pdf_file_path(existing.id)
                 if pdf_path.is_file() and pdf_path.stat().st_size > 0:
                     try:
@@ -240,18 +282,181 @@ class CaptureService:
             "recovered_orphans": recovered_orphans,
         }
 
-    def register(self, installation_id: str) -> str:
-        token = secrets.token_urlsafe(32)
-        with self.repository.transaction() as tx:
-            tx.register(installation_id, self.token_hash(token))
-        return token
-
     def authenticate(self, token: str) -> str:
         with self.repository.transaction() as tx:
             return tx.owner(self.token_hash(token))
 
+    def create_pairing_request(self, payload: CreatePairingRequest) -> CreatePairingResponse:
+        now = time.time()
+        request_id = secrets.token_urlsafe(24)
+        expires_at = now + self.settings.capture_pairing_ttl_seconds
+        secret_hash = self.token_hash(payload.secret)
+        with self.repository.transaction() as tx:
+            tx.create_pairing_request(
+                request_id=request_id,
+                installation_id=str(payload.installation_id),
+                secret_hash=secret_hash,
+                label=payload.label,
+                created_at=now,
+                expires_at=expires_at,
+            )
+        logger.info("Extension pairing request created", extra={"job_id": request_id})
+        return CreatePairingResponse(request_id=request_id, expires_at=expires_at)
+
+    def poll_pairing_request(
+        self, request_id: str, payload: PollPairingRequest
+    ) -> PollPairingResponse:
+        now = time.time()
+        provided_hash = self.token_hash(payload.secret)
+        with self.repository.transaction() as tx:
+            record = tx.get_pairing_request(request_id)
+            if record is None:
+                raise CaptureError("Pairing request not found", 404)
+            if not secrets.compare_digest(provided_hash.encode(), record.secret_hash.encode()):
+                raise CaptureError("Invalid pairing verification secret", 401)
+            if record.status == "completed":
+                raise CaptureError("Pairing request has already been claimed", 409)
+            if record.status in ("pending", "approved") and now > record.expires_at:
+                record.status = "expired"
+                return PollPairingResponse(status="expired", expires_at=record.expires_at)
+            if record.status == "pending":
+                return PollPairingResponse(status="pending", expires_at=record.expires_at)
+            if record.status in ("rejected", "expired"):
+                return PollPairingResponse(
+                    status=record.status,
+                    expires_at=record.expires_at,
+                )
+            if record.status == "approved":
+                token = secrets.token_urlsafe(32)
+                tx.register(
+                    record.installation_id,
+                    self.token_hash(token),
+                    label=record.label,
+                )
+                record.status = "completed"
+                logger.info(
+                    "Extension pairing completed",
+                    extra={"job_id": record.installation_id},
+                )
+                return PollPairingResponse(
+                    status="approved",
+                    expires_at=record.expires_at,
+                    token=token,
+                )
+            raise CaptureError(f"Unsupported pairing request state: {record.status}", 409)
+
+    def _decide_pairing_request(self, request_id: str, decision: str) -> PairingRequestView:
+        now = time.time()
+        with self.repository.transaction() as tx:
+            record = tx.get_pairing_request(request_id)
+            if record is None:
+                raise CaptureError("Pairing request not found", 404)
+            if record.status == "pending" and now > record.expires_at:
+                record.status = "expired"
+                raise CaptureError("Pairing request has expired", 409)
+            if record.status != "pending":
+                raise CaptureError(
+                    f"Pairing request cannot be {decision} from status {record.status}",
+                    409,
+                )
+            record.status = decision
+            record.decided_at = now
+            return tx.to_pairing_request_view(record)
+
+    def approve_pairing_request(self, request_id: str) -> PairingRequestView:
+        view = self._decide_pairing_request(request_id, "approved")
+        logger.info("Extension pairing approved", extra={"job_id": request_id})
+        return view
+
+    def reject_pairing_request(self, request_id: str) -> PairingRequestView:
+        view = self._decide_pairing_request(request_id, "rejected")
+        logger.info("Extension pairing rejected", extra={"job_id": request_id})
+        return view
+
+    def list_extensions_overview(self) -> ExtensionsOverviewResponse:
+        now = time.time()
+        with self.repository.transaction() as tx:
+            self._recover_expired_leases(tx, now)
+            pending = tx.list_pending_pairing_requests(now)
+            installations = tx.list_installations()
+            workers = tx.list_all_workers()
+            workers_by_inst: dict[str, list[WorkerState]] = {}
+            for w in workers:
+                workers_by_inst.setdefault(w.installation_id, []).append(w)
+
+            extensions: list[ExtensionInstallationView] = []
+            for inst in installations:
+                inst_workers = workers_by_inst.get(inst.id, [])
+                active_count = sum(
+                    1
+                    for w in inst_workers
+                    if w.status in {"assigned", "capturing"}
+                    and w.last_heartbeat_at > now - self.settings.capture_lease_timeout_seconds
+                )
+                last_hb = max(
+                    (w.last_heartbeat_at for w in inst_workers),
+                    default=inst.last_seen_at,
+                )
+                extensions.append(
+                    ExtensionInstallationView(
+                        installation_id=inst.id,
+                        label=inst.label,
+                        status=tx.installation_status(inst),
+                        created_at=inst.created_at,
+                        last_seen_at=inst.last_seen_at,
+                        revoked_at=inst.revoked_at,
+                        active_worker_count=active_count,
+                        last_heartbeat_at=last_hb,
+                    )
+                )
+            return ExtensionsOverviewResponse(
+                pending_requests=pending,
+                extensions=extensions,
+            )
+
+    def revoke_installation(self, installation_id: str) -> ExtensionInstallationView:
+        now = time.time()
+        with self.repository.transaction() as tx:
+            inst = tx.get_installation(installation_id)
+            if inst is None:
+                raise CaptureError("Extension installation not found", 404)
+            inst.status = "revoked"
+            inst.revoked_at = now
+            workers = tx.list_workers(installation_id)
+            for worker in workers:
+                if worker.assigned_job_id is not None:
+                    job = tx.job(None, worker.assigned_job_id)
+                    if job.status in ("assigned", "capturing", "retrying"):
+                        job.status = "queued"
+                        job.assigned_installation_id = None
+                        job.assigned_worker_id = None
+                        job.lease_expires_at = None
+                        job.updated_at = now
+                        job.message = "Extension connection revoked; re-queued"
+                        tx.save(None, job)
+                worker.assigned_job_id = None
+                worker.status = "offline"
+                worker.lease_expires_at = None
+                worker.last_error = "Extension connection revoked"
+                tx.upsert_worker(worker, now=now)
+            logger.info("Extension installation revoked", extra={"job_id": installation_id})
+            return ExtensionInstallationView(
+                installation_id=inst.id,
+                label=inst.label,
+                status=tx.installation_status(inst),
+                created_at=inst.created_at,
+                last_seen_at=inst.last_seen_at,
+                revoked_at=inst.revoked_at,
+                active_worker_count=0,
+                last_heartbeat_at=max(
+                    (w.last_heartbeat_at for w in workers),
+                    default=inst.last_seen_at,
+                ),
+            )
+
     def create_jobs(self, request: CreateCaptureJobsRequest) -> CreateCaptureJobsResponse:
         """Queue one or more videos into the persistent backend capture queue."""
+        interval = request.interval_seconds or self.settings.capture_interval_seconds
         created: list[CaptureJob] = []
         skipped: list[BulkJobSkipItem] = []
         seen_yt_ids: set[str] = set()
@@ -314,20 +519,20 @@ class CaptureService:
                     title=title,
                     duration=duration,
                     authorized=True,
-                    interval_seconds=request.interval_seconds,
+                    interval_seconds=interval,
                     timestamps=spec.timestamps,
                 )
                 schedule = (
                     sorted(spec.timestamps)
                     if spec.timestamps is not None
-                    else generate_schedule(duration, request.interval_seconds)
+                    else generate_schedule(duration, interval)
                 )
                 now = time.time()
                 job = CaptureJob(
                     id=str(uuid4()),
                     request=capture_req,
                     video_db_id=video_db_id,
-                    interval_seconds=request.interval_seconds,
+                    interval_seconds=interval,
                     status="queued",
                     timestamps=schedule,
                     missing_timestamps=list(schedule),
@@ -340,15 +545,19 @@ class CaptureService:
                 logger.info("Capture job queued", extra={"job_id": job.id})
         return CreateCaptureJobsResponse(created=created, skipped=skipped)
 
+    def reconcile_worker_leases(self) -> None:
+        with self.repository.transaction() as tx:
+            self._recover_expired_leases(tx, time.time())
+
     def jobs(self, owner: str | None = None, *, status: str | None = None) -> list[CaptureJob]:
         with self.repository.transaction() as tx:
             self._recover_expired_leases(tx, time.time())
-            return [self._refresh_job_state(tx, job) for job in tx.jobs(owner, status=status)]
+            return tx.jobs(owner, status=status)
 
     def get(self, owner: str | None, job_id: str) -> CaptureJob:
         with self.repository.transaction() as tx:
             self._recover_expired_leases(tx, time.time())
-            return self._refresh_job_state(tx, tx.job(owner, job_id))
+            return tx.job(owner, job_id)
 
     def register_worker(self, installation_id: str, worker_id: str) -> WorkerRegistrationResponse:
         now = time.time()
@@ -383,7 +592,36 @@ class CaptureService:
     def list_workers(self, installation_id: str | None = None) -> list[WorkerState]:
         with self.repository.transaction() as tx:
             self._recover_expired_leases(tx, time.time())
-            return tx.list_workers(installation_id)
+            workers = tx.list_workers(installation_id)
+            assigned_ids = [worker.assigned_job_id for worker in workers if worker.assigned_job_id]
+            from sqlalchemy import select
+
+            from app.infrastructure.capture_models import CaptureJobRecord
+
+            jobs = {
+                job.id: job
+                for job in (
+                    CaptureJob.model_validate_json(payload)
+                    for payload in tx.session.scalars(
+                        select(CaptureJobRecord.payload).where(
+                            CaptureJobRecord.id.in_(assigned_ids)
+                        )
+                    )
+                )
+            }
+            for worker in workers:
+                if (
+                    worker.last_heartbeat_at
+                    < time.time() - self.settings.capture_lease_timeout_seconds
+                ):
+                    worker.status = "offline"
+                job = jobs.get(worker.assigned_job_id or "")
+                if job:
+                    worker.video_title = job.request.title
+                    worker.current_timestamp = max(job.captured, default=None)
+                    worker.captured_count = len(job.captured)
+                    worker.expected_count = len(job.timestamps)
+            return workers
 
     def claim_job(
         self,
@@ -417,6 +655,11 @@ class CaptureService:
                 return WorkerClaimResponse(assigned=False, reason="concurrency_limit_reached")
 
             for candidate in tx.jobs(status="queued"):
+                if (
+                    candidate.startup_next_retry_at is not None
+                    and candidate.startup_next_retry_at > now
+                ):
+                    continue
                 excluded, reason = self._is_excluded(candidate.request.title, candidate.video_db_id)
                 if excluded:
                     candidate.status = "failed"
@@ -631,6 +874,21 @@ class CaptureService:
                     validate_job_transition(job.status, "awaiting_user_action")
                     job.status = "awaiting_user_action"
                     job.interventions += 1
+                elif category == "transient":
+                    job.startup_failure_count += 1
+                    if job.startup_failure_count > self.settings.capture_max_retries:
+                        validate_job_transition(job.status, "failed")
+                        job.status = "failed"
+                        job.startup_next_retry_at = None
+                    else:
+                        validate_job_transition(job.status, "queued")
+                        job.status = "queued"
+                        delay = retry_delay(
+                            job.startup_failure_count,
+                            self.settings.capture_retry_base_delay_seconds,
+                            self.settings.capture_retry_max_delay_seconds,
+                        )
+                        job.startup_next_retry_at = now + delay
                 else:
                     validate_job_transition(job.status, "failed")
                     job.status = "failed"
@@ -713,6 +971,8 @@ class CaptureService:
             validate_job_transition(job.status, "queued")
             job.status = "queued"
             job.message = message or "Resumed to queue"
+            job.startup_failure_count = 0
+            job.startup_next_retry_at = None
             job.updated_at = now
             self._refresh_job_state(tx, job)
             tx.save(None, job)
@@ -729,7 +989,11 @@ class CaptureService:
             job.updated_at = now
             self._refresh_job_state(tx, job)
             tx.save(None, job)
-            return job
+        with self._pdf_lock:
+            cancel = self._pdf_cancellations.get(job_id)
+            if cancel is not None:
+                cancel.set()
+        return job
 
     def retry_frames(self, job_id: str, timestamps: list[int] | None = None) -> CaptureJob:
         now = time.time()
@@ -737,18 +1001,27 @@ class CaptureService:
             job = tx.job(None, job_id)
             if job.status == "cancelled":
                 raise CaptureError("Cancelled jobs cannot be retried", 409)
+            self._refresh_job_state(tx, job)
             targets = (
                 timestamps
                 if timestamps is not None
-                else [s.timestamp for s in tx.retry_states(job_id)]
+                else sorted(
+                    set(job.missing_timestamps) | {s.timestamp for s in tx.retry_states(job_id)}
+                )
             )
             for ts in targets:
                 if ts not in job.timestamps:
                     raise CaptureError("Timestamp is outside the capture schedule", 422)
                 tx.delete_retry_state(job_id, ts)
-            if job.status == "failed":
-                validate_job_transition(job.status, "queued")
+            if job.status == "completed" and not job.missing_timestamps:
+                raise CaptureError("No missing screenshots; regenerate the PDF instead")
+            if job.status in {"failed", "completed"}:
+                # Explicit integrity recovery is the sole exception for completed captures.
+                if job.status != "completed":
+                    validate_job_transition(job.status, "queued")
                 job.status = "queued"
+                job.startup_failure_count = 0
+                job.startup_next_retry_at = None
                 job.message = "Explicit frame retry requested"
             job.updated_at = now
             self._refresh_job_state(tx, job)
@@ -764,6 +1037,8 @@ class CaptureService:
         assignment_generation: int | None = None,
         auto_generate_pdf: bool = True,
     ) -> CaptureJob:
+        incomplete = False
+        should_enqueue = False
         now = time.time()
         with self.repository.transaction() as tx:
             job = tx.job(None if worker_id is not None else owner, job_id)
@@ -780,22 +1055,24 @@ class CaptureService:
                     "retrying",
                 }:
                     tx.save(None, job)
-                    raise CaptureError(
-                        "Every scheduled timestamp must be uploaded before completion", 409
-                    )
-                self._release_worker_assignment(tx, job, now=now)
-                if not auto_generate_pdf:
-                    job.status = "completed"
+                    incomplete = True
+                    result_job = job
+                else:
+                    self._release_worker_assignment(tx, job, now=now)
+                    if not auto_generate_pdf:
+                        job.status = "completed"
+                        job.updated_at = now
+                        tx.save(None, job)
+                        return job
+                    validate_job_transition(job.status, "generating_pdf")
+                    job.status = "generating_pdf"
+                    job.message = None
                     job.updated_at = now
                     tx.save(None, job)
-                    return job
-                validate_job_transition(job.status, "generating_pdf")
-                job.status = "generating_pdf"
-                job.message = None
-                job.updated_at = now
-                tx.save(None, job)
-                result_job = job
-                should_enqueue = True
+                    result_job = job
+                    should_enqueue = True
+        if incomplete:
+            raise CaptureError("Every scheduled timestamp must be uploaded before completion", 409)
         if should_enqueue:
             self._enqueue_pdf_generation(job_id)
         return result_job
@@ -831,11 +1108,25 @@ class CaptureService:
             existing = self._pdf_futures.get(job_id)
             if existing is not None and not existing.done():
                 return existing
+            self._pdf_cancellations[job_id] = threading.Event()
             future = self._pdf_executor.submit(self._run_pdf_generation, job_id)
             self._pdf_futures[job_id] = future
-            return future
+        future.add_done_callback(lambda completed: self._forget_pdf_future(job_id, completed))
+        return future
+
+    def _forget_pdf_future(self, job_id: str, completed: Future[None]) -> None:
+        with self._pdf_lock:
+            if self._pdf_futures.get(job_id) is completed:
+                self._pdf_futures.pop(job_id, None)
+        # A regenerate request can arrive after publication but before this future finishes.
+        if completed.exception() is None and not self._shutting_down:
+            with self.repository.transaction() as tx:
+                regenerate = tx.job(None, job_id).status == "generating_pdf"
+            if regenerate:
+                self._enqueue_pdf_generation(job_id)
 
     def _run_pdf_generation(self, job_id: str) -> None:
+        pending_pdf = self._job_dir(job_id) / f"{uuid4()}.pending.pdf"
         try:
             with self.repository.transaction() as tx:
                 job = tx.job(None, job_id)
@@ -852,7 +1143,7 @@ class CaptureService:
                     tx.save(None, job)
                     return
 
-            pdf_dest = self._pdf_file_path(job_id)
+            pdf_dest = pending_pdf
             try:
                 result = self.generator.generate(
                     [
@@ -868,6 +1159,7 @@ class CaptureService:
                         source_url=f"https://www.youtube.com/watch?v={job.request.video_id}",
                     ),
                     pdf_dest,
+                    cancel=self._pdf_cancellations.get(job_id),
                     config=PdfConfig(
                         compression="lossless",
                         min_free_disk_mb=self.settings.capture_min_free_disk_mb,
@@ -876,6 +1168,8 @@ class CaptureService:
             except (PdfError, OSError, RuntimeError) as exc:
                 with self.repository.transaction() as tx:
                     failed_job = tx.job(None, job_id)
+                    if failed_job.status == "cancelled":
+                        return
                     failed_job.status = "failed"
                     failed_job.message = f"PDF generation failed: {exc}"
                     failed_job.updated_at = time.time()
@@ -885,6 +1179,20 @@ class CaptureService:
 
             with self.repository.transaction() as tx:
                 completed_job = tx.job(None, job_id)
+                if completed_job.status != "generating_pdf":
+                    return
+                try:
+                    pending_pdf.replace(self._pdf_file_path(job_id))
+                except OSError:
+                    completed_job.status = "failed"
+                    completed_job.message = (
+                        "PDF publication failed; check storage permissions and free space, "
+                        "then retry PDF generation"
+                    )
+                    completed_job.updated_at = time.time()
+                    tx.save(None, completed_job)
+                    logger.error("Capture PDF publication failed", extra={"job_id": job_id})
+                    return
                 completed_job.pdf_size = result.file_size_bytes
                 completed_job.status = "completed"
                 completed_job.message = None
@@ -893,10 +1201,45 @@ class CaptureService:
                 tx.save(None, completed_job)
                 logger.info("Capture PDF generated", extra={"job_id": job_id})
         finally:
+            pending_pdf.unlink(missing_ok=True)
             with self._pdf_lock:
-                current = self._pdf_futures.get(job_id)
-                if current is not None and current.done():
-                    self._pdf_futures.pop(job_id, None)
+                self._pdf_cancellations.pop(job_id, None)
+
+    def screenshot_page(self, job_id: str, page: int, page_size: int) -> ScreenshotPage:
+        with self.repository.transaction() as tx:
+            job = tx.job(None, job_id)
+            timestamps = job.timestamps[(page - 1) * page_size : page * page_size]
+            frames = {frame.timestamp: frame for frame in tx.frames(job.id, timestamps)}
+            return ScreenshotPage(
+                items=[
+                    ScreenshotItem(timestamp=timestamp, frame=frames.get(timestamp))
+                    for timestamp in timestamps
+                ],
+                total=len(job.timestamps),
+                page=page,
+                page_size=page_size,
+            )
+
+    def screenshot_path(self, job_id: str, timestamp: int) -> Path:
+        with self.repository.transaction() as tx:
+            job = tx.job(None, job_id)
+            if timestamp not in job.captured:
+                raise CaptureError("Screenshot is missing; retry this timestamp", 404)
+        path = self._frame_path(job_id, timestamp)
+        if not path.is_file() or path.is_symlink():
+            raise CaptureError("Screenshot is missing; retry this timestamp", 404)
+        return path
+
+    def delete_pdf(self, job_id: str) -> None:
+        with self.repository.transaction() as tx:
+            job = tx.job(None, job_id)
+            if job.status == "generating_pdf":
+                raise CaptureError("Wait for PDF generation before deleting it")
+            path = self._pdf_file_path(job.id)
+            path.unlink(missing_ok=True)
+            job.pdf_size = 0
+            job.updated_at = time.time()
+            tx.save(None, job)
 
     def pdf_path(self, owner: str | None, job_id: str) -> Path:
         job = self.get(owner, job_id)

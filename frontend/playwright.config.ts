@@ -17,11 +17,13 @@ export default defineConfig({
     : [
         {
           command:
-            "sh -c '../backend/.venv/bin/alembic upgrade head && exec ../backend/.venv/bin/python -m app'",
+            "sh -c '../backend/.venv/bin/alembic upgrade head && PYTHONPATH=. ../backend/.venv/bin/python scripts/seed_dashboard_verification.py --allow-test-data && exec ../backend/.venv/bin/python -m app'",
           cwd: "../backend",
           url: `http://127.0.0.1:${backendPort}/api/v1/ready`,
           env: {
             APP_ENV: "test",
+            CAPTURE_ENABLED: "true",
+            CAPTURE_ADMIN_TOKEN: "phase82e-isolated-test-admin-token-32chars",
             STORAGE_DIR: storage,
             DATABASE_PATH: join(storage, "database", "app.db"),
             BACKEND_PORT: backendPort,

@@ -77,6 +77,11 @@ def select_instruction_batch(
     return eligible, earliest_retry
 
 
+def retry_delay(attempt_count: int, base_delay_seconds: float, max_delay_seconds: float) -> float:
+    """Shared bounded backoff for startup and timestamp failures."""
+    return float(min(base_delay_seconds * (2 ** (attempt_count - 1)), max_delay_seconds))
+
+
 def compute_retry_update(
     existing: FrameRetryState | None,
     *,
@@ -117,7 +122,7 @@ def compute_retry_update(
         )
         return state, category
 
-    delay = min(base_delay_seconds * (2 ** (attempt_count - 1)), max_delay_seconds)
+    delay = retry_delay(attempt_count, base_delay_seconds, max_delay_seconds)
     state = FrameRetryState(
         timestamp=timestamp,
         attempt_count=attempt_count,

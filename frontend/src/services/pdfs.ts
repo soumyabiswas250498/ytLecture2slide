@@ -10,6 +10,9 @@ export const pdfCompressionModeSchema = z.enum([
 ]);
 
 export const pdfLibraryItemSchema = z.object({
+  capture_job_id: z.string().nullable().optional(),
+  screenshot_count: z.number().optional(),
+  status: z.string().optional(),
   video_id: z.number(),
   youtube_video_id: z.string(),
   video_title: z.string(),
@@ -52,8 +55,10 @@ export interface PdfListParams {
   page_size?: number;
 }
 
-export function deletePdf(videoId: number) {
-  return apiDelete(`pdfs/${videoId}`);
+export function deletePdf(videoId: number, captureJobId?: string | null) {
+  return apiDelete(
+    captureJobId ? `capture/jobs/${captureJobId}/pdf` : `pdfs/${videoId}`,
+  );
 }
 
 export function listPdfs(params: PdfListParams, signal?: AbortSignal) {
@@ -76,22 +81,37 @@ export function listPdfs(params: PdfListParams, signal?: AbortSignal) {
   return apiGet(query ? `pdfs?${query}` : "pdfs", pdfLibraryPageSchema, signal);
 }
 
-export function pdfPreviewUrl(videoId: number): string {
+export function pdfPreviewUrl(
+  videoId: number,
+  captureJobId?: string | null,
+): string {
+  if (captureJobId)
+    return `${config.apiUrl.replace(/\/$/, "")}/capture/jobs/${captureJobId}/pdf?preview=true`;
   return `${config.apiUrl.replace(/\/$/, "")}/pdfs/${videoId}/preview`;
 }
 
-export function pdfDownloadUrl(videoId: number): string {
+export function pdfDownloadUrl(
+  videoId: number,
+  captureJobId?: string | null,
+): string {
+  if (captureJobId)
+    return `${config.apiUrl.replace(/\/$/, "")}/capture/jobs/${captureJobId}/pdf`;
   return `${config.apiUrl.replace(/\/$/, "")}/pdfs/${videoId}/download`;
 }
 
 export async function downloadPdfsZip(
   videoIds: number[],
+  captureJobIds: string[] = [],
 ): Promise<{ blob: Blob; filename: string; unavailableCount: number }> {
   const base = config.apiUrl.replace(/\/$/, "");
   const response = await fetch(`${base}/pdfs/download-zip`, {
+    credentials: "include",
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ video_ids: videoIds }),
+    headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
+    body: JSON.stringify({
+      video_ids: videoIds,
+      capture_job_ids: captureJobIds,
+    }),
   });
   if (!response.ok) {
     let message = `ZIP download failed (${response.status})`;
