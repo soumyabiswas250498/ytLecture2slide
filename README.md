@@ -10,10 +10,17 @@ the screenshot viewer loads one native image at a time; PDF Library combines his
 capture PDFs. See [the Phase 8.2E report](docs/PHASE8_2E_REPORT.md) for checks and pending live
 Chrome acceptance. Historical phase reports are evidence, not current operating instructions.
 
-Phase 8.2D stabilization found a stale decoded-frame sequence in the original environmental
-lecture. New seeks require decoded media-time proof in every tab; suspended background
-rendering times out safely. Full live acceptance and 1/2/4-worker benchmarks remain open;
-capacity stays 1. See [stabilization evidence](docs/PHASE8_2D_STABILIZATION_REPORT.md).
+Phase 8.2D adds a native blue **Lecture Capture** worker group, decoded initialization at zero
+(or the first missing timestamp on resume), and tab closure after backend screenshot completion,
+before PDF generation. Paused/intervention tabs remain available. Reload the existing extension
+build to grant the additional `tabGroups` permission; pairing is preserved.
+
+The suspect lecture has a separate verified 45-page recapture; all 19 suspect timestamps
+match fresh foreground frames exactly. Phase 8.2D acceptance remains incomplete: background
+rendering/startup failures persist. Bounded 1/2/4-worker observations captured 17/15/7 of 251
+frames each, with no completed lectures/PDFs; they do not establish benchmark speedup.
+The user requested a safe checkpoint: workers stopped, no queued/active jobs, concurrency 1,
+and all media preserved. See [checkpoint and pending work](docs/PHASE8_2D_STABILIZATION_REPORT.md).
 
 ## Which URL to use
 
@@ -40,7 +47,10 @@ Settings authenticates the dashboard administrator; it is not an extension pairi
    recapture preserves its saved timestamps, including lectures absent from Videos metadata.
 5. Start workers from the existing extension popup. Each worker mutes playback and requests
    480p, falling back to native 360p. The backend supplies the timestamp schedule; Canvas
-   captures JPEG quality 85 without upscaling. Live four-tab reliability remains an acceptance
+   captures JPEG quality 85 without upscaling. Worker tabs open inactive in one collapsible blue
+   Lecture Capture group. New jobs initialize at zero; resumes seek directly to missing frames.
+   Acknowledged screenshot completion closes the tab while PDFs generate separately. Paused
+   and intervention tabs stay accessible. Live unattended reliability remains an acceptance
    item; deployment capacity defaults to 1 and can be configured up to 4.
 6. Monitor Processing Jobs; pause, resume, cancel or retry there or in Videos. Resolve access
    issues in Chrome before explicitly resuming. Preview chronological screenshots, navigate

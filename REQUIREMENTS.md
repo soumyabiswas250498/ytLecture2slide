@@ -54,3 +54,22 @@ FR-18: Explicit dashboard recapture creates separate jobs and preserves original
 job-row recapture preserves the saved schedule and supports lectures without discovered rows.
 
 Acceptance evidence and unresolved live checks: docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+FR-19: Extension-created capture tabs use one native blue `Lecture Capture` group; serialize
+creation, reuse proven ownership after service-worker/browser recovery, preserve collapse/focus,
+and never adopt or close unrelated tabs. Group names and remembered numeric IDs alone are not
+ownership proof. Missing tab-session proof must preserve tabs for review. Use only `tabGroups`
+as the added permission; remove unused `activeTab`.
+FR-20: After existing mute/quality/resolution preparation, pause and validate a decoded frame
+at zero for new jobs or directly at the first missing backend timestamp for resumed jobs.
+Only backend-scheduled timestamps are uploaded; committed valid frames are not recaptured.
+FR-21: Close owned worker tabs only after successful backend screenshot completeness
+acknowledgment, independently of PDF completion; distinguish intentional closure from failure,
+restore retained-tab settings, preserve paused/intervention tabs and claim subsequent work.
+
+Current live evidence: corrected jjs 45-page recapture and all 19 suspect timestamp comparisons
+pass. Full unattended background/failure/benchmark acceptance remains open; default capacity 1.
+Bounded 1/2/4 observations captured 17/15/7 of 251 frames without a completed lecture/PDF;
+these do not satisfy full benchmark acceptance. Recovery must block replacement-tab creation
+when matching retained tabs have uncertain ownership proof. Preserve collapse when adding tabs.
+The user requested checkpoint/stop: workers stopped, no queued/active jobs, media preserved.

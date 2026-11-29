@@ -151,3 +151,35 @@ Confirmed dashboard recapture uses the existing regeneration contract to create 
 original files remain immutable. Job-row recapture passes the existing timestamp schedule and
 source metadata, including orphan/direct jobs. No new acquisition stack, API route, scheduler,
 dependency or Chrome permission. Capacity remains 1 pending live acceptance.
+
+## Worker tab lifecycle follow-up (Phase 8.2D)
+
+`extension/src/worker-tabs.ts` isolates native tab ownership/grouping/release from backend job
+orchestration. A serialized tab-management queue prevents concurrent group creation; group
+identity is recovered from proven owned tabs, never a title search. The existing trusted local
+storage records job/video ownership and an opaque marker; the tab sessionStorage holds only
+that marker. Recovery revalidates the video and marker through scripting before accepting new
+tab/group IDs. Missing proof preserves tabs for review. User group collapse and active focus
+are never changed. Mixed user groups are not adopted. Only `tabGroups` permission is added;
+unused `activeTab` is removed. No dependency or backend contract changes.
+
+Worker preparation receives zero for a fresh job or the first missing backend timestamp for a
+resume, then uses the unchanged decoded media-time seek validation. Resolution recovery receives
+the current timestamp. Successful backend completion authorizes owned-tab removal before PDF
+completion; slot detachment prevents false onRemoved failures. Retained tabs restore layout and
+discardability. Persisted running-pool and intentional-closing state support service-worker
+wake/recovery without image storage, a second retry scheduler, or a new keep-alive mechanism.
+SessionStorage survival through actual Chrome restart is still a live acceptance requirement.
+
+Preparation's validated snapshot supplies the first matching backend timestamp, avoiding a
+redundant paused seek. Stale queued callbacks are discarded within the same deadline; valid
+paused decoded evidence remains mandatory. Adding tabs preserves an existing group's collapse;
+unnecessary regrouping is skipped. Recovery stages records until proof is verified; matching
+lecture tabs with unavailable proof block startup rather than opening replacements.
+
+The suspect lecture has two verified 45-page captures and exact agreement at 19 suspect times.
+Background startup/rendering remains unreliable. Chrome restart exposed missing ownership proof;
+the final fail-safe guard has regression coverage but still needs controlled live acceptance.
+Backend restart/recreation retained committed frames. Full live acceptance and completed 1/2/4
+benchmarks remain open. User requested checkpoint/stop; workers stopped, default capacity 1.
+See [the checkpoint report](docs/PHASE8_2D_STABILIZATION_REPORT.md).

@@ -407,7 +407,10 @@ async function verifyDecodedResolution(
   );
 }
 
-async function prepareVideo(expectedId: string): Promise<{
+async function prepareVideo(
+  expectedId: string,
+  initialTimestamp = 0,
+): Promise<{
   snapshot: ReturnType<typeof snapshot>;
   targetHeight: TargetQualityHeight;
 }> {
@@ -446,7 +449,7 @@ async function prepareVideo(expectedId: string): Promise<{
   assertPreparedResolution(video.videoHeight, targetHeight);
 
   return {
-    snapshot: snapshot(expectedId),
+    snapshot: await seek(expectedId, initialTimestamp),
     targetHeight,
   };
 }
@@ -463,7 +466,8 @@ async function handle(raw: unknown): Promise<unknown> {
     restoreLayout();
     return null;
   }
-  if (input.action === "prepare") return prepareVideo(input.videoId);
+  if (input.action === "prepare")
+    return prepareVideo(input.videoId, input.timestamp);
   if (input.action === "inspect") return snapshot(input.videoId);
   if (input.action === "seek") return seek(input.videoId, input.timestamp ?? 0);
   const info = snapshot(input.videoId);

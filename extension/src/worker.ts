@@ -25,6 +25,7 @@ import {
   type WorkerSlotView,
 } from "./contracts";
 import { assertPreparedResolution } from "./resolution";
+import { WorkerTabs } from "./worker-tabs";
 
 void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
@@ -39,6 +40,9 @@ interface WorkerSlot extends WorkerSlotView {
 let poolRunning = false;
 let poolConcurrency = 4;
 const slots = new Map<string, WorkerSlot>();
+const workerTabs = new WorkerTabs();
+let workerLoops: Promise<void>[] = [];
+let startingPool: Promise<PoolStatus> | null = null;
 
 function snapshotPool(): PoolStatus {
   return {
@@ -121,64 +125,14 @@ async function ensureWorkerTab(
   slot: WorkerSlot,
   videoId: string,
 ): Promise<number> {
-  const targetUrl = `https://www.youtube.com/watch?v=${videoId}`;
-  if (slot.tabId !== null) {
-    try {
-      const existing = await chrome.tabs.get(slot.tabId);
-      if (existing.id !== undefined) {
-        if (!existing.url || !existing.url.includes(`v=${videoId}`)) {
-          await chrome.tabs.update(existing.id, { url: targetUrl });
-          await waitForTabComplete(existing.id);
-        }
-        await chrome.scripting.executeScript({
-          target: { tabId: existing.id },
-          files: ["content.js"],
-        });
-        await chrome.tabs
-          .update(existing.id, { autoDiscardable: false, muted: true })
-          .catch(() => undefined);
-        return existing.id;
-      }
-    } catch {
-      slot.tabId = null;
-    }
-  }
-  const created = await chrome.tabs.create({ url: targetUrl, active: false });
-  if (created.id === undefined) {
-    throw new Error("Failed to open worker capture tab");
-  }
-  slot.tabId = created.id;
-  await chrome.tabs
-    .update(created.id, { autoDiscardable: false, muted: true })
-    .catch(() => undefined);
-  await waitForTabComplete(created.id);
+  if (!slot.jobId) throw new Error("Worker has no assigned job");
+  const tabId = await workerTabs.open(slot.jobId, videoId);
+  slot.tabId = tabId;
   await chrome.scripting.executeScript({
-    target: { tabId: created.id },
+    target: { tabId },
     files: ["content.js"],
   });
-  return created.id;
-}
-
-async function waitForTabComplete(tabId: number): Promise<void> {
-  const current = await chrome.tabs.get(tabId);
-  if (current.status === "complete") return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(onUpdated);
-      reject(new Error("Lecture tab load timed out"));
-    }, 30000);
-    const onUpdated = (
-      updatedId: number,
-      change: { status?: string },
-    ): void => {
-      if (updatedId === tabId && change.status === "complete") {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-        resolve();
-      }
-    };
-    chrome.tabs.onUpdated.addListener(onUpdated);
-  });
+  return tabId;
 }
 
 async function runAssignedJob(
@@ -193,6 +147,7 @@ async function runAssignedJob(
   const generation = slot.assignmentGeneration;
   let currentTimestamp: number | undefined;
   let jobAborted = false;
+  let captureCompleted = false;
   slot.abortJob = () => {
     jobAborted = true;
   };
@@ -213,11 +168,24 @@ async function runAssignedJob(
   }, heartbeatMs);
 
   try {
+    const initial = await getInstructions(slot.workerId, jobId, generation);
+    if (!["assigned", "capturing", "retrying"].includes(initial.status)) return;
+    if (initial.missing_timestamps.length === 0) {
+      await completeJob(slot.workerId, jobId, generation);
+      captureCompleted = true;
+      return;
+    }
     const tabId = await ensureWorkerTab(slot, videoId);
     const prepared = await preparedVideoSchema.parse(
-      await tabCommand(tabId, videoId, "prepare"),
+      await tabCommand(
+        tabId,
+        videoId,
+        "prepare",
+        initial.committed_count === 0 ? 0 : initial.missing_timestamps[0],
+      ),
     );
     let targetHeight = prepared.targetHeight;
+    let preparedSnapshot: typeof prepared.snapshot | null = prepared.snapshot;
 
     while (shouldContinue()) {
       const instr = await getInstructions(slot.workerId, jobId, generation);
@@ -241,6 +209,7 @@ async function runAssignedJob(
       if (instr.assigned_batch.length === 0) {
         if (instr.missing_timestamps.length === 0) {
           await completeJob(slot.workerId, jobId, generation);
+          captureCompleted = true;
           slot.status = "completed";
           break;
         }
@@ -258,17 +227,21 @@ async function runAssignedJob(
       for (const timestamp of instr.assigned_batch) {
         if (!shouldContinue()) break;
         currentTimestamp = timestamp;
-        let info = snapshotSchema.parse(
-          await tabCommand(tabId, videoId, "seek", timestamp),
-        );
+        // Preparation already proved this paused decoded frame. Seeking it again can
+        // leave a paused player without a new compositor callback for unchanged pixels.
+        let info =
+          preparedSnapshot?.time === timestamp
+            ? preparedSnapshot
+            : snapshotSchema.parse(
+                await tabCommand(tabId, videoId, "seek", timestamp),
+              );
+        preparedSnapshot = null;
         if (info.geometry.videoHeight !== targetHeight) {
           const recovered = preparedVideoSchema.parse(
-            await tabCommand(tabId, videoId, "prepare"),
+            await tabCommand(tabId, videoId, "prepare", timestamp),
           );
           targetHeight = recovered.targetHeight;
-          info = snapshotSchema.parse(
-            await tabCommand(tabId, videoId, "seek", timestamp),
-          );
+          info = recovered.snapshot;
         }
         assertPreparedResolution(info.geometry.videoHeight, targetHeight);
         const frame = await captureFrame(tabId, videoId, info, timestamp);
@@ -307,8 +280,14 @@ async function runAssignedJob(
     clearInterval(heartbeat);
     slot.abortJob = null;
     if (slot.tabId !== null) {
-      await tabCommand(slot.tabId, videoId, "restore").catch(() => undefined);
+      const tabId = slot.tabId;
+      // Detach before Chrome emits onRemoved: intentional closure is not a failure.
+      slot.tabId = null;
+      await tabCommand(tabId, videoId, "restore").catch(() => undefined);
     }
+    await workerTabs.finish(jobId, captureCompleted).catch((err) => {
+      slot.lastError = errorMessage(err);
+    });
     slot.jobId = null;
     slot.videoId = null;
     slot.assignmentGeneration = null;
@@ -357,10 +336,23 @@ async function runWorkerLoop(slot: WorkerSlot): Promise<void> {
 }
 
 async function startPool(concurrency: number): Promise<PoolStatus> {
+  if (startingPool) return startingPool;
+  startingPool = initializePool(concurrency);
+  try {
+    return await startingPool;
+  } finally {
+    startingPool = null;
+  }
+}
+
+async function initializePool(concurrency: number): Promise<PoolStatus> {
   if (poolRunning) return snapshotPool();
+  await Promise.all(workerLoops);
+  await workerTabs.recover();
   poolRunning = true;
   poolConcurrency = Math.min(4, Math.max(1, concurrency));
   slots.clear();
+  workerLoops = [];
   for (let i = 1; i <= poolConcurrency; i++) {
     const workerId = `worker-${i}`;
     const slot: WorkerSlot = {
@@ -377,13 +369,14 @@ async function startPool(concurrency: number): Promise<PoolStatus> {
       abortJob: null,
     };
     slots.set(workerId, slot);
-    void runWorkerLoop(slot);
+    workerLoops.push(runWorkerLoop(slot));
   }
   await publishPoolState();
   return snapshotPool();
 }
 
 async function stopPool(): Promise<PoolStatus> {
+  if (startingPool) await startingPool;
   poolRunning = false;
   for (const slot of slots.values()) {
     slot.stopped = true;
@@ -519,6 +512,7 @@ async function handle(
   raw: unknown,
   sender: chrome.runtime.MessageSender,
 ): Promise<unknown> {
+  await startup;
   const input = z
     .object({ target: z.literal("worker"), action: z.string() })
     .passthrough()
@@ -572,6 +566,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  void workerTabs.forget(tabId);
   for (const slot of slots.values()) {
     if (slot.tabId === tabId) {
       slot.tabId = null;
@@ -604,6 +599,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
       }
       slot.tabId = null;
       slot.abortJob?.();
+      void workerTabs.forget(tabId);
       if (slot.jobId && slot.assignmentGeneration !== null) {
         const msg = "Worker tab navigated away from assigned lecture";
         slot.lastError = msg;
@@ -621,4 +617,19 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   }
 });
 
-void publishPoolState();
+const startup = chrome.storage.local
+  .get("poolStatus")
+  .then(async (stored) => {
+    const previous = z
+      .object({
+        running: z.boolean(),
+        concurrency: z.number().int().min(1).max(4),
+      })
+      .safeParse(stored.poolStatus);
+    if (previous.success && previous.data.running) {
+      await startPool(previous.data.concurrency);
+    }
+  })
+  .catch((err) =>
+    console.error("Worker pool recovery failed", errorMessage(err)),
+  );

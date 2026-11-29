@@ -2,16 +2,24 @@
 
 ## Current phase — 8.2D stabilization (2026-11-29)
 
-Status: **In progress; live acceptance pending**. Bounded durable startup retries, decoded
-frame proof in every tab, and separate dashboard recapture are implemented. Original four
-PDFs pass 251-page byte/label checks, but the jjs repeated-frame sequence remains unacceptable
-for content accuracy. Full fresh comparison, four real workers, background/minimized/MV3
-checks, controlled live failures and 1/2/4-worker resource benchmarks remain outstanding.
-Production capacity stays 1. Private dashboard sign-in is needed after Docker deployment;
-pairing credentials and original artifacts are retained.
+Status: **Checkpointed and stopped at the user's request; final live acceptance incomplete**.
+Grouping/ownership, decoded initialization, completion-driven closure and safe recovery are
+implemented; final extension checks pass (81 tests, lint, types, format and build).
+Separate jjs recapture/reference PDFs each have 45 pages; all 19 suspect positions match exactly.
+All 255 original JPEG/PDF hashes remain unchanged.
 
-See [stabilization report](docs/PHASE8_2D_STABILIZATION_REPORT.md) for exact evidence and limits.
-Do not declare acceptance or start Phase 8.2F. No commit/push/merge.
+Background rendering/startup failures remain. Bounded 1/2/4 observations produced 17/15/7 of
+251 frames with no completed lectures/PDFs; full speedup/resource comparisons are pending.
+Backend restart/recreation preserved 204 frames; Chrome restart preserved 196 but exposed lost
+ownership proof and duplicate grouping. The later fail-safe guard needs controlled live restart
+acceptance. Collapse/cancellation/tab-close recovery have bounded evidence; minimized/MV3,
+network/upload/PDF interruption and final-build full recapture remain open.
+
+Workers are stopped, no jobs queued/active, and concurrency is restored to 1. Originals,
+partial captures, PDFs, pairing and volumes remain intact. Retained test tabs/groups need review;
+synced-group deletion was previously rejected by automatic approval review and was not bypassed.
+On explicit resume, investigate background rendering before repeating complete live workloads.
+See [checkpoint report](docs/PHASE8_2D_STABILIZATION_REPORT.md). No Phase 8.2F or commit/push/merge.
 
 ## Previous phase — 8.2E (2026-11-29)
 

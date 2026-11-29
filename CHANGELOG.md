@@ -4,6 +4,38 @@ Record actual changes to ytLecture2slide here. Maintain a chronological developm
 
 ## [Unreleased]
 
+### Checkpoint — Phase 8.2D paused by user (2026-11-29)
+
+- Preserve collapse during additions/retries; avoid unnecessary regrouping. Retain uncertain
+  ownership records and fail startup safely instead of creating replacement tabs after restart.
+- Reuse the initial validated frame and wait past queued stale callbacks within the original
+  deadline. Remove the unverified playback experiment; paused decoded proof remains required.
+- Verify final extension: 81 tests, lint, types, formatting and build pass. Recheck all 255
+  original hashes unchanged. No dependencies, migrations or backend contracts added.
+- Record bounded 1/2/4 observations (17/15/7 frames; no completed lecture/PDF), backend
+  restart/recreation preservation, Chrome ownership failure, cancellation and tab-close evidence.
+  Full acceptance remains incomplete. Earlier current-status statements below are historical.
+- Stop workers, restore concurrency 1, verify no queued/active jobs and retain artifacts/tabs.
+  No commit/push/merge or Phase 8.2F. See docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+### Changed — Phase 8.2D worker lifecycle (2026-11-29)
+
+- Add native blue Lecture Capture grouping, serialized creation, persistent tab-session ownership
+  and safe group recovery. Preserve collapse/focus and unrelated tabs. Add `tabGroups`, remove
+  unused `activeTab`; no dependencies or backend contracts changed.
+- Initialize decoded playback at zero for new jobs or first missing backend timestamp on resume.
+  Close completed owned tabs after backend screenshot acknowledgment, independently of PDFs;
+  preserve intervention tabs and distinguish intentional closure from worker failure.
+- Complete separate 45-frame/45-page jjs recapture and independent foreground reference. All 19
+  suspect positions match pixels exactly; corrected hashes are 45 unique versus original 27.
+  Verify 255 original JPEG/PDF file hashes unchanged.
+- Verify 186 backend, 75 extension and 49 frontend tests; 13 local and 13 Docker E2E; lint/types,
+  builds, migrations and Compose checks pass. Retain capacity 1: unattended background startup
+  failed, live benchmarks/recovery are incomplete and Chrome window control became unavailable.
+- Keep three intermediate duplicate test groups pending approval after automatic review rejected
+  synced deletion across devices. No cleanup bypass, original deletion, commit or Phase 8.2F.
+  Current evidence and pending work: docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
 ### Fixed — Phase 8.2D acceptance stabilization (2026-11-29)
 
 - Persist bounded startup failure count/backoff and skip delayed claims; explicit resume resets

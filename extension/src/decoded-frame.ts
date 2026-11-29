@@ -5,7 +5,11 @@ export async function seekDecodedFrame(
   timeoutMs = 30000,
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
+    let callbackId = 0;
+    let settled = false;
+    let sawStaleFrame = false;
     const cleanup = () => {
+      settled = true;
       clearTimeout(timer);
       video.removeEventListener("error", failed);
       video.cancelVideoFrameCallback(callbackId);
@@ -17,25 +21,37 @@ export async function seekDecodedFrame(
     const timer = setTimeout(() => {
       cleanup();
       reject(
-        new Error("Frame rendering timed out. Check buffering and resume."),
+        new Error(
+          sawStaleFrame
+            ? "Rendered frame is stale; retry this timestamp"
+            : "Frame rendering timed out. Check buffering and resume.",
+        ),
       );
     }, timeoutMs);
-    video.addEventListener("error", failed, { once: true });
-    const callbackId = video.requestVideoFrameCallback((_now, metadata) => {
-      cleanup();
+    const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
+      if (settled) return;
+      if (!Number.isFinite(metadata.mediaTime) || !video.paused) {
+        cleanup();
+        reject(new Error("Rendered frame is stale; retry this timestamp"));
+        return;
+      }
       if (
-        !Number.isFinite(metadata.mediaTime) ||
         Math.abs(metadata.mediaTime - timestamp) > 0.3 ||
         video.seeking ||
-        !video.paused ||
         video.readyState < 2 ||
         Math.abs(video.currentTime - timestamp) > 0.3
       ) {
-        reject(new Error("Rendered frame is stale; retry this timestamp"));
-      } else {
-        resolve();
+        // A queued pre-seek callback can arrive before the requested frame. Reject its
+        // pixels, but keep waiting within the same deadline for valid decoded proof.
+        sawStaleFrame = true;
+        callbackId = video.requestVideoFrameCallback(onFrame);
+        return;
       }
-    });
+      cleanup();
+      resolve();
+    };
+    video.addEventListener("error", failed, { once: true });
+    callbackId = video.requestVideoFrameCallback(onFrame);
     // A new seek is required even when the clock already equals the requested time.
     video.currentTime = timestamp;
   });

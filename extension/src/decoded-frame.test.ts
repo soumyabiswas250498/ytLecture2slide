@@ -36,12 +36,61 @@ describe("decoded seek validation", () => {
     },
   );
 
+  it("resets a remembered playback position to the decoded initial frame", async () => {
+    const { video, render } = player(1906);
+    const pending = seekDecodedFrame(video, 0);
+    expect(video.currentTime).toBe(0);
+    render(0);
+    await pending;
+  });
+
   it("rejects stale pixels despite correct currentTime and seeked event", async () => {
     const { video, render } = player();
-    const pending = seekDecodedFrame(video, 1920);
+    vi.useFakeTimers();
+    const pending = seekDecodedFrame(video, 1920, 100);
+    const result = expect(pending).rejects.toThrow("Rendered frame is stale");
     video.dispatchEvent(new Event("seeked"));
     render(1560);
-    await expect(pending).rejects.toThrow("Rendered frame is stale");
+    await vi.advanceTimersByTimeAsync(100);
+    await result;
+  });
+
+  it("ignores a pre-seek callback until the target frame is actually decoded", async () => {
+    const { video, render } = player();
+    let resolved = false;
+    const pending = seekDecodedFrame(video, 1920).then(() => {
+      resolved = true;
+    });
+    render(1560);
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(video.requestVideoFrameCallback).toHaveBeenCalledTimes(2);
+    render(1920);
+    await pending;
+    expect(resolved).toBe(true);
+  });
+
+  it("requires paused, buffered and settled playback even at the correct media time", async () => {
+    const { video, render } = player();
+    Object.assign(video, { seeking: true });
+    const pending = seekDecodedFrame(video, 60);
+    render(60);
+    expect(video.requestVideoFrameCallback).toHaveBeenCalledTimes(2);
+    Object.assign(video, { seeking: false });
+    render(60);
+    await pending;
+  });
+
+  it("never extends the original deadline for repeated stale callbacks", async () => {
+    vi.useFakeTimers();
+    const { video, render } = player();
+    const pending = seekDecodedFrame(video, 1920, 100);
+    const result = expect(pending).rejects.toThrow("Rendered frame is stale");
+    render(1560);
+    await vi.advanceTimersByTimeAsync(60);
+    render(1560);
+    await vi.advanceTimersByTimeAsync(40);
+    await result;
   });
 
   it("times out safely when background decoding never supplies evidence", async () => {
@@ -55,7 +104,7 @@ describe("decoded seek validation", () => {
     expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
   });
 
-  it.each([NaN, Infinity, 1560])(
+  it.each([NaN, Infinity])(
     "rejects invalid media time %s",
     async (mediaTime) => {
       const { video, render } = player();

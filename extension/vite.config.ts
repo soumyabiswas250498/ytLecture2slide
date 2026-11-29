@@ -39,7 +39,7 @@ export default defineConfig({
               name: "Lecture frame capture",
               version: "0.2.0",
               minimum_chrome_version: "116",
-              permissions: ["activeTab", "scripting", "storage", "tabs"],
+              permissions: ["scripting", "storage", "tabs", "tabGroups"],
               host_permissions: [
                 "http://127.0.0.1/*",
                 "http://localhost/*",

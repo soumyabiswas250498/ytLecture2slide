@@ -55,6 +55,7 @@ vi.stubGlobal("chrome", {
   },
   tabs: {
     create: vi.fn().mockResolvedValue({ id: 99 }),
+    query: vi.fn().mockResolvedValue([]),
     onRemoved: { addListener: vi.fn() },
     onUpdated: { addListener: vi.fn() },
   },
