@@ -1,5 +1,26 @@
 # Changelog
 
+### Changed — compact Processing metrics (2026-11-30)
+
+- Set Processing content to 336px instead of filling remaining space.
+- Keep Speed, Elapsed and ETA together on one line; center Processing heading and content.
+
+### Changed — compact Video column (2026-11-30)
+
+- Cap Video at 240px, truncate titles with ellipsis and expose full titles on hover.
+- Give Processing remaining space with a 288px minimum; preserve equal cell padding.
+
+### Changed — Videos table spacing (2026-11-30)
+
+- Center PDF heading, controls and empty state. Use equal cell padding and content-sized
+  utility columns, with the Video column taking remaining width.
+
+### Changed — Videos table action placement (2026-11-30)
+
+- Place YouTube/details beside thumbnails, logs beside processing status and artifact controls in PDF.
+- Keep only applicable processing controls in Actions; preserve confirmations and screenshots without PDFs.
+- Reuse existing controls and APIs; no backend or extension changes.
+
 ### Changed — browser media retention limit (2026-11-30)
 
 - Increase the shared active-download and retained-media budget from 512 MiB to 1 GiB

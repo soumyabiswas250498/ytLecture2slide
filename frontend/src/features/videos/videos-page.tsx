@@ -466,7 +466,7 @@ export function VideosPage() {
           <DataTable>
             <thead>
               <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground uppercase">
-                <th className="w-14 px-1.5 py-1.5 text-left font-semibold">
+                <th className="w-px px-3 py-1.5 text-left font-semibold">
                   <input
                     type="checkbox"
                     aria-label="Select all eligible videos on page"
@@ -499,22 +499,30 @@ export function VideosPage() {
                     }
                   />
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">Title</th>
-                <th className="px-2 py-1.5 text-left font-semibold">Channel</th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-60 min-w-60 px-3 py-1.5 text-left font-semibold">
+                  Video
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
+                  Channel
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Duration
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Published
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Eligibility
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-90 px-3 py-1.5 text-center font-semibold">
                   Processing
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">PDF</th>
-                <th className="px-2 py-1.5 text-left font-semibold">Actions</th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-center font-semibold">
+                  PDF
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -527,6 +535,12 @@ export function VideosPage() {
                   (video.channel_id !== null
                     ? `Channel #${video.channel_id}`
                     : "Unknown Channel");
+                const job = jobs.find((item) => item.video_db_id === video.id);
+                const hasPdf = Boolean(
+                  job?.pdf_size || video.pdf_available || video.pdf_job_id,
+                );
+                const disabled =
+                  video.is_excluded || !session.data?.authenticated;
                 return (
                   <tr
                     key={video.id}
@@ -537,7 +551,7 @@ export function VideosPage() {
                         : "align-top transition-colors hover:bg-muted/20"
                     }
                   >
-                    <td className="px-1.5 py-1.5">
+                    <td className="px-3 py-1.5">
                       <input
                         type="checkbox"
                         aria-label={`Select ${video.title}`}
@@ -554,63 +568,22 @@ export function VideosPage() {
                         }
                       />
                     </td>
-                    <td className="max-w-[200px] px-2 py-1.5">
-                      <p className="line-clamp-2 text-xs font-medium leading-snug">
+                    <td className="w-60 max-w-60 px-3 py-1.5">
+                      <p
+                        title={video.title}
+                        className="truncate text-xs font-medium leading-snug"
+                      >
                         {video.title}
                       </p>
-                      {video.thumbnail_url && (
-                        <img
-                          loading="lazy"
-                          className="mt-1 h-8 w-14 rounded object-cover"
-                          src={video.thumbnail_url}
-                          alt={`Thumbnail for ${video.title}`}
-                        />
-                      )}
-                      {video.is_excluded && (
-                        <span
-                          className="text-xs"
-                          title={`Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`}
-                        >
-                          {video.excluded_keywords.join(", ")}
-                        </span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
-                      {channelLabel}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs tabular-nums text-muted-foreground">
-                      {formatDuration(video.duration_seconds)}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
-                      {formatIST(video.published_at)}
-                    </td>
-                    <td className="px-2 py-1.5 text-xs">
-                      <StatusBadge
-                        label={video.is_excluded ? "Excluded" : "Eligible"}
-                        tone={video.is_excluded ? "warning" : "success"}
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {session.data?.authenticated &&
-                      !captureJobs.isPending &&
-                      !captureJobs.isError ? (
-                        <StreamProgress
-                          job={jobs.find((job) => job.video_db_id === video.id)}
-                        />
-                      ) : (
-                        <span>—</span>
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5 text-xs">
-                      {jobs.find((job) => job.video_db_id === video.id)
-                        ?.pdf_size ||
-                      video.pdf_available ||
-                      video.pdf_job_id
-                        ? "Available"
-                        : "—"}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <div className="flex flex-nowrap items-center gap-1">
+                      <div className="mt-1 flex flex-nowrap items-center gap-1">
+                        {video.thumbnail_url && (
+                          <img
+                            loading="lazy"
+                            className="h-8 w-14 shrink-0 rounded object-cover"
+                            src={video.thumbnail_url}
+                            alt={`Thumbnail for ${video.title}`}
+                          />
+                        )}
                         <ActionLink
                           href={video.video_url}
                           target="_blank"
@@ -620,49 +593,6 @@ export function VideosPage() {
                         >
                           <ExternalLink size={14} />
                         </ActionLink>
-                        {(video.pdf_available || video.pdf_job_id) &&
-                          !jobs.find((job) => job.video_db_id === video.id)
-                            ?.pdf_size && (
-                            <PdfActions
-                              videoId={video.id}
-                              jobId={video.pdf_job_id}
-                              onPreview={() =>
-                                setPdfPreview({
-                                  id: video.id,
-                                  title: video.title,
-                                  jobId: video.pdf_job_id,
-                                })
-                              }
-                            />
-                          )}
-                        {jobs.find((job) => job.video_db_id === video.id) ? (
-                          <StreamActions
-                            job={jobs.find(
-                              (job) => job.video_db_id === video.id,
-                            )!}
-                            disabled={
-                              video.is_excluded || !session.data?.authenticated
-                            }
-                          />
-                        ) : (
-                          <>
-                            <ExecutionLogs />
-                            <ActionButton
-                              size="icon"
-                              tooltip="Queue stream processing"
-                              disabled={
-                                video.is_excluded ||
-                                !session.data?.authenticated ||
-                                video.pdf_available ||
-                                Boolean(video.pdf_job_id) ||
-                                queue.isPending
-                              }
-                              onClick={() => queue.mutate(video.id)}
-                            >
-                              <Play size={14} />
-                            </ActionButton>
-                          </>
-                        )}
                         <DetailsPopover
                           title="Video metadata"
                           ariaLabel={`View details for ${video.title}`}
@@ -689,6 +619,92 @@ export function VideosPage() {
                             { label: "Description", value: video.description },
                           ]}
                         />
+                      </div>
+                      {video.is_excluded && (
+                        <span
+                          className="text-xs"
+                          title={`Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`}
+                        >
+                          {video.excluded_keywords.join(", ")}
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground">
+                      {channelLabel}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs tabular-nums text-muted-foreground">
+                      {formatDuration(video.duration_seconds)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground">
+                      {formatIST(video.published_at)}
+                    </td>
+                    <td className="px-3 py-1.5 text-xs">
+                      <StatusBadge
+                        label={video.is_excluded ? "Excluded" : "Eligible"}
+                        tone={video.is_excluded ? "warning" : "success"}
+                      />
+                    </td>
+                    <td className="w-90 px-3 py-1.5 text-center">
+                      <div className="mx-auto w-84 [&>div>div:first-child]:justify-center">
+                        {session.data?.authenticated &&
+                        !captureJobs.isPending &&
+                        !captureJobs.isError ? (
+                          <StreamProgress
+                            job={job}
+                            statusAction={<ExecutionLogs jobId={job?.id} />}
+                          />
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-1.5 text-center text-xs">
+                      <div className="flex flex-nowrap items-center justify-center gap-1">
+                        {job &&
+                          (job.captured.length > 0 || job.pdf_size > 0) && (
+                            <StreamActions
+                              job={job}
+                              disabled={disabled}
+                              section="artifacts"
+                            />
+                          )}
+                        {hasPdf && !job?.pdf_size && (
+                          <PdfActions
+                            videoId={video.id}
+                            jobId={video.pdf_job_id}
+                            onPreview={() =>
+                              setPdfPreview({
+                                id: video.id,
+                                title: video.title,
+                                jobId: video.pdf_job_id,
+                              })
+                            }
+                          />
+                        )}
+                        {!hasPdf && <span>—</span>}
+                      </div>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <div className="flex flex-nowrap items-center gap-1">
+                        {job ? (
+                          <StreamActions
+                            job={job}
+                            disabled={disabled}
+                            section="processing"
+                          />
+                        ) : !disabled &&
+                          !hasPdf &&
+                          !captureJobs.isPending &&
+                          !captureJobs.isError ? (
+                          <ActionButton
+                            size="icon"
+                            tooltip="Start processing"
+                            disabled={queue.isPending}
+                            onClick={() => queue.mutate(video.id)}
+                          >
+                            <Play size={14} />
+                          </ActionButton>
+                        ) : null}
                       </div>
                     </td>
                   </tr>

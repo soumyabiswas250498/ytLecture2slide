@@ -1,5 +1,34 @@
 # Development plan — ytLecture2slide
 
+## Processing width follow-up — 2026-11-30
+
+Use 336px Processing content width (360px including cell padding) and prevent transfer
+metrics wrapping. Center Processing heading, status/logs and metrics.
+All 57 relevant tests, lint, TypeScript and production build passed; frontend redeployed and
+health returned `ok`. Existing build warnings remain. User visual acceptance pending.
+
+## Videos table width follow-up — 2026-11-30
+
+Narrow Video to 240px with single-line title ellipsis; expand Processing into remaining width
+with a 288px minimum. All 33 Videos tests, lint, TypeScript and production build passed.
+Frontend rebuilt/deployed; health endpoint returned `ok`. Existing build warnings remain.
+Visual acceptance remains with the user.
+
+## Videos table alignment follow-up — 2026-11-30
+
+Center PDF content and normalize column spacing. Preserve horizontal overflow and compact rows.
+33 Videos tests, lint, TypeScript and production build passed. Frontend rebuilt/deployed;
+health endpoint returned `ok`. User visual verification remains pending.
+
+## Videos table UI follow-up — 2026-11-30
+
+Redistribute existing actions by column, keep compact icon rows and preserve lifecycle controls,
+artifact access and confirmations. All 113 frontend tests, ESLint, TypeScript, changed-file
+Prettier checks and production build passed. Frontend container rebuilt and deployed; health
+endpoint returned `ok` and served asset hashes match the build. Non-blocking jsdom navigation,
+Zod annotation and bundle-size warnings remain. User visual acceptance pending; no browser
+automation used. Phase 9.6 remains unstarted.
+
 ## Browser media retention limit — 2026-11-30
 
 Raised the default shared browser media budget to 1 GiB as requested. Active downloads and

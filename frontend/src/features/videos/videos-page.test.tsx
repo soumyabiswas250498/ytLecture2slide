@@ -1,3 +1,10 @@
+import { streamFixture } from "@/test/stream-fixture";
+import { streamActions, streamStatuses } from "@/services/stream";
+import { controlCapture } from "@/services/capture";
+vi.mock("@/services/capture", async (original) => ({
+  ...(await original<typeof import("@/services/capture")>()),
+  controlCapture: vi.fn(),
+}));
 import { getAdminSession } from "@/services/extensions";
 import { queueStreams, listStreamJobs } from "@/services/stream";
 vi.mock("@/services/extensions");
@@ -7,7 +14,7 @@ vi.mock("@/services/stream", async (original) => ({
   listStreamJobs: vi.fn(),
 }));
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -443,5 +450,121 @@ describe("VideosPage", () => {
     await waitFor(() =>
       expect(queueStreams).toHaveBeenCalledWith([sampleVideo.id]),
     );
+  });
+});
+
+describe("Videos table action placement", () => {
+  beforeEach(() => {
+    vi.mocked(videosService.getVideoSummary).mockResolvedValue(emptySummary);
+    vi.mocked(videosService.listVideos).mockResolvedValue(videoList);
+  });
+
+  async function cells() {
+    const title = await screen.findByText(sampleVideo.title);
+    return within(title.closest("tr")!).getAllByRole("cell");
+  }
+
+  it("keeps metadata controls beside thumbnail and start in Actions", async () => {
+    render(<VideosPage />, { wrapper });
+    const row = await cells();
+    expect(within(row[1]).getByRole("img")).toBeInTheDocument();
+    expect(
+      within(row[1]).getByRole("link", { name: /Watch/ }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(row[1]).getByRole("button", { name: /View details/ }),
+    );
+    expect(
+      screen.getByRole("region", { name: "Video metadata content" }),
+    ).toHaveTextContent(sampleVideo.description!);
+    await userEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(row[7]).toHaveTextContent("—");
+    const start = await within(row[8]).findByRole("button", {
+      name: "Start processing",
+    });
+    await userEvent.click(start);
+    expect(queueStreams).toHaveBeenCalledWith([sampleVideo.id]);
+    expect(within(row[8]).getAllByRole("button")).toHaveLength(1);
+  });
+
+  it.each(streamStatuses)(
+    "keeps only applicable %s controls in Actions",
+    async (status) => {
+      const job = { ...streamFixture, status };
+      vi.mocked(listStreamJobs).mockResolvedValue({
+        items: [job],
+        total: 1,
+        page: 1,
+        total_pages: 1,
+      });
+      render(<VideosPage />, { wrapper });
+      const row = await cells();
+      await within(row[6]).findByRole("button", { name: "View Logs" });
+      expect(
+        within(row[8]).queryByRole("button", { name: "View Logs" }),
+      ).not.toBeInTheDocument();
+      const expected =
+        streamActions(job).length +
+        (["completed", "failed", "cancelled"].includes(status) ? 1 : 0);
+      expect(within(row[8]).queryAllByRole("button")).toHaveLength(expected);
+      expect(row[7]).toHaveTextContent("—");
+    },
+  );
+
+  it.each([0, 2048])(
+    "keeps screenshots and regeneration in PDF column (PDF bytes %s)",
+    async (pdf_size) => {
+      const job = {
+        ...streamFixture,
+        status: "failed" as const,
+        timestamps: [0, 60],
+        captured: [0, 60],
+        pdf_size,
+      };
+      vi.mocked(listStreamJobs).mockResolvedValue({
+        items: [job],
+        total: 1,
+        page: 1,
+        total_pages: 1,
+      });
+      render(<VideosPage />, { wrapper });
+      const row = await cells();
+      const regen = await within(row[7]).findByRole("button", {
+        name: "Regenerate PDF",
+      });
+      expect(
+        within(row[7]).getByRole("button", { name: "Preview screenshots" }),
+      ).toBeInTheDocument();
+      expect(
+        within(row[7]).queryByRole("button", { name: "Preview PDF" }) !== null,
+      ).toBe(pdf_size > 0);
+      expect(
+        within(row[7]).queryByRole("link", { name: "Download PDF" }) !== null,
+      ).toBe(pdf_size > 0);
+      expect(
+        screen.queryByText("Available", { exact: true }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(row[8]).queryByRole("button", { name: "Regenerate PDF" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(regen);
+      expect(controlCapture).toHaveBeenCalledWith(job.id, "pdf");
+    },
+  );
+
+  it("preserves historical PDF links in PDF column", async () => {
+    vi.mocked(videosService.listVideos).mockResolvedValue({
+      ...videoList,
+      items: [{ ...sampleVideo, pdf_available: true }],
+    });
+    render(<VideosPage />, { wrapper });
+    const row = await cells();
+    expect(
+      within(row[7]).getByRole("button", { name: "Preview PDF" }),
+    ).toBeInTheDocument();
+    expect(
+      within(row[7]).getByRole("link", { name: "Download PDF" }),
+    ).toBeInTheDocument();
+    expect(within(row[8]).queryAllByRole("button")).toHaveLength(0);
   });
 });

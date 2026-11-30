@@ -1,6 +1,6 @@
 import { ExecutionLogs } from "./execution-logs";
 import { PdfActions, ScreenshotAction } from "./artifact-actions";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Square, Pause, Play, RotateCcw } from "lucide-react";
 import { ActionButton } from "@/components/shared/action-button";
@@ -37,7 +37,7 @@ export function TransferMetrics({ job }: { job: StreamJob }) {
   const transfer =
     job.status === "uploading" ? job.progress?.upload : job.progress?.download;
   return (
-    <p className="text-xs">
+    <p className="whitespace-nowrap text-xs">
       Speed{" "}
       {transfer?.bytes_per_second == null
         ? "—"
@@ -51,9 +51,11 @@ export function TransferMetrics({ job }: { job: StreamJob }) {
 export function StreamProgress({
   job,
   detailed = false,
+  statusAction,
 }: {
   job?: StreamJob;
   detailed?: boolean;
+  statusAction?: ReactNode;
 }) {
   if (!job) return <span>Not queued</span>;
   const p = job.processing;
@@ -71,14 +73,17 @@ export function StreamProgress({
         : null;
   return (
     <div className="min-w-36 space-y-1 text-xs">
-      <span className="capitalize">
-        {job.waiting_reason ??
-          (job.status === "retrying"
-            ? readinessLabels[job.failure_reason ?? ""]
-            : null) ??
-          stageLabels[job.status] ??
-          job.status.replaceAll("_", " ")}
-      </span>
+      <div className="flex items-center gap-1">
+        <span className="capitalize">
+          {job.waiting_reason ??
+            (job.status === "retrying"
+              ? readinessLabels[job.failure_reason ?? ""]
+              : null) ??
+            stageLabels[job.status] ??
+            job.status.replaceAll("_", " ")}
+        </span>
+        {statusAction}
+      </div>
       {job.desired_state === "paused" && job.status !== "paused" && (
         <span> · Pause requested</span>
       )}
@@ -185,9 +190,11 @@ export function StreamProgress({
 export function StreamActions({
   job,
   disabled = false,
+  section = "all",
 }: {
   job: StreamJob;
   disabled?: boolean;
+  section?: "all" | "processing" | "artifacts";
 }) {
   const client = useQueryClient();
   const [pdf, setPdf] = useState(false);
@@ -208,6 +215,8 @@ export function StreamActions({
   useEffect(() => {
     reset();
   }, [job.status, job.desired_state, reset]);
+  const showProcessing = section !== "artifacts";
+  const showArtifacts = section !== "processing";
   const blocked = disabled || job.is_excluded || mutation.isPending;
   const icons = {
     pause: Pause,
@@ -217,37 +226,50 @@ export function StreamActions({
   };
   return (
     <>
-      <div className="inline-flex gap-1">
-        <ExecutionLogs jobId={job.id} />
-        {streamActions(job).map((action) => {
-          const Icon = icons[action];
-          return (
+      <div className="inline-flex flex-nowrap items-center gap-1">
+        {section === "all" && <ExecutionLogs jobId={job.id} />}
+        {showProcessing &&
+          streamActions(job).map((action) => {
+            const Icon = icons[action];
+            return (
+              <ActionButton
+                key={action}
+                size="icon"
+                tooltip={`${action[0].toUpperCase()}${action.slice(1)} job`}
+                disabled={blocked}
+                onClick={() =>
+                  action === "cancel"
+                    ? setConfirm("cancel")
+                    : mutation.mutate(action)
+                }
+              >
+                <Icon size={14} />
+              </ActionButton>
+            );
+          })}
+        {showProcessing &&
+          ["completed", "cancelled", "failed"].includes(job.status) && (
             <ActionButton
-              key={action}
               size="icon"
-              tooltip={`${action[0].toUpperCase()}${action.slice(1)} job`}
+              tooltip="Recapture lecture"
               disabled={blocked}
-              onClick={() =>
-                action === "cancel"
-                  ? setConfirm("cancel")
-                  : mutation.mutate(action)
-              }
+              onClick={() => setConfirm("recapture")}
             >
-              <Icon size={14} />
+              <RefreshCw size={14} />
             </ActionButton>
-          );
-        })}
-        {["completed", "cancelled", "failed"].includes(job.status) && (
-          <ActionButton
-            size="icon"
-            tooltip="Recapture lecture"
-            disabled={blocked}
-            onClick={() => setConfirm("recapture")}
-          >
-            <RefreshCw size={14} />
-          </ActionButton>
+          )}
+        {showArtifacts && job.captured.length > 0 && (
+          <ScreenshotAction
+            id={job.id}
+            title={job.request.title}
+            count={job.timestamps.length}
+          />
         )}
-        {["completed", "failed"].includes(job.status) &&
+        {showArtifacts && job.pdf_size > 0 && (
+          <PdfActions jobId={job.id} onPreview={() => setPdf(true)} />
+        )}
+        {showArtifacts &&
+          ["completed", "failed"].includes(job.status) &&
           job.timestamps.length > 0 &&
           job.captured.length === job.timestamps.length && (
             <ActionButton
@@ -259,16 +281,6 @@ export function StreamActions({
               <RotateCcw size={14} />
             </ActionButton>
           )}
-        {job.captured.length > 0 && (
-          <ScreenshotAction
-            id={job.id}
-            title={job.request.title}
-            count={job.timestamps.length}
-          />
-        )}
-        {job.pdf_size > 0 && (
-          <PdfActions jobId={job.id} onPreview={() => setPdf(true)} />
-        )}
       </div>
       {mutation.error && <p role="alert">{mutation.error.message}</p>}
       <ConfirmDialog

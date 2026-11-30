@@ -37,7 +37,13 @@ reports record historical behavior; the workflow below describes the current app
    PDF generation in Processing Jobs. Download workers and backend processing appear separately.
    Unknown measurements show a dash or indeterminate progress. Pause, Resume, Cancel and bounded
    Retry act on the existing backend lifecycle. Resolve access problems before resuming.
-7. View screenshots using first/previous/next/last, arrow/Home/End keys or a frame number. Fit and
+7. In Videos, YouTube and metadata controls sit beside the thumbnail; logs sit beside processing
+   status. The PDF column groups screenshot, preview, download and applicable regeneration controls;
+   Video titles use a compact 240px column with ellipsis and a full-title tooltip; Processing
+   uses 336px of centered content width with Speed/Elapsed/ETA on one line. PDF headings and controls are centered; columns share equal horizontal padding.
+   Actions contains only state-appropriate processing controls. Historical PDFs without a capture job
+   retain preview/download access; screenshot regeneration requires retained capture data.
+   View screenshots using first/previous/next/last, arrow/Home/End keys or a frame number. Fit and
    native-resolution views preserve aspect ratio. One authenticated image loads at a time.
 8. Preview/download PDFs, download selected historical/stream PDFs as ZIP, or regenerate a PDF
    from retained screenshots in Jobs or PDF Library. Deletion and cancellation require confirmation.
