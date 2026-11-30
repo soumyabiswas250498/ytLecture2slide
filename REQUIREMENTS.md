@@ -1,5 +1,34 @@
 # Requirements — ytLecture2slide
 
+Current approved scope: **Phase 9.1 backend-controlled stream orchestration only**. This supersedes
+the earlier reverted stream integration plan. Preserve the legacy Canvas implementation and the
+standalone `stream-download-poc/` unchanged. No manual Chrome operation, acquisition engine,
+complete-media transfer, FFmpeg/FFprobe, extraction, PDF changes or UI redesign in this phase.
+
+- FR-26: Backend owns explicit queued → preparing → downloading → downloaded → uploading →
+  uploaded → validating → extracting → generating_pdf → completed transitions, plus pause,
+  retry, cancellation, failure and user-action states. Worker reports cannot certify receipt/PDF.
+- FR-27: Individual and atomic bulk start/pause/resume/cancel/retry; durable queue start/pause.
+  Pausing the queue blocks new assignments; active jobs keep their leases and command polling.
+- FR-28: Reuse pairing/authentication, registration, shared worker records and SQLite job tables;
+  one job per worker, global capacity 1–4 with default 1, generations and renewable leases.
+  Cancel revokes mutations; old progress and obsolete command acknowledgments are rejected.
+- FR-29: Separate byte counts, optional totals/percent/speed for both transfer stages, optional
+  elapsed durations/ETA/resolution, failure reasons, heartbeat and command acknowledgment.
+  Unknown measurements remain null; timestamps are Unix seconds, durations numeric seconds.
+  Later UI will format elapsed times HH:MM:SS. Sample progress to bound SQLite writes.
+- FR-30: Backend owns retry classification, budget and exponential backoff. Keep complete media
+  for upload retry on its owning installation; restart incomplete downloads without byte resume.
+  Release the worker only on trusted durable receipt, cancellation, terminal failure or lease loss.
+- FR-31: Use additive migrations and verified pre-upgrade backups; preserve all historical media,
+  metadata, Canvas payloads and migration history. Isolate stream records with a discriminator.
+- FR-32: Offline simulated workers verify lifecycle, commands, four assignments/capacity, leases,
+  restart, retries, security and historical preservation. Run full backend tests, Ruff, mypy,
+  Alembic and isolated Docker validation. Live throughput remains unverified.
+
+Earlier Canvas requirements and acceptance evidence follow; they continue to apply to that path.
+
+
 Current approved scope: Phase 8.2F coding, cleanup, optimization, automated verification and
 documentation without native Chrome control. The earlier live-acceptance prerequisite is waived
 for this work only. Preserve the modular monolith, local Canvas/JPEG processing, pairing and

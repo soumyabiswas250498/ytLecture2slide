@@ -1,5 +1,42 @@
 # Architecture — ytLecture2slide
 
+## Phase 9.1 stream orchestration
+
+The backend controls the stream lifecycle; the extension is an execution worker. Domain contracts
+and the explicit transition graph live in `app/domain/stream.py`; `StreamService` applies commands,
+leases, retry budgets/backoff and progress rules; `StreamRepository` reuses capture transactions,
+workers and jobs. Thin REST routes reuse pairing, installation Bearer authentication, administrator
+sessions and CSRF/origin validation. No dependency or external orchestration service is added.
+
+An additive `capture_jobs.processing_mode` discriminator defaults existing rows to `canvas`.
+Stream JSON is validated independently; Canvas repository, dashboard, storage and PDF queries
+remain isolated. No historical payload, table or migration is rewritten. Existing Alembic backup
+logic verifies a SQLite snapshot before upgrading an existing database. WAL, FULL synchronization,
+busy timeout and `BEGIN IMMEDIATE` preserve serialization and assignment safety.
+
+The durable `app_settings.stream_queue_running` flag starts false. Shared worker assignment counts
+bound both modes to `CAPTURE_CONCURRENT_LIMIT` (default 1, maximum 4). A stream worker remains
+assigned across download/upload and in-place retries. Pause requests require worker acknowledgment;
+cancellation immediately revokes mutation authority while retaining exact-command delivery.
+Expired commands are explicitly invalidated; obsolete generations cannot mutate progress or work.
+Restart preserves live leases and reconciles expired/orphaned assignments on startup and polling.
+
+Complete extension media is identified by an opaque installation-scoped token. Upload retry/resume
+keeps that token; another installation cannot claim the retained artifact. Missing-media reports
+let the backend authorize a fresh download under its retry budget. Incomplete downloads restart
+from zero. No byte-resume capability is claimed. Progress snapshots are sampled at configurable
+intervals, with immediate stage/result/command persistence and bounded heartbeat/last-seen writes.
+
+Only a trusted internal transfer integration may acknowledge verified durable media receipt and
+release the slot into `uploaded`; worker `upload_complete` reports are rejected. The transfer
+implementation must validate, atomically publish/fsync, and durably record an idempotent receipt
+before invoking this boundary. No media endpoint or executor exists in Phase 9.1. Validation,
+extraction and PDF states/transitions are contracts for later phases, never simulated completion.
+See [API contracts, checks and limits](docs/PHASE9_1_REPORT.md).
+
+## Preserved Canvas architecture
+
+
 Current architecture after Phase 8.2F automated hardening and screenshot retention. Earlier design/implementation evidence is preserved
 in `docs/PHASE1_REPORT.md` through `docs/PHASE8_2B_REPORT.md` and the Chrome POC report.
 

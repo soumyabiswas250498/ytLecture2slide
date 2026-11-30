@@ -1,5 +1,17 @@
 # Changelog
 
+### Added — Phase 9.1 (2026-11-30)
+
+- Backend-controlled stream lifecycle, durable queue start/pause and atomic individual/bulk controls.
+- Reused capture pairing/authentication, job/worker storage, capacity, leases and generations;
+  preserved Canvas queries/payloads with an additive processing-mode migration and verified backup.
+- Separate validated download/upload progress, sampled writes, command acknowledgments/invalidation,
+  backend retry budgets/backoff, retained-media affinity and restart/expired-lease recovery.
+- Internal durable-receipt boundary; worker reports cannot authorize uploaded/completed states.
+- Simulated-worker regressions and architecture/requirements/API documentation. No dependencies,
+  media engine/transfer executor, UI change or live Chrome integration. See Phase 9.1 report.
+
+
 
 ### Fixed / checkpointed — Manual acceptance (2026-11-30)
 

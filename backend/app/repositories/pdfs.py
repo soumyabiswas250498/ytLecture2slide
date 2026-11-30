@@ -154,7 +154,10 @@ class PdfRepository:
             )
             .outerjoin(VideoRecord, VideoRecord.id == CaptureJobRecord.video_id)
             .outerjoin(ChannelRecord, ChannelRecord.id == VideoRecord.channel_id)
-            .where(func.json_extract(payload, "$.pdf_size") > 0)
+            .where(
+                func.json_extract(payload, "$.pdf_size") > 0,
+                CaptureJobRecord.processing_mode == "canvas",
+            )
         )
         library = union_all(historical, captures).subquery()
         filters: list[ColumnElement[bool]] = []

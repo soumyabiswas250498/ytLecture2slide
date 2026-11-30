@@ -34,7 +34,7 @@ class CaptureTransaction:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def owner(self, token_hash: str) -> str:
+    def owner(self, token_hash: str, *, seen_interval_seconds: float = 0) -> str:
         record = self.session.scalar(
             select(CaptureInstallationRecord).where(
                 CaptureInstallationRecord.token_hash == token_hash
@@ -44,7 +44,9 @@ class CaptureTransaction:
             raise CaptureError("Invalid extension credential", 401)
         if record.status != "connected":
             raise CaptureError("Extension connection has been revoked", 401)
-        record.last_seen_at = time.time()
+        now = time.time()
+        if record.last_seen_at is None or now - record.last_seen_at >= seen_interval_seconds:
+            record.last_seen_at = now
         return record.id
 
     def register(self, installation_id: str, token_hash: str, *, label: str | None = None) -> None:
@@ -77,7 +79,11 @@ class CaptureTransaction:
         status: str | None = None,
         youtube_video_id: str | None = None,
     ) -> list[CaptureJob]:
-        statement = select(CaptureJobRecord).order_by(CaptureJobRecord.created_at.asc())
+        statement = (
+            select(CaptureJobRecord)
+            .where(CaptureJobRecord.processing_mode == "canvas")
+            .order_by(CaptureJobRecord.created_at.asc())
+        )
         if owner is not None:
             statement = statement.where(
                 (CaptureJobRecord.owner_id == owner)
@@ -96,7 +102,9 @@ class CaptureTransaction:
         """Stream candidates so a large queue does not load every schedule into memory."""
         statement = (
             select(CaptureJobRecord.payload)
-            .where(CaptureJobRecord.status == "queued")
+            .where(
+                CaptureJobRecord.status == "queued", CaptureJobRecord.processing_mode == "canvas"
+            )
             .order_by(CaptureJobRecord.created_at, CaptureJobRecord.id)
             .execution_options(yield_per=20)
         )
@@ -104,20 +112,18 @@ class CaptureTransaction:
             yield CaptureJob.model_validate_json(payload)
 
     def active_job_count(self) -> int:
-        from app.domain.capture import ACTIVE_WORKER_JOB_STATUSES
-
         return int(
             self.session.scalar(
                 select(func.count())
-                .select_from(CaptureJobRecord)
-                .where(CaptureJobRecord.status.in_(ACTIVE_WORKER_JOB_STATUSES))
+                .select_from(CaptureWorkerRecord)
+                .where(CaptureWorkerRecord.assigned_job_id.is_not(None))
             )
             or 0
         )
 
     def job(self, owner: str | None, job_id: str) -> CaptureJob:
         record = self.session.get(CaptureJobRecord, job_id)
-        if record is None:
+        if record is None or record.processing_mode != "canvas":
             raise CaptureError("Capture job not found", 404)
         if owner is not None and (
             record.owner_id != owner and record.assigned_installation_id != owner
@@ -237,6 +243,9 @@ class CaptureTransaction:
             CaptureWorkerRecord.assigned_job_id.is_not(None),
             CaptureWorkerRecord.lease_expires_at.is_not(None),
             CaptureWorkerRecord.lease_expires_at < now,
+            CaptureWorkerRecord.assigned_job_id.in_(
+                select(CaptureJobRecord.id).where(CaptureJobRecord.processing_mode == "canvas")
+            ),
         )
         return [self._to_worker(row) for row in self.session.scalars(statement)]
 

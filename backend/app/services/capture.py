@@ -288,7 +288,10 @@ class CaptureService:
 
     def authenticate(self, token: str) -> str:
         with self.repository.transaction() as tx:
-            return tx.owner(self.token_hash(token))
+            return tx.owner(
+                self.token_hash(token),
+                seen_interval_seconds=self.settings.capture_heartbeat_interval_seconds,
+            )
 
     def create_pairing_request(self, payload: CreatePairingRequest) -> CreatePairingResponse:
         now = time.time()
@@ -429,15 +432,20 @@ class CaptureService:
             workers = tx.list_workers(installation_id)
             for worker in workers:
                 if worker.assigned_job_id is not None:
-                    job = tx.job(None, worker.assigned_job_id)
-                    if job.status in ("assigned", "capturing", "retrying"):
-                        job.status = "queued"
-                        job.assigned_installation_id = None
-                        job.assigned_worker_id = None
-                        job.lease_expires_at = None
-                        job.updated_at = now
-                        job.message = "Extension connection revoked; re-queued"
-                        tx.save(None, job)
+                    from app.infrastructure.capture_models import CaptureJobRecord
+
+                    row = tx.session.get(CaptureJobRecord, worker.assigned_job_id)
+                    # Clearing a stream worker makes its controller invalidate the generation.
+                    if row is None or row.processing_mode == "canvas":
+                        job = tx.job(None, worker.assigned_job_id)
+                        if job.status in ("assigned", "capturing", "retrying"):
+                            job.status = "queued"
+                            job.assigned_installation_id = None
+                            job.assigned_worker_id = None
+                            job.lease_expires_at = None
+                            job.updated_at = now
+                            job.message = "Extension connection revoked; re-queued"
+                            tx.save(None, job)
                 worker.assigned_job_id = None
                 worker.status = "offline"
                 worker.lease_expires_at = None
@@ -608,7 +616,8 @@ class CaptureService:
                     CaptureJob.model_validate_json(payload)
                     for payload in tx.session.scalars(
                         select(CaptureJobRecord.payload).where(
-                            CaptureJobRecord.id.in_(assigned_ids)
+                            CaptureJobRecord.id.in_(assigned_ids),
+                            CaptureJobRecord.processing_mode == "canvas",
                         )
                     )
                 )

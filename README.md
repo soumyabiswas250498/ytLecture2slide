@@ -1,5 +1,13 @@
 # ytLecture2slide
 
+Phase 9.1 adds backend-controlled stream orchestration on
+`experiment/stream-download-capture`. REST contracts, queue/job controls, shared worker leases,
+separate download/upload progress and bounded backend retries are implemented. The stream queue
+starts paused; capacity defaults to 1 (configurable 1–4). Download/media transfer integration and
+all downstream stream executors remain deferred. Legacy Canvas capture stays available.
+See [Phase 9.1 contracts and verification](docs/PHASE9_1_REPORT.md). No deployment or live Chrome
+validation is implied; older checkpoints below remain historical evidence.
+
 A self-hosted workspace for discovering educational YouTube lectures, capturing authorized
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
 Channels and search keywords are configurable for different examinations.

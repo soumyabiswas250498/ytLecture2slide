@@ -1,5 +1,18 @@
 # Development plan — ytLecture2slide
 
+## Current phase — 9.1 (2026-11-30)
+
+Backend-controlled stream orchestration implemented on `experiment/stream-download-capture`.
+Additive job discriminator, explicit lifecycle, REST controls/polling, reused authentication and
+worker slots, separate progress, receipt authority, retry budgets and recovery are in scope.
+Default capacity remains 1; the stream queue starts paused. Automated/isolated Docker evidence
+and limitations are recorded in [Phase 9.1 report](docs/PHASE9_1_REPORT.md).
+
+Phase 9.2 requires explicit approval. No engine/complete media upload, extraction, PDF pipeline,
+UI, Chrome operation, standalone POC modification, production migration/deployment, commit,
+push or merge is included. Previous checkpoints below remain historical evidence.
+
+
 ## Manual acceptance bug-fix checkpoint — 2026-11-30
 
 Implemented in order 1/2/4/5/6/7 before native Issue 3 investigation. Automated checks pass;

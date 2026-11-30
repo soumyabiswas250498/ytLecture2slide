@@ -14,6 +14,7 @@ from app.api.health import router as health_router
 from app.api.pdfs import router as pdfs_router
 from app.api.pipeline import router as pipeline_router
 from app.api.settings import router as settings_router
+from app.api.stream import router as stream_router
 from app.api.videos import discovery_router, videos_router
 from app.core.config import Settings
 from app.core.errors import register_error_handlers
@@ -25,10 +26,12 @@ from app.infrastructure.youtube_client import YouTubeApiClient
 from app.repositories.capture import CaptureRepository
 from app.repositories.pdfs import PdfRepository
 from app.repositories.settings import SettingsRepository
+from app.repositories.stream import StreamRepository
 from app.repositories.videos import VideoRepository
 from app.services.capture import CaptureService
 from app.services.exclusion import VideoExclusionService
 from app.services.pdfs import PdfService
+from app.services.stream import StreamService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -76,11 +79,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 pdfs=PdfRepository(sessions),
                 exclusion=app.state.exclusion_service,
             )
+            app.state.stream_service = StreamService(StreamRepository(sessions), config)
             if inspect(engine).has_table("app_settings"):
                 app.state.capture_service.load_dashboard_settings()
             if inspect(engine).has_table("capture_jobs") and inspect(engine).has_table(
                 "capture_workers"
             ):
+                app.state.stream_service.recover()
                 app.state.capture_service.recover_on_startup()
             logging.getLogger("app").info("Application started")
             yield
@@ -102,6 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Content-Type", "Authorization", "X-CSRF-Protection"],
     )
     register_error_handlers(app)
+    app.include_router(stream_router)
     app.include_router(capture_router)
     app.include_router(capture_dashboard_router)
     app.include_router(pipeline_router)

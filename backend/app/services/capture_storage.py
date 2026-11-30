@@ -139,7 +139,10 @@ class CaptureStorageService:
                 records = list(
                     session.scalars(
                         select(CaptureJobRecord.payload)
-                        .where(CaptureJobRecord.id > after)
+                        .where(
+                            CaptureJobRecord.id > after,
+                            CaptureJobRecord.processing_mode == "canvas",
+                        )
                         .order_by(CaptureJobRecord.id)
                         .limit(100)
                     )

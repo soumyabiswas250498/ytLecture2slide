@@ -1,0 +1,93 @@
+"""REST polling contracts for stream workers; reuses capture authentication/CSRF."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.api.capture import Admin, Owner, Service
+from app.domain.stream import (
+    StreamAction,
+    StreamControl,
+    StreamCreate,
+    StreamInstructions,
+    StreamJob,
+    StreamQueueControl,
+    StreamReport,
+)
+from app.services.stream import StreamService
+
+router = APIRouter(prefix="/api/v1/stream", tags=["Stream orchestration"])
+
+
+def service(request: Request, _capture: Service) -> StreamService:
+    result: StreamService = request.app.state.stream_service
+    return result
+
+
+Controller = Annotated[StreamService, Depends(service)]
+
+
+@router.post("/jobs")
+def create(request: StreamCreate, controller: Controller, _admin: Admin) -> StreamJob:
+    return controller.create(request)
+
+
+@router.get("/jobs")
+def jobs(
+    controller: Controller,
+    _admin: Admin,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> list[StreamJob]:
+    return controller.jobs(offset, limit)
+
+
+@router.get("/jobs/{job_id}")
+def get(job_id: UUID, controller: Controller, _admin: Admin) -> StreamJob:
+    return controller.get(str(job_id))
+
+
+@router.post("/jobs/{job_id}/{action}")
+def control(job_id: UUID, action: StreamAction, controller: Controller, _admin: Admin) -> StreamJob:
+    return controller.control([str(job_id)], action)[0]
+
+
+@router.post("/controls")
+def bulk(request: StreamControl, controller: Controller, _admin: Admin) -> list[StreamJob]:
+    return controller.control([str(job_id) for job_id in request.job_ids], request.action)
+
+
+@router.get("/queue")
+def queue(controller: Controller, _admin: Admin) -> dict[str, bool]:
+    return {"running": controller.queue()}
+
+
+@router.put("/queue")
+def set_queue(
+    request: StreamQueueControl, controller: Controller, _admin: Admin
+) -> dict[str, bool]:
+    return {"running": controller.queue(request.running)}
+
+
+@router.post("/workers/{worker_id}/claim")
+def claim(worker_id: str, controller: Controller, installation: Owner) -> StreamInstructions:
+    return controller.claim(installation, worker_id)
+
+
+@router.get("/workers/{worker_id}/jobs/{job_id}/instructions")
+def instructions(
+    worker_id: str,
+    job_id: UUID,
+    controller: Controller,
+    installation: Owner,
+    assignment_generation: int = Query(ge=1),
+) -> StreamInstructions:
+    return controller.poll(installation, worker_id, str(job_id), assignment_generation)
+
+
+@router.post("/workers/{worker_id}/jobs/{job_id}/reports")
+def report(
+    worker_id: str, job_id: UUID, request: StreamReport, controller: Controller, installation: Owner
+) -> StreamInstructions:
+    return controller.report(installation, worker_id, str(job_id), request)

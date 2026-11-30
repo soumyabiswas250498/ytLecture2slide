@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     capture_enabled: bool = False
     capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
+    stream_progress_persist_seconds: float = Field(default=2.0, ge=0.1, le=60)
     capture_max_workers: int = Field(default=4, ge=1, le=4)
     capture_admin_token: SecretStr | None = Field(default=None, min_length=32)
     capture_pairing_ttl_seconds: int = Field(default=300, ge=30, le=900)
@@ -58,6 +59,8 @@ class Settings(BaseSettings):
     def validate_capture(self) -> "Settings":
         from urllib.parse import urlsplit
 
+        if self.capture_heartbeat_interval_seconds >= self.capture_lease_timeout_seconds:
+            raise ValueError("Capture heartbeat interval must be shorter than the lease timeout")
         if self.capture_enabled and self.capture_admin_token is None:
             raise ValueError(
                 "CAPTURE_ADMIN_TOKEN (32+ characters) is required when capture is enabled"

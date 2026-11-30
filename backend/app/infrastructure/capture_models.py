@@ -62,6 +62,9 @@ class CaptureJobRecord(Base):
         Integer, ForeignKey("videos.id", ondelete="SET NULL"), nullable=True
     )
     youtube_video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    processing_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="canvas", server_default="canvas", index=True
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     assigned_installation_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("capture_installations.id"), nullable=True
