@@ -220,6 +220,8 @@ class PyMuPdfGenerator:
                         )
                         jpeg_bytes = rgb_pix.tobytes("jpeg", jpg_quality=quality)
                         page.insert_image(image_rect, stream=jpeg_bytes, keep_proportion=True)
+                        del rgb_pix, jpeg_bytes
+                    del pix
 
                     if footer_h > 0.0:
                         self._draw_footer(

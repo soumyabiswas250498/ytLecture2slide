@@ -247,6 +247,7 @@ class CaptureJob(CaptureInput):
     assignment_generation: int = 0
     lease_expires_at: float | None = None
     pdf_size: int = 0
+    screenshots_archived: bool = False
     created_at: float
     updated_at: float
     interventions: int = 0

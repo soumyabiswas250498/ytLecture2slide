@@ -39,6 +39,7 @@ from app.domain.capture import (
 from app.domain.capture_dashboard import CaptureDashboardSettings, ScreenshotItem, ScreenshotPage
 from app.domain.pdfs import PdfConfig, PdfDocumentMetadata, PdfError, PdfImageInput
 from app.infrastructure.capture_images import (
+    durable_replace,
     jpeg_dimensions,
     publish_bytes,
     validate_supported_resolution,
@@ -55,6 +56,7 @@ from app.services.capture_recovery import (
     retry_delay,
     select_instruction_batch,
 )
+from app.services.capture_storage import restore_frames, restore_timestamp, verify_archive
 from app.services.exclusion import VideoExclusionService
 
 logger = logging.getLogger("app.capture")
@@ -182,6 +184,8 @@ class CaptureService:
         return False
 
     def _refresh_job_state(self, tx: CaptureTransaction, job: CaptureJob) -> CaptureJob:
+        if job.screenshots_archived:
+            return job
         frames = tx.frames(job.id)
         completeness = inspect_job_frames(job, frames, self._job_dir(job.id))
         job.captured = completeness.valid_committed
@@ -650,11 +654,11 @@ class CaptureService:
                         missing_timestamps=existing_job.missing_timestamps,
                     )
 
-            active_count = sum(1 for j in tx.jobs() if j.status in ACTIVE_WORKER_JOB_STATUSES)
+            active_count = tx.active_job_count()
             if active_count >= self.settings.capture_concurrent_limit:
                 return WorkerClaimResponse(assigned=False, reason="concurrency_limit_reached")
 
-            for candidate in tx.jobs(status="queued"):
+            for candidate in tx.queued_candidates():
                 if (
                     candidate.startup_next_retry_at is not None
                     and candidate.startup_next_retry_at > now
@@ -1083,6 +1087,8 @@ class CaptureService:
             if job.status not in {"completed", "generating_pdf", "failed"}:
                 raise CaptureError("Complete the capture job before generating a PDF")
             frames = sorted(tx.frames(job_id), key=lambda f: f.timestamp)
+            if job.screenshots_archived:
+                restore_frames(self._pdf_file_path(job.id), job, frames, self._job_dir(job.id))
             completeness = inspect_job_frames(job, frames, self._job_dir(job.id))
             if completeness.missing_timestamps:
                 raise CaptureError(
@@ -1182,8 +1188,13 @@ class CaptureService:
                 if completed_job.status != "generating_pdf":
                     return
                 try:
-                    pending_pdf.replace(self._pdf_file_path(job_id))
-                except OSError:
+                    verify_archive(
+                        pending_pdf,
+                        completed_job.model_copy(update={"pdf_size": result.file_size_bytes}),
+                        frames,
+                    )
+                    durable_replace(pending_pdf, self._pdf_file_path(job_id))
+                except (OSError, CaptureError):
                     completed_job.status = "failed"
                     completed_job.message = (
                         "PDF publication failed; check storage permissions and free space, "
@@ -1193,6 +1204,7 @@ class CaptureService:
                     tx.save(None, completed_job)
                     logger.error("Capture PDF publication failed", extra={"job_id": job_id})
                     return
+                completed_job.screenshots_archived = False
                 completed_job.pdf_size = result.file_size_bytes
                 completed_job.status = "completed"
                 completed_job.message = None
@@ -1220,15 +1232,23 @@ class CaptureService:
                 page_size=page_size,
             )
 
-    def screenshot_path(self, job_id: str, timestamp: int) -> Path:
+    def screenshot_bytes(self, job_id: str, timestamp: int) -> bytes:
         with self.repository.transaction() as tx:
             job = tx.job(None, job_id)
             if timestamp not in job.captured:
                 raise CaptureError("Screenshot is missing; retry this timestamp", 404)
-        path = self._frame_path(job_id, timestamp)
-        if not path.is_file() or path.is_symlink():
-            raise CaptureError("Screenshot is missing; retry this timestamp", 404)
-        return path
+            if job.screenshots_archived:
+                restore_timestamp(
+                    self._pdf_file_path(job.id),
+                    job,
+                    tx.frames(job.id),
+                    self._job_dir(job.id),
+                    timestamp,
+                )
+            path = self._frame_path(job_id, timestamp)
+            if not path.is_file() or path.is_symlink():
+                raise CaptureError("Screenshot is missing; retry this timestamp", 404)
+            return path.read_bytes()
 
     def delete_pdf(self, job_id: str) -> None:
         with self.repository.transaction() as tx:
@@ -1236,6 +1256,9 @@ class CaptureService:
             if job.status == "generating_pdf":
                 raise CaptureError("Wait for PDF generation before deleting it")
             path = self._pdf_file_path(job.id)
+            if job.screenshots_archived:
+                restore_frames(path, job, tx.frames(job.id), self._job_dir(job.id))
+                job.screenshots_archived = False
             path.unlink(missing_ok=True)
             job.pdf_size = 0
             job.updated_at = time.time()
@@ -1244,7 +1267,7 @@ class CaptureService:
     def pdf_path(self, owner: str | None, job_id: str) -> Path:
         job = self.get(owner, job_id)
         path = self._pdf_file_path(job.id)
-        if not job.pdf_size or not path.is_file():
+        if not job.pdf_size or path.is_symlink() or not path.is_file():
             raise CaptureError("Generate the capture PDF first", 404)
         return path
 

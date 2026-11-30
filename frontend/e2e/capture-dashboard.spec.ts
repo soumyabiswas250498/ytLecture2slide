@@ -62,6 +62,9 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
   const requestId = (await pairing.json()).request_id as string;
   await page.goto("/settings");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Approve", exact: true }),
+  ).toHaveCount(0);
   const poll = await page.request.post(
     `/api/v1/capture/pairing/requests/${requestId}/poll`,
     { data: { secret }, headers: csrf },
@@ -235,6 +238,38 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
       })
     ).ok(),
   ).toBeTruthy();
+  await page.goto("/settings");
+  const storage = page.getByRole("region", { name: "Storage management" });
+  await expect(
+    storage.getByText(/Automatic deletion is disabled/),
+  ).toBeVisible();
+  await storage.getByRole("spinbutton").fill("0");
+  await storage
+    .getByRole("button", { name: "Save retention", exact: true })
+    .click();
+  await expect(storage.getByRole("status")).toContainText("Retention saved");
+  await storage
+    .getByRole("button", { name: "Dry run cleanup", exact: true })
+    .click();
+  await expect(storage.getByText(/Dry run: .* reclaimable/)).toBeVisible();
+  const clean = storage.getByRole("button", {
+    name: "Clean verified screenshots",
+    exact: true,
+  });
+  await expect(clean).toBeDisabled();
+  await storage.getByRole("checkbox").check();
+  await clean.click();
+  await expect(storage.getByText(/Removed 2 screenshots/)).toBeVisible();
+  const recovered = await page.request.get(
+    `/api/v1/capture/jobs/${job.id}/screenshots/0`,
+  );
+  expect(recovered.ok()).toBeTruthy();
+  expect(await recovered.body()).toEqual(jpeg);
+  const regenerate = await page.request.post(
+    `/api/v1/capture/jobs/${job.id}/pdf`,
+    { headers: csrf },
+  );
+  expect(regenerate.ok(), await regenerate.text()).toBeTruthy();
   for (const [path, name] of [
     ["/", "dashboard"],
     ["/jobs", "jobs"],

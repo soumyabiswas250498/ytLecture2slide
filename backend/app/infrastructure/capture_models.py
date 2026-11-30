@@ -50,6 +50,8 @@ class CaptureJobRecord(Base):
         Index("ix_capture_jobs_youtube_video_id", "youtube_video_id"),
         Index("ix_capture_jobs_status", "status"),
         Index("ix_capture_jobs_created_at", "created_at"),
+        Index("ix_capture_jobs_status_created", "status", "created_at"),
+        Index("ix_capture_jobs_video_created", "video_id", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[str | None] = mapped_column(

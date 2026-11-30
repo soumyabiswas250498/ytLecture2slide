@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from app.api.capture import Admin, Service
 from app.domain.capture_dashboard import (
@@ -14,6 +14,7 @@ from app.domain.capture_dashboard import (
     ScreenshotPage,
 )
 from app.repositories.capture_dashboard import CaptureDashboardRepository
+from app.services.capture_storage import CaptureStorageService, RetentionPolicy, StorageSummary
 
 router = APIRouter(prefix="/api/v1/capture", tags=["Capture dashboard"])
 
@@ -67,10 +68,11 @@ def screenshots(
 
 
 @router.get("/jobs/{job_id}/screenshots/{timestamp}")
-def screenshot(job_id: UUID, timestamp: int, capture: Service, _admin: Admin) -> FileResponse:
-    path = capture.screenshot_path(str(job_id), timestamp)
-    return FileResponse(
-        path, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"}
+def screenshot(job_id: UUID, timestamp: int, capture: Service, _admin: Admin) -> Response:
+    return Response(
+        capture.screenshot_bytes(str(job_id), timestamp),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, no-cache"},
     )
 
 
@@ -90,3 +92,18 @@ def save_settings(
     payload: CaptureDashboardSettings, capture: Service, _admin: Admin
 ) -> CaptureDashboardSettings:
     return capture.save_dashboard_settings(payload)
+
+
+@router.get("/admin/storage", response_model=StorageSummary)
+def storage(capture: Service, _admin: Admin) -> StorageSummary:
+    return CaptureStorageService(capture).inspect()
+
+
+@router.put("/admin/storage/policy", response_model=RetentionPolicy)
+def storage_policy(payload: RetentionPolicy, capture: Service, _admin: Admin) -> RetentionPolicy:
+    return CaptureStorageService(capture).save_policy(payload)
+
+
+@router.post("/admin/storage/cleanup", response_model=StorageSummary)
+def cleanup_storage(capture: Service, _admin: Admin, dry_run: bool = True) -> StorageSummary:
+    return CaptureStorageService(capture).inspect(dry_run=dry_run)

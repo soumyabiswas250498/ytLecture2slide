@@ -1,6 +1,20 @@
 # Development plan — ytLecture2slide
 
-## Current phase — 8.2D stabilization (2026-11-29)
+## Current phase — 8.2F (2026-11-30)
+
+Coding, resource/security audit, discovery optimization, verified manual screenshot retention,
+compact dashboard storage controls, automated fixtures/benchmarks and operations documentation
+are implemented. Automatic deletion is disabled; no discovery scheduling is introduced.
+See [the completion report](docs/PHASE8_2F_REPORT.md) for actual checks, deployment and limitations.
+
+The user explicitly waived the earlier live Phase 8.2D prerequisite for this coding phase.
+Native Chrome control, live YouTube capture, authentication, restart/failure experiments,
+1/2/4-worker capture benchmarking and live bandwidth/resource measurements remain deferred.
+Production capacity remains 1. Phase 8.2D is not fully accepted and production readiness is
+not established. Complete [user-assisted manual acceptance](docs/MANUAL_ACCEPTANCE_CHECKLIST.md)
+and obtain user review before any later phase or concurrency increase. No commit/push/merge.
+
+## Previous phase — 8.2D stabilization (2026-11-29)
 
 Status: **Checkpointed and stopped at the user's request; final live acceptance incomplete**.
 Grouping/ownership, decoded initialization, completion-driven closure and safe recovery are

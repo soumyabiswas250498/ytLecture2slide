@@ -1,3 +1,4 @@
+import { StorageSection } from "./storage-section";
 import { CaptureSettingsSection } from "./capture-settings-section";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -321,6 +322,7 @@ export function SettingsPage() {
       )}
       <ConnectedExtensionsSection />
       <CaptureSettingsSection />
+      <StorageSection />
     </PageContainer>
   );
 }

@@ -93,6 +93,17 @@ def _escape_like(term: str) -> str:
 class VideoRepository:
     """SQLAlchemy repository for video records."""
 
+    def known_video_ids(self, video_ids: list[str]) -> set[str]:
+        """One indexed lookup per metadata batch; completed videos are immutable here."""
+        with self._sessions() as session:
+            return set(
+                session.scalars(
+                    select(VideoRecord.youtube_video_id).where(
+                        VideoRecord.youtube_video_id.in_(video_ids)
+                    )
+                )
+            )
+
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
 

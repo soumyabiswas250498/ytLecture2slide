@@ -41,11 +41,7 @@ def _get_discovery_service(request: Request) -> DiscoveryService:
         raise ValueError(
             "YOUTUBE_API_KEY is not configured. Set it in the environment before running discovery."
         )
-    yt_client = YouTubeApiClient(
-        settings.youtube_api_key,
-        quota_limit=settings.discovery_quota_limit,
-        search_quota_limit=settings.discovery_search_quota_limit,
-    )
+    yt_client: YouTubeApiClient = request.app.state.youtube_client
     channel_repo = ChannelRepository(request.app.state.sessions)
     video_repo = VideoRepository(request.app.state.sessions)
     exclusion_service = getattr(request.app.state, "exclusion_service", None)

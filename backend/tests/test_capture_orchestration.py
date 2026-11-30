@@ -922,3 +922,30 @@ def test_alembic_drops_obsolete_apscheduler_and_tmp_tables_and_passes_check(
     assert "apscheduler_jobs" not in tables
     assert "_alembic_tmp_videos" not in tables
     assert list((tmp_path / "database" / "backups").glob("app.*.db"))
+
+
+def test_claim_does_not_load_entire_queue(orch_client: TestClient) -> None:
+    from app.repositories.capture import CaptureTransaction
+
+    client = orch_client
+    auth = _register_installation(client)
+    _register_worker(client, auth, "streamed")
+    response = client.post(
+        f"{API}/jobs",
+        headers=ADMIN_AUTH,
+        json={
+            "videos": [
+                {
+                    "youtube_video_id": "streamed001",
+                    "title": "Queue fixture",
+                    "duration": 120,
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200
+    with patch.object(
+        CaptureTransaction, "jobs", side_effect=AssertionError("unbounded queue read")
+    ):
+        response = client.post(f"{API}/workers/streamed/claim", headers=auth)
+    assert response.status_code == 200 and response.json()["assigned"]

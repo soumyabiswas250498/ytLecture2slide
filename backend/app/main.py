@@ -21,6 +21,7 @@ from app.core.logging import configure_logging
 from app.infrastructure.database import check_database, create_database_engine, session_factory
 from app.infrastructure.pdf_generator import PyMuPdfGenerator
 from app.infrastructure.storage import Storage
+from app.infrastructure.youtube_client import YouTubeApiClient
 from app.repositories.capture import CaptureRepository
 from app.repositories.pdfs import PdfRepository
 from app.repositories.settings import SettingsRepository
@@ -43,6 +44,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             check_database(engine)
             sessions = session_factory(engine)
+            app.state.youtube_client = (
+                YouTubeApiClient(
+                    config.youtube_api_key,
+                    quota_limit=config.discovery_quota_limit,
+                    search_quota_limit=config.discovery_search_quota_limit,
+                )
+                if config.youtube_api_key
+                else None
+            )
             app.state.engine = engine
             app.state.sessions = sessions
             app.state.storage = storage
@@ -77,6 +87,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if hasattr(app.state, "capture_service"):
                 app.state.capture_service.shutdown()
+            if getattr(app.state, "youtube_client", None) is not None:
+                app.state.youtube_client.close()
             engine.dispose()
             logging.getLogger("app").info("Database connections closed")
 

@@ -544,6 +544,8 @@ def _build_service(settings: Settings) -> tuple[DiscoveryService, MagicMock]:
     sessions = _make_sessions(settings)
     mock_yt = MagicMock(spec=YouTubeApiClient)
     mock_yt.quota_used = 0
+    mock_yt.requests_made = 0
+    mock_yt.search_quota_used = 0
     channel_repo = ChannelRepository(sessions)
     video_repo = VideoRepository(sessions)
     service = DiscoveryService(
@@ -993,3 +995,143 @@ class TestVideoApiEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert data["items"] == []
+
+
+def test_existing_metadata_not_fetched_again(migrated_settings: Settings) -> None:
+    channel_id = _create_channel(migrated_settings, youtube_channel_id="UCtest00000000000000000001")
+    service, yt = _build_service(migrated_settings)
+    yt.search_videos.return_value = ([{"id": {"videoId": "cached00001"}}], None)
+    yt.get_videos_details.return_value = [_build_video_item("cached00001")]
+    assert service.discover_one_channel(channel_id).new_videos_added == 1
+    yt.get_videos_details.reset_mock()
+    assert service.discover_one_channel(channel_id).existing_videos_skipped == 1
+    yt.get_videos_details.assert_not_called()
+
+
+def test_playlist_discovery_cache_pagination_and_live_deferral(migrated_settings: Settings) -> None:
+    channel_id = _create_channel(migrated_settings, youtube_channel_id="UCtest00000000000000000001")
+    repo = ChannelRepository(_make_sessions(migrated_settings))
+    repo.update(channel_id, search_keyword="*")
+    service, yt = _build_service(migrated_settings)
+    now = datetime.now(UTC).isoformat()
+    yt.get_upload_playlist.return_value = "UUuploads"
+    yt.playlist_videos.side_effect = [
+        ([{"contentDetails": {"videoId": "upload00001", "videoPublishedAt": now}}], "next"),
+        ([{"contentDetails": {"videoId": "upload00002", "videoPublishedAt": now}}], "older"),
+        (
+            [
+                {
+                    "contentDetails": {
+                        "videoId": "old00000001",
+                        "videoPublishedAt": "2000-01-01T00:00:00Z",
+                    }
+                }
+            ],
+            "stop",
+        ),
+    ]
+    yt.search_videos.side_effect = [
+        ([{"id": {"videoId": "live0000001"}}], None),
+        ([{"id": {"videoId": "next0000001"}}], None),
+    ]
+    completed = _build_video_item("upload00002", published=now)
+    completed["liveStreamingDetails"] = {"actualEndTime": now}
+    yt.get_videos_details.side_effect = [
+        [_build_video_item("upload00001", published=now)],
+        [completed],
+        [_build_video_item("live0000001", livestream="live")],
+        [_build_video_item("next0000001", livestream="upcoming")],
+    ]
+    result = service.discover_one_channel(channel_id)
+    assert not result.errors
+    assert result.new_videos_added == 2 and result.livestreams_deferred == 2
+    assert yt.playlist_videos.call_count == 3
+    assert [c.kwargs["event_type"] for c in yt.search_videos.call_args_list] == ["live", "upcoming"]
+    yt.get_upload_playlist.assert_called_once()
+    yt.playlist_videos.side_effect = None
+    yt.playlist_videos.return_value = ([], None)
+    yt.search_videos.side_effect = None
+    yt.search_videos.return_value = ([], None)
+    service.discover_one_channel(channel_id)
+    yt.get_upload_playlist.assert_called_once()  # persistent cache across service instances
+    assert repo.cached_upload_playlist("UCtest00000000000000000001") == "UUuploads"
+
+
+def test_playlist_quota_and_repeated_tokens_report_errors(migrated_settings: Settings) -> None:
+    channel_id = _create_channel(migrated_settings, youtube_channel_id="UCtest00000000000000000001")
+    ChannelRepository(_make_sessions(migrated_settings)).update(channel_id, search_keyword="*")
+    service, yt = _build_service(migrated_settings)
+    yt.get_upload_playlist.return_value = "UUuploads"
+    yt.playlist_videos.return_value = ([], "same")
+    assert "repeated playlist" in service.discover_one_channel(channel_id).errors[0]
+    yt.playlist_videos.side_effect = QuotaExhaustedError("fixture quota exhausted")
+    assert "quota exhausted" in service.discover_one_channel(channel_id).errors[0]
+
+
+def test_playlist_client_requests_and_deduplicated_batches() -> None:
+    import httpx
+
+    with YouTubeApiClient("private-key") as yt:
+        response = MagicMock(spec=httpx.Response)
+        response.status_code = 200
+        response.json.return_value = {
+            "items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UUfixture"}}}]
+        }
+        with patch.object(yt._client, "get", return_value=response) as request:
+            assert yt.get_upload_playlist("UCfixture") == "UUfixture"
+            response.json.return_value = {"items": [], "nextPageToken": "next"}
+            assert yt.playlist_videos("UUfixture", page_token="p2")[1] == "next"
+            assert request.call_args.kwargs["params"]["pageToken"] == "p2"
+            yt.get_videos_details(["same"] * 51)
+            assert request.call_count == 3
+            assert request.call_args.kwargs["params"]["id"] == "same"
+            assert yt.quota_used == 3 and yt.search_quota_used == 0
+
+
+def test_invalid_api_json_is_actionable() -> None:
+    import httpx
+
+    from app.domain.videos import ChannelResolutionError
+
+    with YouTubeApiClient("private-key") as yt:
+        response = MagicMock(spec=httpx.Response)
+        response.status_code = 200
+        response.json.side_effect = ValueError("private-key")
+        with patch.object(yt._client, "get", return_value=response):
+            with pytest.raises(ChannelResolutionError, match="invalid JSON") as error:
+                yt.get_videos_details(["fixture"])
+            assert "private-key" not in str(error.value)
+
+
+def test_shared_discovery_client_counts_per_run_and_closes(migrated_settings: Settings) -> None:
+    from app.main import create_app
+
+    application = create_app(migrated_settings)
+    with TestClient(application) as client:
+        yt = application.state.youtube_client
+        with patch.object(yt, "close", wraps=yt.close) as close:
+            assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 0
+            assert application.state.youtube_client is yt
+            _create_channel(migrated_settings, youtube_channel_id="UCtest00000000000000000001")
+            import httpx
+
+            response = httpx.Response(200, json={"items": []})
+            with patch.object(yt._client, "get", return_value=response):
+                assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 1
+                assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 1
+                assert yt.search_quota_used == 2
+            assert not close.called
+    assert yt._client.is_closed
+
+
+def test_malformed_list_items_do_not_crash_discovery() -> None:
+    import httpx
+
+    from app.domain.videos import ChannelResolutionError
+
+    with (
+        YouTubeApiClient("private-key") as yt,
+        patch.object(yt._client, "get", return_value=httpx.Response(200, json={"items": "bad"})),
+        pytest.raises(ChannelResolutionError, match="invalid list metadata"),
+    ):
+        yt.get_videos_details(["fixture"])

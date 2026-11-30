@@ -493,3 +493,21 @@ def test_existing_installation_preserved_across_migration_and_restart(
             ).status_code
             == 200
         )
+
+
+def test_pending_pairing_can_poll_for_a_full_minute(sec_client: TestClient) -> None:
+    secret = f"secret-{uuid4()}-{uuid4()}"
+    created = sec_client.post(
+        f"{API}/pairing/requests",
+        json={
+            "installation_id": str(uuid4()),
+            "secret": secret,
+        },
+    )
+    assert created.status_code == 200
+    for _ in range(30):
+        response = sec_client.post(
+            f"{API}/pairing/requests/{created.json()['request_id']}/poll", json={"secret": secret}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "pending"

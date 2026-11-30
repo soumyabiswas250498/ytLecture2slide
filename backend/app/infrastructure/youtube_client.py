@@ -20,6 +20,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.domain.videos import ChannelResolutionError, QuotaExhaustedError
 
@@ -32,6 +33,12 @@ _CHANNELS_QUOTA = 1  # 1 unit in general pool
 _VIDEOS_QUOTA = 1  # 1 unit in general pool (up to 50 items)
 _MAX_RETRIES = 3
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+class _YouTubeListResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    items: list[dict[str, object]] = Field(default_factory=list)
+    nextPageToken: str | None = None
 
 
 def next_quota_reset_utc(now: datetime | None = None) -> datetime:
@@ -180,6 +187,7 @@ class YouTubeApiClient:
         *,
         page_token: str | None = None,
         max_results: int = 50,
+        event_type: str | None = None,
     ) -> tuple[list[dict[str, object]], str | None]:
         """Search for videos in a channel matching a keyword after a given date."""
         params: dict[str, str] = {
@@ -191,6 +199,8 @@ class YouTubeApiClient:
             "order": "relevance",
             "maxResults": str(min(max_results, 50)),
         }
+        if event_type:
+            params["eventType"] = event_type
         if page_token:
             params["pageToken"] = page_token
         data = self._get(
@@ -203,10 +213,40 @@ class YouTubeApiClient:
         next_token: str | None = data.get("nextPageToken")  # type: ignore[assignment]
         return items, next_token
 
+    def get_upload_playlist(self, channel_id: str) -> str | None:
+        data = self._get("channels", {"part": "contentDetails", "id": channel_id}, quota_cost=1)
+        items = data.get("items", [])
+        if not isinstance(items, list):
+            raise ChannelResolutionError("Invalid channel playlist response")
+        for item in items:
+            if isinstance(item, dict):
+                details = item.get("contentDetails", {})
+                playlists = details.get("relatedPlaylists", {})
+                uploads = playlists.get("uploads")
+                if isinstance(uploads, str):
+                    return uploads
+        return None
+
+    def playlist_videos(
+        self, playlist_id: str, *, page_token: str | None = None, max_results: int = 50
+    ) -> tuple[list[dict[str, object]], str | None]:
+        params = {
+            "part": "contentDetails",
+            "playlistId": playlist_id,
+            "maxResults": str(min(50, max_results)),
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        data = self._get("playlistItems", params, quota_cost=1)
+        items: list[dict[str, object]] = data.get("items", [])  # type: ignore[assignment]
+        token = data.get("nextPageToken")
+        return items, token if isinstance(token, str) else None
+
     def get_videos_details(self, video_ids: list[str]) -> list[dict[str, object]]:
         """Retrieve content details and snippet for up to 50 video IDs in one call."""
         if not video_ids:
             return []
+        video_ids = list(dict.fromkeys(video_ids))
         batches = [video_ids[i : i + 50] for i in range(0, len(video_ids), 50)]
         results: list[dict[str, object]] = []
         for batch in batches:
@@ -302,12 +342,23 @@ class YouTubeApiClient:
             self._record_quota(quota_cost, is_search=is_search)
 
             if response.status_code == 200:
-                result: dict[str, object] = response.json()
+                try:
+                    result: dict[str, object] = response.json()
+                except ValueError as exc:
+                    raise ChannelResolutionError("YouTube API returned invalid JSON") from exc
+                if not isinstance(result, dict):
+                    raise ChannelResolutionError("YouTube API returned an invalid resource")
+                try:
+                    _YouTubeListResponse.model_validate(result)
+                except ValidationError as exc:
+                    raise ChannelResolutionError(
+                        "YouTube API returned invalid list metadata"
+                    ) from exc
                 return result
 
             if response.status_code == 403:
                 body: dict[str, object] = {}
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(ValueError):
                     body = response.json()
                 reason = self._extract_error_reason(body)
                 if reason in {"quotaExceeded", "dailyLimitExceeded"}:
@@ -340,7 +391,7 @@ class YouTubeApiClient:
                 continue
 
             body = {}
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(ValueError):
                 body = response.json()
             message = self._sanitize_text(self._extract_error_message(body))
             raise ChannelResolutionError(f"YouTube API error {response.status_code}: {message}")

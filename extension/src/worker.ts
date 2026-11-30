@@ -38,7 +38,7 @@ interface WorkerSlot extends WorkerSlotView {
 }
 
 let poolRunning = false;
-let poolConcurrency = 4;
+let poolConcurrency = 1;
 const slots = new Map<string, WorkerSlot>();
 const workerTabs = new WorkerTabs();
 let workerLoops: Promise<void>[] = [];
@@ -153,18 +153,25 @@ async function runAssignedJob(
   };
   const shouldContinue = () => poolRunning && !slot.stopped && !jobAborted;
 
+  let heartbeatInFlight = false;
   const heartbeat = setInterval(() => {
+    if (heartbeatInFlight || !shouldContinue()) return;
+    heartbeatInFlight = true;
     void sendHeartbeat(slot.workerId, {
       job_id: jobId,
       assignment_generation: generation,
       status: "capturing",
-    }).catch((err) => {
-      slot.lastError = errorMessage(err);
-      if (err instanceof ApiError && err.status === 409) {
-        // Lease expired or superseded: abort this job only, keep worker loop alive.
-        jobAborted = true;
-      }
-    });
+    })
+      .catch((err) => {
+        slot.lastError = errorMessage(err);
+        if (err instanceof ApiError && [401, 409].includes(err.status ?? 0)) {
+          // Lease expired or superseded: abort this job only, keep worker loop alive.
+          jobAborted = true;
+        }
+      })
+      .finally(() => {
+        heartbeatInFlight = false;
+      });
   }, heartbeatMs);
 
   try {
@@ -542,7 +549,7 @@ async function handle(
       .int()
       .min(1)
       .max(4)
-      .default(4)
+      .default(1)
       .parse(input.concurrency);
     return startPool(concurrency);
   }

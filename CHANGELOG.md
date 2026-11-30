@@ -1,5 +1,25 @@
 # Changelog
 
+
+### Changed — Phase 8.2F (2026-11-30)
+
+- Added verified manual screenshot retention, storage statistics/dry run/dashboard controls,
+  interruption-safe archive markers and exact JPEG recovery from PDFs; automatic deletion stays
+  disabled. Protected preview snapshots prevent races with concurrent cleanup.
+- Added cached all-upload (`*`) playlist discovery, batched unknown metadata, preserved normal
+  keyword/live/upcoming behavior, persistent app HTTP client, per-run quota deltas and validated
+  API response shapes. No discovery scheduler or live discovery experiment.
+- Added bounded file-identity JPEG verification caching, indexed active counts, composite query
+  indexes, SQLite WAL/FULL/busy-timeout settings and durable PDF/directory publication.
+- Defaulted extension slots to one, bounded in-flight heartbeats and pruned server session/limiter
+  state. Separated normal pairing polling from stricter creation/login rate limits; rejected
+  unsafe PDF symlinks and retained five-failure secret lockout.
+- Expanded backend, extension, dashboard and fixture E2E regressions; added repeatable simulated
+  worker and 300/500-page PDF benchmarks, operations guide and manual Chrome acceptance checklist.
+  Actual results, source/image sizes and deployment status are in `docs/PHASE8_2F_REPORT.md`.
+- Manual Chrome acceptance remains deferred; capacity stays 1 and production readiness is pending.
+  No dependency, Chrome permission, historical-media deletion or commit/push/merge was added.
+
 Record actual changes to ytLecture2slide here. Maintain a chronological development history. Do not record proposed work as implemented or claim tests that were not executed.
 
 ## [Unreleased]

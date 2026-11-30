@@ -63,6 +63,7 @@ class _PairingRateLimiter:
         self._lock = threading.Lock()
         self._requests: dict[str, deque[float]] = defaultdict(deque)
         self._failures: dict[str, deque[float]] = defaultdict(deque)
+        self._last_sweep = time.monotonic()
 
     def _prune(self, bucket: deque[float], now: float) -> None:
         cutoff = now - self._window
@@ -72,6 +73,13 @@ class _PairingRateLimiter:
     def check_and_record_request(self, client_key: str) -> None:
         now = time.monotonic()
         with self._lock:
+            if now - self._last_sweep >= self._window:
+                for buckets in (self._requests, self._failures):
+                    for key in list(buckets):
+                        self._prune(buckets[key], now)
+                        if not buckets[key]:
+                            del buckets[key]
+                self._last_sweep = now
             failures = self._failures[client_key]
             self._prune(failures, now)
             if len(failures) >= self._max_failures:
@@ -108,6 +116,9 @@ class _AdminSessionStore:
         session_id = secrets.token_urlsafe(32)
         expires_at = time.time() + ttl_seconds
         with self._lock:
+            self._sessions = {
+                key: expiry for key, expiry in self._sessions.items() if expiry > time.time()
+            }
             self._sessions[self._hash(session_id)] = expires_at
         return session_id
 
@@ -153,6 +164,16 @@ def service(request: Request) -> CaptureService:
         raise CaptureError("Chrome capture is disabled", 404)
     result: CaptureService = request.app.state.capture_service
     return result
+
+
+def _get_pairing_poll_limiter(request: Request) -> _PairingRateLimiter:
+    limiter: _PairingRateLimiter | None = getattr(request.app.state, "pairing_poll_limiter", None)
+    if limiter is None:
+        # Four installations polling every two seconds need up to 120 calls/minute.
+        # Secret failures retain the stricter five-failure lockout.
+        limiter = _PairingRateLimiter(max_requests=180)
+        request.app.state.pairing_poll_limiter = limiter
+    return limiter
 
 
 Service = Annotated[CaptureService, Depends(service)]
@@ -271,7 +292,7 @@ def poll_pairing_request(
     capture: Service,
 ) -> PollPairingResponse:
     client_key = request.client.host if request.client else "unknown"
-    limiter = _get_pairing_limiter(request)
+    limiter = _get_pairing_poll_limiter(request)
     limiter.check_and_record_request(client_key)
     try:
         return capture.poll_pairing_request(request_id, payload)

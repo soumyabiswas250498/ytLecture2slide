@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.capture import (
@@ -91,6 +91,29 @@ class CaptureTransaction:
             CaptureJob.model_validate_json(record.payload)
             for record in self.session.scalars(statement)
         ]
+
+    def queued_candidates(self) -> Iterator[CaptureJob]:
+        """Stream candidates so a large queue does not load every schedule into memory."""
+        statement = (
+            select(CaptureJobRecord.payload)
+            .where(CaptureJobRecord.status == "queued")
+            .order_by(CaptureJobRecord.created_at, CaptureJobRecord.id)
+            .execution_options(yield_per=20)
+        )
+        for payload in self.session.scalars(statement):
+            yield CaptureJob.model_validate_json(payload)
+
+    def active_job_count(self) -> int:
+        from app.domain.capture import ACTIVE_WORKER_JOB_STATUSES
+
+        return int(
+            self.session.scalar(
+                select(func.count())
+                .select_from(CaptureJobRecord)
+                .where(CaptureJobRecord.status.in_(ACTIVE_WORKER_JOB_STATUSES))
+            )
+            or 0
+        )
 
     def job(self, owner: str | None, job_id: str) -> CaptureJob:
         record = self.session.get(CaptureJobRecord, job_id)

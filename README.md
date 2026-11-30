@@ -4,6 +4,14 @@ A self-hosted workspace for discovering educational YouTube lectures, capturing 
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
 Channels and search keywords are configurable for different examinations.
 
+Phase 8.2F adds verified manual screenshot retention, original-JPEG recovery from PDFs,
+playlist discovery for explicitly unfiltered channels, and backend/resource hardening.
+Automated verification and measurements are in [the phase report](docs/PHASE8_2F_REPORT.md).
+Installation, pairing, daily operation, retention, backup and troubleshooting procedures are
+in [the operations guide](docs/OPERATIONS.md). Manual Chrome acceptance is explicitly deferred;
+use [the user-assisted checklist](docs/MANUAL_ACCEPTANCE_CHECKLIST.md). Capacity remains **1**,
+automatic deletion is disabled, and Phase 8.2D is not fully accepted.
+
 Phase 8.2E integrates backend-controlled captures into the dashboard. Videos supports selection,
 individual/bulk queueing and job controls; Processing Jobs monitors the queue and worker slots;
 the screenshot viewer loads one native image at a time; PDF Library combines historical and
@@ -135,7 +143,7 @@ Retired environment keys are ignored and can be removed manually from private co
 | `LOG_LEVEL`, `TIMEZONE` | `INFO`, `Asia/Kolkata`; validated logging/display configuration |
 | `DEFAULT_SEARCH_KEYWORD`, `YOUTUBE_API_KEY` | `IDO` default keyword; optional private metadata API key |
 | `DISCOVERY_LOOKBACK_DAYS`, `DISCOVERY_MIN_DURATION_SECONDS` | `7`, `1200`; strictly greater than duration threshold |
-| `DISCOVERY_MAX_RESULTS_PER_CHANNEL` | `50` search results per page |
+| `DISCOVERY_MAX_RESULTS_PER_CHANNEL` | `50` search/playlist results per page (API maximum 50) |
 | `DISCOVERY_QUOTA_LIMIT`, `DISCOVERY_SEARCH_QUOTA_LIMIT` | `10000`, `100`; separate daily quota budgets |
 | `PDF_DIR`, `PDF_MIN_FREE_DISK_MB` | `<storage>/pdfs`, `500` for ZIP bundling |
 | `PDF_ZIP_MAX_FILES`, `PDF_ZIP_MAX_TOTAL_BYTES` | `100`, `2147483648` |
@@ -181,6 +189,9 @@ Errors use `{"error":{"code":"...","message":"..."}}` without internal exception
     `POST capture/admin/extensions/{id}/revoke`, `POST/GET capture/jobs`,
     `GET capture/jobs/{uuid}`, `pause`, `resume`, `cancel`, `retry-frames`, `pdf` (POST/GET),
     `metrics`, and `GET capture/admin/workers`.
+  - Storage management: `GET capture/admin/storage`, `PUT capture/admin/storage/policy`,
+    `POST capture/admin/storage/cleanup?dry_run=true|false` (default true); same administrator/CSRF
+    checks. Default retention is 30 days; incomplete jobs and historical media are protected.
   - Dashboard additions: `GET capture/dashboard`, `GET capture/dashboard/jobs` (paged search,
     status, creation order and repeated `video_ids` filters), `GET capture/jobs/{id}/screenshots`
     (paged metadata), `GET capture/jobs/{id}/screenshots/{timestamp}` (JPEG),
@@ -212,7 +223,7 @@ docker compose up --build --wait
 Open http://localhost:8080. The private backend is proxied by Nginx; only the frontend is
 published on loopback. Both containers run without root and have health checks.
 `application-data` persists database, PDFs, captures, logs and historical media under `/data`.
-Stop using `docker compose down`; preserve the volume. Never use volume deletion to clean media.
+Stop with `docker compose down`; preserve the volume. Never use volume deletion to clean media.
 Backend images no longer install FFmpeg, Deno, OpenCV, yt-dlp, EJS or a scheduler.
 For remote access configure HTTPS and trusted access control; pairing alone does not secure
 the remaining channel/discovery metadata API. Nginx permits 8 MiB capture uploads by default; align its
@@ -239,3 +250,10 @@ Capture only content you are authorized to access and reproduce. Access restrict
 ads and challenges require user intervention; no bypass is implemented. Canvas still
 relies on browser playback readiness and YouTube's DOM. No complete educational-content
 coverage or throughput guarantee is made.
+
+
+Storage cleanup is explicit under Settings → Screenshot storage. Preview recovers one original
+JPEG, regeneration restores all originals, and PDF deletion restores archived sources first.
+Back up the database and PDFs together. A channel keyword of `*` enables incremental uploads
+playlist discovery; ordinary keywords retain YouTube search semantics and live/upcoming deferral.
+See the operations guide for scope, quota accounting and retention details.

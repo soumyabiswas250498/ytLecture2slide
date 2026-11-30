@@ -98,6 +98,31 @@ class ChannelRepository:
                 ) from exc
             return [_to_entity(record) for record in records]
 
+    def cached_upload_playlist(self, youtube_channel_id: str) -> str | None:
+        from app.infrastructure.models import AppSettingRecord
+
+        with self._sessions() as session:
+            record = session.get(AppSettingRecord, f"uploads:{youtube_channel_id}")
+            if record is None:
+                return None
+            import json
+
+            value = json.loads(record.value_json)
+            return value if isinstance(value, str) else None
+
+    def cache_upload_playlist(self, youtube_channel_id: str, playlist_id: str) -> None:
+        import json
+
+        from app.infrastructure.models import AppSettingRecord
+
+        key = f"uploads:{youtube_channel_id}"
+        with self._sessions() as session, session.begin():
+            record = session.get(AppSettingRecord, key)
+            if record is None:
+                session.add(AppSettingRecord(key=key, value_json=json.dumps(playlist_id)))
+            else:
+                record.value_json = json.dumps(playlist_id)
+
     def get_by_id(self, channel_id: int) -> ChannelEntity:
         with self._sessions() as session:
             record = session.get(ChannelRecord, channel_id)

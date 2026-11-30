@@ -1,6 +1,6 @@
 # Architecture — ytLecture2slide
 
-Current architecture after Phase 8.2E dashboard integration. Earlier design/implementation evidence is preserved
+Current architecture after Phase 8.2F automated hardening and screenshot retention. Earlier design/implementation evidence is preserved
 in `docs/PHASE1_REPORT.md` through `docs/PHASE8_2B_REPORT.md` and the Chrome POC report.
 
 The application remains a modular monolith: React dashboard, FastAPI backend and SQLite.
@@ -61,13 +61,14 @@ revocation support.
 
 Historical PDFs use `PDF_DIR`. Their library/preview/download/ZIP paths remain bounded to this
 root and preserve saved metadata even after channel deletion. Capture PDFs remain owned by the
-capture API; unifying them with the dashboard library is outside cleanup scope. Startup creates
+capture API and appear in the unified dashboard library. Startup creates
 PDF/log/database directories only and never runs historical-media cleanup. The conservative,
 descriptor-based storage cleanup utility remains independently testable and unregistered.
 
 ## Database compatibility
 
-Alembic head is `f1a2b3c4d5e6` (`extension_pairing_requests`, extending `capture_installations`
+Alembic head is `a2f3b4c5d6e7` (additive capture status/creation and video/creation indexes),
+following `f1a2b3c4d5e6` (`extension_pairing_requests`, extending `capture_installations`
 with status/lifecycle columns and adding `capture_pairing_requests`, following `e1a2b3c4d5e6`
 which removed retired `apscheduler_jobs` and orphaned `_alembic_tmp_videos` tables, and
 `d9e2f3a4b5c6` `capture_orchestration`). All
@@ -131,7 +132,7 @@ Preserve historical API records, tables, files and source references while remov
 superseded frontend history client and unused progress component. Retain production capacity
 1 until actual authorized four-tab Chrome verification supports raising it. No new dependency,
 acquisition technology, scheduler, destructive migration or automatic media cleanup is added.
-Phase 8.2F requires explicit user approval. See `docs/PHASE8_2E_REPORT.md` for acceptance limits.
+Phase 8.2F was explicitly authorized with manual Chrome checks deferred. See `docs/PHASE8_2E_REPORT.md` for acceptance limits.
 
 ## Phase 8.2D stabilization boundaries
 
@@ -183,3 +184,42 @@ the final fail-safe guard has regression coverage but still needs controlled liv
 Backend restart/recreation retained committed frames. Full live acceptance and completed 1/2/4
 benchmarks remain open. User requested checkpoint/stop; workers stopped, default capacity 1.
 See [the checkpoint report](docs/PHASE8_2D_STABILIZATION_REPORT.md).
+
+
+## Phase 8.2F retention and resource decisions
+
+`CaptureStorageService` implements on-demand inspection and explicit cleanup with the existing
+capture transaction boundary. `app_settings.capture_retention` holds a typed 30-day policy;
+automatic deletion is rejected. Capture JSON adds a backward-compatible `screenshots_archived`
+flag; no historical payload rewrite is needed. Cleanup verifies each embedded original JPEG and
+committed frame/page metadata, flushes the PDF/directory, commits the archive marker, then
+rechecks completed state under SQLite serialization before unlinking only known JPEGs. Partial
+cleanup remains recoverable. Preview restores one timestamp and snapshots bounded JPEG bytes
+under the transaction, preventing file-response races with cleanup. Regeneration and explicit
+PDF deletion restore all originals before replacing/removing the archive. Unknown/historical
+files and all non-completed jobs remain protected. No startup cleanup or scheduler exists.
+
+JPEG verification uses a bounded 4,096-entry cache keyed by path, expected hash, device/inode,
+size and nanosecond modification/change times. Changed files are rehashed. Routine dashboard
+queries still use committed metadata only. SQLite connections use WAL, FULL synchronization
+and a five-second busy timeout. Active assignment counts use indexed SQL rather than loading
+all job JSON. Composite indexes avoid the queue-order temporary sort and support per-video
+latest-job queries. No historical table/index/migration is removed or rewritten.
+
+Discovery keeps one app-owned HTTP client, closes it at shutdown and reuses daily local quota
+counters between manual runs; summaries report per-run deltas. Counters reset on backend restart;
+Google remains authoritative. Normal keyword queries retain server search semantics. Explicit
+`*` channels use cached upload playlist IDs in app_settings, rolling-window playlist pagination
+and batched metadata only for unknown IDs. Live/upcoming event searches are retained in this
+mode. Deferred streams are not cached as completed videos and are retried on later manual runs.
+API JSON list shapes are validated with Pydantic; malformed responses become sanitized errors.
+
+The extension defaults to one worker. A pending heartbeat suppresses overlapping heartbeats;
+401/409 abort the superseded assignment. Existing timers, owned-tab release and screenshot
+acknowledgment behavior remain. Pairing polling has a separate 180-request/minute/IP budget
+for up to four installations polling every two seconds; failed secrets still lock out after
+five failures. Administrative sessions and idle limiter buckets are pruned. No new dependency,
+permission, acquisition strategy, keep-alive mechanism or extension retry scheduler is added.
+
+[Operations](docs/OPERATIONS.md), [automated evidence](docs/PHASE8_2F_REPORT.md) and
+[remaining manual acceptance](docs/MANUAL_ACCEPTANCE_CHECKLIST.md) define the current boundaries.

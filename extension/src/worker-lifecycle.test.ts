@@ -9,13 +9,13 @@ const mocks = vi.hoisted(() => ({
   tabCommand: vi.fn(),
   open: vi.fn(),
   finish: vi.fn(),
+  sendHeartbeat: vi.fn().mockResolvedValue({}),
 }));
 vi.mock("./api", () => ({
   ...mocks,
   api: vi.fn(),
   ApiError: class extends Error {},
   registerWorker: vi.fn(async () => ({ heartbeat_interval_seconds: 10 })),
-  sendHeartbeat: vi.fn().mockResolvedValue({}),
   createPairingRequest: vi.fn(),
   getBackendOrigin: vi.fn(),
   pollPairingRequest: vi.fn(),
@@ -287,4 +287,46 @@ describe("assignment lifecycle", () => {
       expect.objectContaining({ reason: "worker_disconnected" }),
     );
   });
+});
+
+it("allows only one heartbeat request while the previous request is unacknowledged", async () => {
+  vi.useFakeTimers();
+  let releaseHeartbeat: (() => void) | undefined;
+  mocks.sendHeartbeat.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        releaseHeartbeat = resolve;
+      }),
+  );
+  let releasePreparation: (() => void) | undefined;
+  mocks.tabCommand.mockImplementation(async (_tab, _video, action) => {
+    if (action === "prepare")
+      await new Promise<void>((resolve) => {
+        releasePreparation = resolve;
+      });
+    return { snapshot: snapshot(), targetHeight: 480 };
+  });
+  mocks.getInstructions
+    .mockReset()
+    .mockResolvedValueOnce(instructions([0]))
+    .mockResolvedValue(instructions([], 1));
+  try {
+    await popup("start");
+    await vi.advanceTimersByTimeAsync(35000);
+    expect(mocks.sendHeartbeat).toHaveBeenCalledTimes(1);
+    releaseHeartbeat?.();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(mocks.sendHeartbeat).toHaveBeenCalledTimes(2);
+    releaseHeartbeat?.();
+    releasePreparation?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.finish).toHaveBeenCalledWith("job", true);
+    const calls = mocks.sendHeartbeat.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.sendHeartbeat).toHaveBeenCalledTimes(calls);
+  } finally {
+    await popup("stop");
+    vi.useRealTimers();
+    mocks.sendHeartbeat.mockResolvedValue({});
+  }
 });

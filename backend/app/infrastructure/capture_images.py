@@ -3,6 +3,7 @@
 import hashlib
 import os
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
@@ -50,15 +51,37 @@ def validate_supported_resolution(width: int, height: int) -> None:
         )
 
 
+@lru_cache(maxsize=4096)
+def _verify_unchanged_jpeg(
+    path: Path, expected_sha256: str, identity: tuple[int, int, int, int, int]
+) -> bool:
+    data = path.read_bytes()
+    return (
+        hashlib.sha256(data).hexdigest() == expected_sha256
+        and data.startswith(b"\xff\xd8")
+        and data.endswith(b"\xff\xd9")
+    )
+
+
 def verify_jpeg_file(path: Path, expected_sha256: str) -> bool:
+    """Rehash changed files only; cache keys include inode, size and nanosecond times."""
     if path.is_symlink() or not path.is_file():
         return False
-    data = path.read_bytes()
-    if not data:
-        return False
-    if hashlib.sha256(data).hexdigest() != expected_sha256:
-        return False
-    return data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")
+    stat = path.stat()
+    identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return _verify_unchanged_jpeg(path, expected_sha256, identity)
+
+
+def durable_replace(source: Path, destination: Path) -> None:
+    """Flush file content and its directory entry before committing database metadata."""
+    with source.open("rb") as handle:
+        os.fsync(handle.fileno())
+    source.replace(destination)
+    descriptor = os.open(destination.parent, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def publish_bytes(destination: Path, data: bytes) -> None:
@@ -70,7 +93,7 @@ def publish_bytes(destination: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        temporary.replace(destination)
+        durable_replace(temporary, destination)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

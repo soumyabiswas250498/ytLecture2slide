@@ -1,9 +1,10 @@
 # Requirements — ytLecture2slide
 
-Current approved scope: Phase 8.2D final live acceptance using the Phase 8.2E dashboard
-and existing backend capture architecture. Preserve the modular monolith, native local Canvas/JPEG processing,
-installation pairing and historical media. No Phase 8.2F work is authorized. Live four-tab
-Chrome acceptance remains separate from automated HTTP-worker coverage.
+Current approved scope: Phase 8.2F coding, cleanup, optimization, automated verification and
+documentation without native Chrome control. The earlier live-acceptance prerequisite is waived
+for this work only. Preserve the modular monolith, local Canvas/JPEG processing, pairing and
+historical media. Phase 8.2D acceptance and production readiness remain pending user-assisted
+Chrome tests; simulated HTTP workers do not establish actual playback performance.
 
 | ID | Current requirement |
 | --- | --- |
@@ -40,7 +41,8 @@ FR-14: Preserve active schedules when saving capture settings; validate limits s
 FR-15: Handle expired administrator sessions without persisting secrets or automatically
 resuming authentication-required work. Preserve extension credentials independently.
 
-Deferred to Phase 8.2F: discovery optimization and safe automatic storage cleanup.
+Phase 8.2F adds discovery optimization and verified manual screenshot retention. Automatic
+deletion remains disabled; no scheduler is introduced.
 Do not begin a later phase without explicit user approval.
 
 FR-16: Every seek must provide decoded media-time evidence, including background/minimized
@@ -73,3 +75,21 @@ Bounded 1/2/4 observations captured 17/15/7 of 251 frames without a completed le
 these do not satisfy full benchmark acceptance. Recovery must block replacement-tab creation
 when matching retained tabs have uncertain ownership proof. Preserve collapse when adding tabs.
 The user requested checkpoint/stop: workers stopped, no queued/active jobs, media preserved.
+
+
+FR-23 (Phase 8.2F): Preserve keyword search semantics; support explicit all-upload (`*`) playlist
+discovery with cached upload playlist IDs, rolling-window pagination, batched new-ID metadata,
+live/upcoming fallback searches, completed-stream handling and independent quota buckets.
+Retain manual triggering. Known persisted videos must not trigger redundant metadata requests.
+
+FR-24: Completed capture screenshot cleanup requires a committed PDF, all scheduled frame
+records, exact page count and JPEG bytes/dimensions/hashes, and durable publication before any
+source deletion. Persist retention (default 30 days), usage/eligibility, dry run and explicit
+administrator cleanup controls. Protect all non-completed jobs, historical/unknown files and
+active processing. Preserve interrupted cleanup recovery, exact preview, regeneration and safe
+PDF deletion after cleanup. Automatic deletion stays disabled pending explicit approval.
+
+FR-25: Verify resource/security behavior using isolated tests and measured benchmarks. Keep
+capacity 1, JPEG85, muted 480p/360p, decoded timestamps, backend retries, one outstanding JPEG
+per worker and PDF concurrency 1. Preserve user deployment/credentials/volumes and provide a
+manual acceptance checklist and operations guide. No production-ready or live-capacity claim.
