@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   finish: vi.fn(),
   sendHeartbeat: vi.fn().mockResolvedValue({}),
 }));
+vi.mock("./connection", () => ({
+  connectedCapacity: vi.fn(async () => 4),
+  connectionState: vi.fn(),
+}));
 vi.mock("./api", () => ({
   ...mocks,
   api: vi.fn(),
@@ -22,6 +26,7 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./worker-tabs", () => ({
   WorkerTabs: class {
+    reconcileRetained = vi.fn().mockResolvedValue(undefined);
     recover = vi.fn().mockResolvedValue(undefined);
     forget = vi.fn().mockResolvedValue(undefined);
     open = mocks.open;
@@ -96,6 +101,7 @@ beforeEach(async () => {
   vi.stubGlobal("chrome", {
     storage: {
       local: {
+        remove: vi.fn().mockResolvedValue(undefined),
         setAccessLevel: vi.fn().mockResolvedValue(undefined),
         get: vi.fn(async (key: string) => ({ [key]: store[key] })),
         set: vi.fn(async (data: Record<string, unknown>) => {
@@ -215,8 +221,8 @@ describe("assignment lifecycle", () => {
       expect(mocks.finish).toHaveBeenCalledWith("next-job", true),
     );
     expect(mocks.open.mock.calls).toEqual([
-      ["job", "jjsNByVZHlo"],
-      ["next-job", "KJ0OdCpIcZ4"],
+      ["job", "jjsNByVZHlo", { workerId: "worker-1", generation: 1 }],
+      ["next-job", "KJ0OdCpIcZ4", { workerId: "worker-1", generation: 2 }],
     ]);
     expect(mocks.reportFailure).not.toHaveBeenCalled();
     expect(mocks.finish).toHaveBeenCalledTimes(2);
@@ -245,6 +251,52 @@ describe("assignment lifecycle", () => {
       );
       expect(mocks.completeJob).not.toHaveBeenCalled();
       expect(mocks.finish).toHaveBeenCalledWith("job", false);
+    },
+  );
+
+  it.each(["cancelled", "failed"])(
+    "closes backend-confirmed %s without unexpected closure reports",
+    async (status) => {
+      mocks.getInstructions
+        .mockReset()
+        .mockResolvedValueOnce(instructions([0]))
+        .mockResolvedValue(instructions([0], 0, status));
+      await popup("start");
+      await vi.waitFor(() =>
+        expect(mocks.finish).toHaveBeenCalledWith("job", true),
+      );
+      expect(mocks.reportFailure).not.toHaveBeenCalled();
+      expect(mocks.uploadScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  it("confirms cancellation after preparation fails with an invalidated lease", async () => {
+    mocks.getInstructions
+      .mockReset()
+      .mockResolvedValueOnce(instructions([0]))
+      .mockResolvedValue(instructions([0], 0, "cancelled"));
+    mocks.tabCommand.mockRejectedValueOnce(
+      new Error("Preparation interrupted"),
+    );
+    mocks.reportFailure.mockRejectedValueOnce(new Error("Lease invalidated"));
+    await popup("start");
+    await vi.waitFor(() =>
+      expect(mocks.finish).toHaveBeenCalledWith("job", true),
+    );
+    expect(mocks.uploadScreenshot).not.toHaveBeenCalled();
+  });
+
+  it.each(["failed", "queued"])(
+    "closes failed attempts after backend reports %s",
+    async (status) => {
+      mocks.getInstructions.mockReset().mockResolvedValue(instructions([0]));
+      mocks.tabCommand.mockRejectedValueOnce(new Error("Buffering timeout"));
+      mocks.reportFailure.mockResolvedValueOnce({ status });
+      await popup("start");
+      await vi.waitFor(() =>
+        expect(mocks.finish).toHaveBeenCalledWith("job", true),
+      );
+      expect(mocks.reportFailure).toHaveBeenCalledOnce();
     },
   );
 

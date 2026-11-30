@@ -2,8 +2,8 @@ import { controlCapture } from "@/services/capture";
 import { RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Download, Eye, Search, Trash2, X } from "lucide-react";
-import { ActionButton } from "@/components/shared/action-button";
+import { Archive, Download, FileText, Search, Trash2, X } from "lucide-react";
+import { ActionButton, ActionLink } from "@/components/shared/action-button";
 import { BulkActionToolbar } from "@/components/shared/bulk-action-toolbar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { DataTable } from "@/components/shared/data-table";
@@ -508,20 +508,19 @@ export function PdfLibraryPage() {
                         ariaLabel={`Preview ${item.video_title}`}
                         onClick={() => setPreviewTarget(item)}
                       >
-                        <Eye size={14} aria-hidden="true" />
+                        <FileText size={14} aria-hidden="true" />
                       </ActionButton>
-                      <a
+                      <ActionLink
                         href={pdfDownloadUrl(
                           item.video_id,
                           item.capture_job_id,
                         )}
                         download={item.pdf_filename}
-                        title="Download PDF"
+                        tooltip="Download PDF"
                         aria-label={`Download ${item.video_title}`}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-white text-foreground hover:bg-muted"
                       >
                         <Download size={14} aria-hidden="true" />
-                      </a>
+                      </ActionLink>
                       {item.capture_job_id && (
                         <ActionButton
                           size="icon"
@@ -536,7 +535,6 @@ export function PdfLibraryPage() {
                       )}
                       <ActionButton
                         size="icon"
-                        variant="ghost"
                         tooltip="Delete PDF"
                         ariaLabel={`Delete ${item.video_title}`}
                         className="text-red-700 hover:bg-red-50 hover:text-red-800"

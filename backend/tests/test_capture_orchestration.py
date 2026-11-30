@@ -949,3 +949,64 @@ def test_claim_does_not_load_entire_queue(orch_client: TestClient) -> None:
     ):
         response = client.post(f"{API}/workers/streamed/claim", headers=auth)
     assert response.status_code == 200 and response.json()["assigned"]
+
+
+@pytest.mark.parametrize("terminal", ["cancelled", "failed"])
+def test_released_worker_can_confirm_terminal_state_without_mutation_rights(
+    orch_client: TestClient, terminal: str
+) -> None:
+    client = orch_client
+    client.post(
+        f"{API}/jobs",
+        json={"videos": [{"youtube_video_id": "terminal001", "title": "Terminal", "duration": 65}]},
+        headers=ADMIN_AUTH,
+    )
+    auth = _register_installation(client)
+    _register_worker(client, auth, "w1")
+    claim = client.post(f"{API}/workers/w1/claim", headers=auth).json()
+    job_id = claim["job"]["id"]
+    generation = claim["assignment_generation"]
+    if terminal == "cancelled":
+        result = client.post(f"{API}/jobs/{job_id}/cancel", json={}, headers=ADMIN_AUTH)
+    else:
+        result = client.post(
+            f"{API}/workers/w1/jobs/{job_id}/failures",
+            json={
+                "worker_id": "w1",
+                "assignment_generation": generation,
+                "reason": "video_unavailable",
+            },
+            headers=auth,
+        )
+    assert result.status_code == 200
+    assert result.json()["status"] == terminal
+    path = f"{API}/workers/w1/jobs/{job_id}/instructions"
+    confirmed = client.get(path, params={"assignment_generation": generation}, headers=auth)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == terminal
+    assert confirmed.json()["assigned_batch"] == []
+    assert (
+        client.get(path, params={"assignment_generation": generation + 1}, headers=auth).status_code
+        == 409
+    )
+    other = _register_installation(client)
+    assert (
+        client.get(path, params={"assignment_generation": generation}, headers=other).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"{API}/workers/w1/heartbeat",
+            json={"job_id": job_id, "assignment_generation": generation, "status": "capturing"},
+            headers=auth,
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"{API}/workers/w1/jobs/{job_id}/complete",
+            params={"assignment_generation": generation},
+            headers=auth,
+        ).status_code
+        == 409
+    )

@@ -5,6 +5,14 @@ function player(currentTime = 0) {
   let callback: VideoFrameRequestCallback | undefined;
   const video = Object.assign(new EventTarget(), {
     currentTime,
+    muted: false,
+    pause: vi.fn(function (this: { paused: boolean }) {
+      this.paused = true;
+    }),
+    play: vi.fn(function (this: { paused: boolean }) {
+      this.paused = false;
+      return Promise.resolve();
+    }),
     seeking: false,
     paused: true,
     readyState: 2,
@@ -121,4 +129,92 @@ describe("decoded seek validation", () => {
     await expect(pending).rejects.toThrow("Video failed while seeking");
     expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
   });
+});
+
+it("recovers paused decoding with muted playback and pauses on valid decoded proof", async () => {
+  vi.useFakeTimers();
+  const { video, render } = player();
+  const result = seekDecodedFrame(video, 60);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(video.muted).toBe(true);
+  render(60.04);
+  await result;
+  expect(video.paused).toBe(true);
+  expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(video.play).toHaveBeenCalledOnce();
+});
+
+it("rejects playback overshoot without accepting the requested clock as decoded evidence", async () => {
+  vi.useFakeTimers();
+  const { video, render } = player();
+  const result = seekDecodedFrame(video, 60);
+  const rejected = expect(result).rejects.toThrow("Rendered frame is stale");
+  await vi.advanceTimersByTimeAsync(1000);
+  render(61);
+  await rejected;
+  expect(video.paused).toBe(true);
+});
+
+it("bounds buffering recovery and pauses on timeout even if playback never decodes", async () => {
+  vi.useFakeTimers();
+  const { video } = player();
+  const result = seekDecodedFrame(video, 60);
+  const rejected = expect(result).rejects.toThrow("timed out");
+  await vi.advanceTimersByTimeAsync(4000);
+  await rejected;
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(video.paused).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("reports denied playback and cleans up the callback and timers", async () => {
+  vi.useFakeTimers();
+  const { video } = player();
+  vi.mocked(video.play).mockRejectedValueOnce(new Error("Playback denied"));
+  const result = seekDecodedFrame(video, 60);
+  const rejected = expect(result).rejects.toThrow(
+    "Muted playback recovery failed",
+  );
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
+  expect(video.paused).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("waits for decoded evidence after temporary buffering and resumes without manual playback", async () => {
+  vi.useFakeTimers();
+  const { video, render } = player();
+  Object.defineProperty(video, "readyState", { value: 1, writable: true });
+  const result = seekDecodedFrame(video, 120);
+  render(120);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(video.muted).toBe(true);
+  Object.defineProperty(video, "readyState", { value: 4 });
+  render(120);
+  await result;
+  expect(video.paused).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("pauses a late play completion after recovery times out", async () => {
+  vi.useFakeTimers();
+  const { video } = player();
+  let finishPlay: (() => void) | undefined;
+  vi.mocked(video.play).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishPlay = resolve;
+      }),
+  );
+  const result = seekDecodedFrame(video, 120);
+  const rejected = expect(result).rejects.toThrow("timed out");
+  await vi.advanceTimersByTimeAsync(4000);
+  await rejected;
+  const pauses = vi.mocked(video.pause).mock.calls.length;
+  finishPlay?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(video.pause).toHaveBeenCalledTimes(pauses + 1);
 });

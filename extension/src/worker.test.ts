@@ -1,3 +1,7 @@
+vi.mock("./connection", () => ({
+  connectedCapacity: vi.fn(async () => 4),
+  connectionState: vi.fn(),
+}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const storageData: Record<string, unknown> = {
@@ -38,6 +42,7 @@ vi.stubGlobal(
 vi.stubGlobal("chrome", {
   storage: {
     local: {
+      remove: vi.fn().mockResolvedValue(undefined),
       setAccessLevel: vi.fn().mockResolvedValue(undefined),
       get: vi.fn((key: string) => Promise.resolve({ [key]: storageData[key] })),
       set: vi.fn((obj: Record<string, unknown>) => {

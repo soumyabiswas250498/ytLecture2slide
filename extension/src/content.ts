@@ -1,3 +1,4 @@
+import { closeWorkerChat } from "./chat";
 import { z } from "zod";
 import { seekDecodedFrame } from "./decoded-frame";
 import { errorMessage, lectureId, snapshotSchema } from "./contracts";
@@ -48,7 +49,10 @@ function displayed(selector: string): boolean {
     },
   );
 }
-function checkedVideo(expectedId: string): HTMLVideoElement {
+function checkedVideo(
+  expectedId: string,
+  requireData = true,
+): HTMLVideoElement {
   assertNoBlockers(expectedId);
   const video = document.querySelector<HTMLVideoElement>(
     "video.html5-main-video",
@@ -56,17 +60,13 @@ function checkedVideo(expectedId: string): HTMLVideoElement {
   if (video && !video.muted) {
     video.muted = true;
   }
-  if (video && video.readyState === 0 && video.paused) {
-    // Background tabs may defer MSE manifest/segment loading until playback is requested.
-    void video.play().catch(() => undefined);
-  }
   if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
     throw new Error("Lecture video player is not ready");
   }
   if (video.mediaKeys) {
     throw new Error("Protected DRM video cannot be captured");
   }
-  if (video.readyState < 2) {
+  if (requireData && video.readyState < 2) {
     throw new Error("Video is still buffering at requested timestamp");
   }
   return video;
@@ -74,7 +74,9 @@ function checkedVideo(expectedId: string): HTMLVideoElement {
 let normalizedVideo: HTMLVideoElement | undefined;
 let originalFit = "";
 let originalFitPriority = "";
+let cancelChatChecks: (() => void) | undefined;
 function restoreLayout(): void {
+  cancelChatChecks?.();
   if (!normalizedVideo) return;
   if (originalFit)
     normalizedVideo.style.setProperty(
@@ -142,7 +144,7 @@ function snapshot(expectedId: string, seekMs = 0) {
   });
 }
 async function seek(expectedId: string, timestamp: number) {
-  const video = checkedVideo(expectedId);
+  const video = checkedVideo(expectedId, false);
   video.pause();
   if (
     timestamp < 0 ||
@@ -258,10 +260,13 @@ async function applyPlayerQualityOnce(
   if (!settingsButton) {
     throw new Error("YouTube player settings button not found");
   }
-  const settingsMenu =
+  const getSettingsMenu = () =>
     playerRoot.querySelector<HTMLElement>(".ytp-settings-menu");
-  const isMenuVisible = () =>
-    settingsMenu !== null && getComputedStyle(settingsMenu).display !== "none";
+  let settingsMenu = getSettingsMenu();
+  const isMenuVisible = () => {
+    const menu = getSettingsMenu();
+    return menu !== null && getComputedStyle(menu).display !== "none";
+  };
   const closeMenu = async () => {
     if (isMenuVisible()) {
       settingsButton.click();
@@ -274,10 +279,11 @@ async function applyPlayerQualityOnce(
     const opened = await waitForCondition(
       () =>
         isMenuVisible() &&
-        (settingsMenu?.querySelectorAll(".ytp-menuitem").length ?? 0) > 0,
+        (getSettingsMenu()?.querySelectorAll(".ytp-menuitem").length ?? 0) > 0,
       1500,
       50,
     );
+    settingsMenu = getSettingsMenu();
     if (!opened || !settingsMenu) {
       await closeMenu();
       throw new Error("YouTube player settings menu did not open");
@@ -310,7 +316,7 @@ async function applyPlayerQualityOnce(
     }
     qualityRow.click();
     const submenuOpened = await waitForCondition(
-      () => isQualitySubmenuOpen(settingsMenu),
+      () => isQualitySubmenuOpen(settingsMenu!),
       1500,
       50,
     );
@@ -378,7 +384,6 @@ async function verifyDecodedResolution(
     void video.play().catch(() => undefined);
   }
   const started = performance.now();
-  let nudged = false;
   while (performance.now() - started < timeoutMs) {
     assertNoBlockers(expectedId);
     if (!video.muted) video.muted = true;
@@ -387,18 +392,6 @@ async function verifyDecodedResolution(
       video.videoWidth >= video.videoHeight
     ) {
       return true;
-    }
-    if (
-      !nudged &&
-      performance.now() - started >= 3000 &&
-      hasSeekableRange(video) &&
-      video.duration > 2
-    ) {
-      nudged = true;
-      video.currentTime = Math.min(
-        video.duration - 0.5,
-        video.currentTime + 0.25,
-      );
     }
     await sleep(200);
   }
@@ -415,6 +408,8 @@ async function prepareVideo(
   targetHeight: TargetQualityHeight;
 }> {
   const video = await waitForPlayerInitialized(expectedId);
+  cancelChatChecks?.();
+  cancelChatChecks = closeWorkerChat();
   const targetHeight = await applyPlayerQualityOnce(expectedId);
   if (!(await verifyDecodedResolution(video, expectedId, targetHeight))) {
     throw new Error(

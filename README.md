@@ -4,6 +4,13 @@ A self-hosted workspace for discovering educational YouTube lectures, capturing 
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
 Channels and search keywords are configurable for different examinations.
 
+Manual-testing bug fixes (2026-11-30) are deployed at **http://127.0.0.1:8080**.
+Metadata overflow, chat closing, explicit connection states, persistent worker selection and
+shared action icons have regression coverage. Bounded paused-frame recovery and terminal tab
+cleanup are implemented, but fresh background startup and missing-marker cleanup remain open.
+Workers are stopped at a safe checkpoint; capacity stays **1**. See
+[the bug-fix report](docs/MANUAL_TESTING_BUGFIX_REPORT.md) before restarting workers.
+
 Phase 8.2F adds verified manual screenshot retention, original-JPEG recovery from PDFs,
 playlist discovery for explicitly unfiltered channels, and backend/resource hardening.
 Automated verification and measurements are in [the phase report](docs/PHASE8_2F_REPORT.md).
@@ -46,7 +53,8 @@ Settings authenticates the dashboard administrator; it is not an extension pairi
 2. Sign in once under **Settings → Connected Extensions** using the configured administrator
    token. The server issues an HttpOnly session cookie; no administrator secret is persisted
    in localStorage or embedded in frontend builds.
-3. In regular Chrome, click **Connect to Dashboard**, then approve its request in Settings.
+3. In regular Chrome, enter the backend URL and click **Save URL**, then **Connect to Backend**
+   and approve its request in Settings.
    Existing paired installations remain valid until revoked.
 4. Select authorized lectures in Videos and queue selected rows or all eligible filtered videos.
    Duplicate unfinished jobs and videos with valid PDFs are skipped by the backend.
@@ -116,7 +124,7 @@ backend is `http://127.0.0.1:8000`. For deployment, set `CAPTURE_BACKEND_ORIGIN`
 `http://127.0.0.1:8080` when using local Compose). Only HTTPS and loopback HTTP origins are
 accepted. Host permissions and connection policy follow the extension build configuration.
 
-Click **Connect to Dashboard** in the extension popup: the extension creates a 5-minute
+Save the backend URL, then click **Connect to Backend** in the extension popup: the extension creates a 5-minute
 temporary pairing request with a private verification secret, opens **Settings → Connected
 Extensions** in the dashboard, and polls until an authenticated administrator approves the
 request. On approval, the backend issues an installation-owned Bearer token (storing only its
@@ -257,3 +265,10 @@ JPEG, regeneration restores all originals, and PDF deletion restores archived so
 Back up the database and PDFs together. A channel keyword of `*` enables incremental uploads
 playlist discovery; ordinary keywords retain YouTube search semantics and live/upcoming deferral.
 See the operations guide for scope, quota accounting and retention details.
+
+The popup shows the saved backend URL separately from authenticated connection status.
+**Clear Connection** safely stops workers and clears local URL/pairing state without deleting
+backend jobs or screenshots; it preserves the selected worker preference. Ownership errors
+preserve retained tabs/configuration for review. Selected workers (1–4) persist independently
+of pairing; actual slots respect backend capacity. Invalid/revoked credentials require approval
+again after connection. See the bug-fix report for the current live startup limitation.

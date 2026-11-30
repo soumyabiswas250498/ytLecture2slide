@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lectureId } from "./contracts";
+import { lectureId, shouldCloseWorkerTab } from "./contracts";
 
 const recordsSchema = z.array(
   z.object({
@@ -8,42 +8,58 @@ const recordsSchema = z.array(
     videoId: z.string(),
     marker: z.string().uuid(),
     closing: z.boolean().default(false),
+    retained: z.boolean().default(false),
+    workerId: z.string().optional(),
+    generation: z.number().int().positive().optional(),
   }),
 );
 type OwnedTab = z.infer<typeof recordsSchema>[number];
 const storageKey = "captureWorkerTabs";
 const markerKey = "lecture_capture_worker";
 
-async function waitForTabComplete(tabId: number): Promise<void> {
-  const current = await chrome.tabs.get(tabId);
-  if (current.status === "complete") return;
+function isLoadedLecture(tab: chrome.tabs.Tab, videoId: string): boolean {
+  try {
+    // Chrome may report the initial about:blank document as complete while the
+    // requested watch URL is only pending. Never inject or stamp that document.
+    return tab.status === "complete" && lectureId(tab.url ?? "") === videoId;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForTabComplete(
+  tabId: number,
+  videoId: string,
+): Promise<void> {
+  if (isLoadedLecture(await chrome.tabs.get(tabId), videoId)) return;
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdated);
+    };
+    const check = () => {
+      void chrome.tabs.get(tabId).then(
+        (tab) => {
+          if (isLoadedLecture(tab, videoId)) {
+            cleanup();
+            resolve();
+          }
+        },
+        () => {
+          cleanup();
+          reject(new Error("Worker tab closed while loading"));
+        },
+      );
+    };
+    const onUpdated = (updatedId: number) => {
+      if (updatedId === tabId) check();
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       reject(new Error("Lecture tab load timed out"));
     }, 30000);
-    const onUpdated = (
-      updatedId: number,
-      change: { status?: string },
-    ): void => {
-      if (updatedId === tabId && change.status === "complete") {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-        resolve();
-      }
-    };
     chrome.tabs.onUpdated.addListener(onUpdated);
-    // Close the race between the first status read and listener registration.
-    void chrome.tabs.get(tabId).then(
-      (tab) => {
-        if (tab.status === "complete") onUpdated(tabId, { status: "complete" });
-      },
-      () => {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-        reject(new Error("Worker tab closed while loading"));
-      },
-    );
+    check();
   });
 }
 
@@ -163,7 +179,11 @@ export class WorkerTabs {
     });
   }
 
-  async open(jobId: string, videoId: string): Promise<number> {
+  async open(
+    jobId: string,
+    videoId: string,
+    assignment?: { workerId: string; generation: number },
+  ): Promise<number> {
     return this.serialize(async () => {
       const tabs = await chrome.tabs.query({
         url: "https://www.youtube.com/*",
@@ -176,27 +196,51 @@ export class WorkerTabs {
       );
       if (!record) {
         const marker = crypto.randomUUID();
+        const window = await chrome.windows.getLastFocused({
+          windowTypes: ["normal"],
+        });
+        if (window.id === undefined)
+          throw new Error(
+            "Open a regular Chrome window before starting workers",
+          );
         const tab = await chrome.tabs.create({
+          windowId: window.id,
           url: `https://www.youtube.com/watch?v=${videoId}`,
           active: false,
         });
         if (tab.id === undefined)
           throw new Error("Failed to open worker capture tab");
-        record = { tabId: tab.id, videoId, jobId, marker, closing: false };
+        record = {
+          tabId: tab.id,
+          videoId,
+          jobId,
+          marker,
+          closing: false,
+          retained: false,
+        };
         this.records.push(record);
         await this.save();
       }
+      Object.assign(record, assignment, { retained: false });
+      await this.save();
       await chrome.tabs.update(record.tabId, {
         autoDiscardable: false,
         muted: true,
       });
       await this.group(record);
-      await waitForTabComplete(record.tabId);
+      await waitForTabComplete(record.tabId, videoId);
       await chrome.scripting.executeScript({
         target: { tabId: record.tabId },
-        func: (key: string, marker: string) =>
-          sessionStorage.setItem(key, marker),
-        args: [markerKey, record.marker],
+        func: (key: string, marker: string, expectedVideo: string) => {
+          if (
+            location.origin !== "https://www.youtube.com" ||
+            location.pathname !== "/watch" ||
+            new URL(location.href).searchParams.get("v") !== expectedVideo
+          )
+            throw new Error("Worker document changed before initialization");
+          sessionStorage.setItem(key, marker);
+        },
+        args: [markerKey, record.marker, videoId],
       });
       return record.tabId;
     });
@@ -207,6 +251,15 @@ export class WorkerTabs {
     if (
       tabs.some((tab) => tab.id === record.tabId && this.matches(tab, record))
     ) {
+      const proof = await chrome.scripting.executeScript({
+        target: { tabId: record.tabId },
+        func: (key: string) => sessionStorage.getItem(key),
+        args: [markerKey],
+      });
+      if (proof[0]?.result !== record.marker)
+        throw new Error(
+          "Worker tab ownership could not be verified before closing",
+        );
       record.closing = true;
       // Persist acknowledgement before removal so restart can finish an interrupted close.
       await this.save();
@@ -224,6 +277,8 @@ export class WorkerTabs {
           await this.close(record);
           continue;
         }
+        record.retained = true;
+        await this.save();
         const tabs = await chrome.tabs.query({
           url: "https://www.youtube.com/*",
         });
@@ -231,6 +286,33 @@ export class WorkerTabs {
           await chrome.tabs.update(record.tabId, { autoDiscardable: true });
         }
       }
+    });
+  }
+
+  async reconcileRetained(
+    status: (
+      jobId: string,
+      workerId: string,
+      generation: number,
+    ) => Promise<string>,
+  ): Promise<void> {
+    return this.serialize(async () => {
+      for (const record of [...this.records]) {
+        if (!record.retained || !record.workerId || !record.generation)
+          continue;
+        const state = await status(
+          record.jobId,
+          record.workerId,
+          record.generation,
+        );
+        if (shouldCloseWorkerTab(state)) await this.close(record);
+      }
+    });
+  }
+
+  async closeAll(): Promise<void> {
+    return this.serialize(async () => {
+      for (const record of [...this.records]) await this.close(record);
     });
   }
 

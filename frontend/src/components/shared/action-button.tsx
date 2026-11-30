@@ -21,3 +21,18 @@ export function ActionButton({
     />
   );
 }
+
+export function ActionLink({
+  tooltip,
+  ...props
+}: ComponentProps<"a"> & { tooltip: string }) {
+  return (
+    <Button asChild size="icon" variant="outline">
+      <a
+        title={tooltip}
+        aria-label={props["aria-label"] ?? tooltip}
+        {...props}
+      />
+    </Button>
+  );
+}

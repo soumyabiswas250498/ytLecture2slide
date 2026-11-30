@@ -108,3 +108,52 @@ test.describe("Videos page", () => {
     await expect(page.getByText("Local by design")).toBeVisible();
   });
 });
+
+test("long bilingual metadata stays inside desktop and narrow viewports", async ({
+  page,
+}) => {
+  await page.route(/\/api\/v1\/videos\?/, async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.items[0].description = (
+      "বাংলা শিক্ষামূলক আলোচনা English https://example.com/" +
+      "long".repeat(80) +
+      "\n"
+    ).repeat(50);
+    await route.fulfill({ response, json: data });
+  });
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto("/videos");
+    await page
+      .getByRole("button", { name: /^View details for / })
+      .first()
+      .click();
+    const popup = page.getByRole("dialog", { name: "Video metadata" });
+    await expect(popup).toBeVisible();
+    await expect
+      .poll(async () =>
+        popup.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.left >= 0 &&
+            r.top >= 0 &&
+            r.right <= innerWidth &&
+            r.bottom <= innerHeight
+          );
+        }),
+      )
+      .toBe(true);
+    expect(
+      await popup.evaluate((el) => el.scrollHeight > el.clientHeight),
+    ).toBe(true);
+    expect(await popup.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await popup.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    expect(await popup.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+  }
+});

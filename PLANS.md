@@ -1,5 +1,15 @@
 # Development plan — ytLecture2slide
 
+## Manual acceptance bug-fix checkpoint — 2026-11-30
+
+Implemented in order 1/2/4/5/6/7 before native Issue 3 investigation. Automated checks pass;
+see `docs/MANUAL_TESTING_BUGFIX_REPORT.md`. Paused decoded-frame recovery has live evidence,
+but fresh background startup, non-normal-window grouping and missing ownership proof remain
+unaccepted. Workers are stopped; no queued/active jobs; capacity remains one. All 95 original
+media files are unchanged. Continue this assigned bug-fix scope only when requested; no next
+phase is approved. Resolve retained-tab ownership through explicit review before restart.
+
+
 ## Current phase — 8.2F (2026-11-30)
 
 Coding, resource/security audit, discovery optimization, verified manual screenshot retention,

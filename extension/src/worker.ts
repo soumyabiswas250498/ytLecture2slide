@@ -1,6 +1,6 @@
+import { connectedCapacity, connectionState } from "./connection";
 import { z } from "zod";
 import {
-  api,
   ApiError,
   claimJob,
   completeJob,
@@ -21,6 +21,7 @@ import {
   normalizeBackendOrigin,
   preparedVideoSchema,
   snapshotSchema,
+  shouldCloseWorkerTab,
   type PoolStatus,
   type WorkerSlotView,
 } from "./contracts";
@@ -126,7 +127,10 @@ async function ensureWorkerTab(
   videoId: string,
 ): Promise<number> {
   if (!slot.jobId) throw new Error("Worker has no assigned job");
-  const tabId = await workerTabs.open(slot.jobId, videoId);
+  const tabId = await workerTabs.open(slot.jobId, videoId, {
+    workerId: slot.workerId,
+    generation: slot.assignmentGeneration!,
+  });
   slot.tabId = tabId;
   await chrome.scripting.executeScript({
     target: { tabId },
@@ -147,7 +151,7 @@ async function runAssignedJob(
   const generation = slot.assignmentGeneration;
   let currentTimestamp: number | undefined;
   let jobAborted = false;
-  let captureCompleted = false;
+  let closeTab = false;
   slot.abortJob = () => {
     jobAborted = true;
   };
@@ -176,10 +180,13 @@ async function runAssignedJob(
 
   try {
     const initial = await getInstructions(slot.workerId, jobId, generation);
-    if (!["assigned", "capturing", "retrying"].includes(initial.status)) return;
+    if (!["assigned", "capturing", "retrying"].includes(initial.status)) {
+      closeTab = shouldCloseWorkerTab(initial.status);
+      return;
+    }
     if (initial.missing_timestamps.length === 0) {
       await completeJob(slot.workerId, jobId, generation);
-      captureCompleted = true;
+      closeTab = true;
       return;
     }
     const tabId = await ensureWorkerTab(slot, videoId);
@@ -202,21 +209,17 @@ async function runAssignedJob(
       await publishPoolState();
 
       if (
-        [
-          "paused",
-          "cancelled",
-          "awaiting_user_action",
-          "failed",
-          "completed",
-        ].includes(instr.status)
+        shouldCloseWorkerTab(instr.status) ||
+        ["paused", "awaiting_user_action"].includes(instr.status)
       ) {
+        closeTab = shouldCloseWorkerTab(instr.status);
         break;
       }
 
       if (instr.assigned_batch.length === 0) {
         if (instr.missing_timestamps.length === 0) {
           await completeJob(slot.workerId, jobId, generation);
-          captureCompleted = true;
+          closeTab = true;
           slot.status = "completed";
           break;
         }
@@ -277,22 +280,33 @@ async function runAssignedJob(
     const msg = errorMessage(err);
     slot.lastError = msg;
     if (!jobAborted) {
-      await reportFailure(slot.workerId, jobId, generation, {
+      const result = await reportFailure(slot.workerId, jobId, generation, {
         timestamp: currentTimestamp,
         reason: classifyFailureReason(msg),
         message: msg.slice(0, 1000),
       }).catch(() => undefined);
+      closeTab = result !== undefined && shouldCloseWorkerTab(result.status);
     }
   } finally {
     clearInterval(heartbeat);
     slot.abortJob = null;
+    if (!closeTab) {
+      // Cancellation invalidates the lease during preparation or upload. Read-only
+      // instructions confirm the released assignment before any owned tab is closed.
+      const final = await getInstructions(
+        slot.workerId,
+        jobId,
+        generation,
+      ).catch(() => null);
+      closeTab = final !== null && shouldCloseWorkerTab(final.status);
+    }
     if (slot.tabId !== null) {
       const tabId = slot.tabId;
       // Detach before Chrome emits onRemoved: intentional closure is not a failure.
       slot.tabId = null;
       await tabCommand(tabId, videoId, "restore").catch(() => undefined);
     }
-    await workerTabs.finish(jobId, captureCompleted).catch((err) => {
+    await workerTabs.finish(jobId, closeTab).catch((err) => {
       slot.lastError = errorMessage(err);
     });
     slot.jobId = null;
@@ -317,6 +331,21 @@ async function runWorkerLoop(slot: WorkerSlot): Promise<void> {
 
   while (poolRunning && !slot.stopped) {
     try {
+      if (slot.workerId === "worker-1") {
+        await workerTabs.reconcileRetained(
+          async (jobId, workerId, generation) => {
+            const instruction = await getInstructions(
+              workerId,
+              jobId,
+              generation,
+            ).catch((err) => {
+              slot.lastError = errorMessage(err);
+              return null;
+            });
+            return instruction?.status ?? "unknown";
+          },
+        );
+      }
       const claim = await claimJob(slot.workerId);
       if (!claim.assigned || !claim.job || !claim.assignment_generation) {
         slot.status = "idle";
@@ -355,9 +384,10 @@ async function startPool(concurrency: number): Promise<PoolStatus> {
 async function initializePool(concurrency: number): Promise<PoolStatus> {
   if (poolRunning) return snapshotPool();
   await Promise.all(workerLoops);
+  const capacity = await connectedCapacity();
   await workerTabs.recover();
   poolRunning = true;
-  poolConcurrency = Math.min(4, Math.max(1, concurrency));
+  poolConcurrency = Math.min(capacity, concurrency);
   slots.clear();
   workerLoops = [];
   for (let i = 1; i <= poolConcurrency; i++) {
@@ -400,6 +430,7 @@ async function stopPool(): Promise<PoolStatus> {
 }
 
 let pairingInFlight = false;
+let pairingEpoch = 0;
 
 function generatePairingSecret(): string {
   const bytes = new Uint8Array(32);
@@ -415,10 +446,12 @@ async function pollForApproval(
   installationId: string,
   secret: string,
   expiresAt: number,
+  epoch: number,
 ): Promise<void> {
   try {
-    while (Date.now() < expiresAt * 1000) {
+    while (epoch === pairingEpoch && Date.now() < expiresAt * 1000) {
       const result = await pollPairingRequest(requestId, secret);
+      if (epoch !== pairingEpoch) return;
       if (result.status === "approved" && result.token) {
         await chrome.storage.local.set({
           config: configSchema.parse({ token: result.token, installationId }),
@@ -441,6 +474,7 @@ async function pollForApproval(
       }
       await sleep(2000);
     }
+    if (epoch !== pairingEpoch) return;
     await chrome.storage.local.set({
       pairingStatus: {
         state: "expired",
@@ -449,6 +483,7 @@ async function pollForApproval(
       },
     });
   } catch (err) {
+    if (epoch !== pairingEpoch) return;
     await chrome.storage.local.set({
       pairingStatus: {
         state: "error",
@@ -457,7 +492,10 @@ async function pollForApproval(
       },
     });
   } finally {
-    pairingInFlight = false;
+    if (epoch === pairingEpoch) {
+      pairingInFlight = false;
+      await chrome.storage.local.remove("pairingRequest");
+    }
   }
 }
 
@@ -483,6 +521,7 @@ export async function connectToDashboard(): Promise<{
     throw new Error("A dashboard pairing request is already in progress");
   }
   pairingInFlight = true;
+  const epoch = ++pairingEpoch;
   try {
     const stored = await chrome.storage.local.get("installationId");
     const installationId = z
@@ -494,8 +533,15 @@ export async function connectToDashboard(): Promise<{
 
     const secret = generatePairingSecret();
     const created = await createPairingRequest(installationId, secret);
+    if (epoch !== pairingEpoch) throw new Error("Connection cleared");
     await chrome.storage.local.set({
       pairingStatus: { state: "pending", requestId: created.request_id },
+      pairingRequest: {
+        requestId: created.request_id,
+        installationId,
+        secret,
+        expiresAt: created.expires_at,
+      },
     });
 
     const dashboardOrigin = resolveDashboardOrigin(await getBackendOrigin());
@@ -507,10 +553,11 @@ export async function connectToDashboard(): Promise<{
       installationId,
       secret,
       created.expires_at,
+      epoch,
     );
     return { requestId: created.request_id, expiresAt: created.expires_at };
   } catch (err) {
-    pairingInFlight = false;
+    if (epoch === pairingEpoch) pairingInFlight = false;
     throw err;
   }
 }
@@ -535,13 +582,36 @@ async function handle(
   }
   if (input.action === "setBackendUrl") {
     const backendUrl = normalizeBackendOrigin(z.string().parse(input.url));
+    const current = await connectionState();
+    if (current.state !== "configuration" && current.url !== backendUrl) {
+      throw new Error("Clear Connection before changing the saved backend URL");
+    }
     await chrome.storage.local.set({ backendUrl });
     return backendUrl;
   }
+  if (input.action === "clearConnection") {
+    ++pairingEpoch;
+    pairingInFlight = false;
+    await stopPool();
+    await Promise.all(workerLoops);
+    await workerTabs.recover();
+    await workerTabs.closeAll();
+    await chrome.storage.local.remove([
+      "backendUrl",
+      "config",
+      "pairingStatus",
+      "pairingRequest",
+    ]);
+    return null;
+  }
   if (input.action === "connect") {
+    const current = await connectionState();
+    if (current.state === "configuration")
+      throw new Error("Save the backend URL first");
+    if (current.state === "connected") return current;
     return connectToDashboard();
   }
-  if (input.action === "health") return api("/workers");
+  if (input.action === "connection") return connectionState();
   if (input.action === "status") return snapshotPool();
   if (input.action === "start") {
     const concurrency = z
@@ -627,6 +697,26 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 const startup = chrome.storage.local
   .get("poolStatus")
   .then(async (stored) => {
+    const pending = await chrome.storage.local.get("pairingRequest");
+    const request = z
+      .object({
+        requestId: z.string(),
+        installationId: z.string().uuid(),
+        secret: z.string(),
+        expiresAt: z.number(),
+      })
+      .safeParse(pending.pairingRequest);
+    if (request.success) {
+      pairingInFlight = true;
+      const { requestId, installationId, secret, expiresAt } = request.data;
+      void pollForApproval(
+        requestId,
+        installationId,
+        secret,
+        expiresAt,
+        ++pairingEpoch,
+      );
+    }
     const previous = z
       .object({
         running: z.boolean(),

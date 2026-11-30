@@ -22,13 +22,18 @@ const chromeMock = {
     executeScript: vi.fn(
       async (options: { target: { tabId: number }; args: string[] }) => {
         const { tabId } = options.target;
-        if (options.args.length === 2) markers.set(tabId, options.args[1]);
+        if (options.args.length >= 2) markers.set(tabId, options.args[1]);
         return [{ result: markers.get(tabId) ?? null }];
       },
     ),
   },
+  windows: { getLastFocused: vi.fn(async () => ({ id: 1, type: "normal" })) },
   tabs: {
-    get: vi.fn(async () => ({ status: "complete" })),
+    get: vi.fn(async (id: number) => ({
+      ...tabs.find((tab) => tab.id === id),
+      status: "complete",
+    })),
+    onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
     query: vi.fn(async () => tabs),
     create: vi.fn(async ({ url }: { url: string }) => {
       const tab = {
@@ -199,6 +204,25 @@ describe("owned worker tab lifecycle", () => {
     expect(stored.captureWorkerTabs).toEqual([]);
   });
 
+  it("refuses closure if a same-video tab no longer has its ownership marker", async () => {
+    const manager = new WorkerTabs();
+    const id = await manager.open("job", "jjsNByVZHlo");
+    markers.delete(id);
+    await expect(manager.finish("job", true)).rejects.toThrow(
+      "ownership could not be verified",
+    );
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  it("clears only proven owned tabs and keeps personal tabs", async () => {
+    const manager = new WorkerTabs();
+    await manager.open("job", "jjsNByVZHlo");
+    await manager.open("next", "KJ0OdCpIcZ4");
+    await manager.closeAll();
+    expect(tabs.map((tab) => tab.id)).toEqual([900]);
+    expect(stored.captureWorkerTabs).toEqual([]);
+  });
+
   it("preserves uncertain restart ownership and creates no replacement group", async () => {
     const manager = new WorkerTabs();
     const id = await manager.open("job", "jjsNByVZHlo");
@@ -259,4 +283,65 @@ describe("owned worker tab lifecycle", () => {
     expect(tabs[0].groupId).toBe(90);
     expect(tabs[1].groupId).toBe(11);
   });
+});
+
+it("closes a paused tab cancelled later while preserving active and intervention tabs", async () => {
+  const manager = new WorkerTabs();
+  const id = await manager.open("paused", "jjsNByVZHlo", {
+    workerId: "worker-1",
+    generation: 1,
+  });
+  await manager.finish("paused", false);
+  await manager.open("active", "KJ0OdCpIcZ4", {
+    workerId: "worker-2",
+    generation: 1,
+  });
+  const status = vi
+    .fn()
+    .mockResolvedValueOnce("awaiting_user_action")
+    .mockResolvedValue("cancelled");
+  await manager.reconcileRetained(status);
+  expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  await manager.reconcileRetained(status);
+  expect(chrome.tabs.remove).toHaveBeenCalledWith(id);
+  expect(status).toHaveBeenCalledTimes(2);
+  expect(tabs.map((tab) => tab.id)).toEqual([900, 2]);
+});
+
+it("waits for the watch document rather than a completed about:blank with a pending URL", async () => {
+  const manager = new WorkerTabs();
+  chromeMock.tabs.get
+    .mockResolvedValueOnce({
+      status: "complete",
+      url: "about:blank",
+      pendingUrl: "https://www.youtube.com/watch?v=jjsNByVZHlo",
+    })
+    .mockResolvedValueOnce({
+      status: "loading",
+      url: "https://www.youtube.com/watch?v=jjsNByVZHlo",
+    });
+  const opening = manager.open("job", "jjsNByVZHlo");
+  await vi.waitFor(() =>
+    expect(chromeMock.tabs.onUpdated.addListener).toHaveBeenCalled(),
+  );
+  expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+  const listener = chromeMock.tabs.onUpdated.addListener.mock.calls[0][0] as (
+    id: number,
+  ) => void;
+  listener(1);
+  expect(await opening).toBe(1);
+  expect(chromeMock.tabs.onUpdated.removeListener).toHaveBeenCalledWith(
+    listener,
+  );
+});
+
+it("opens worker tabs in a normal browser window even while DevTools has focus", async () => {
+  const manager = new WorkerTabs();
+  await manager.open("job", "jjsNByVZHlo");
+  expect(chrome.windows.getLastFocused).toHaveBeenCalledWith({
+    windowTypes: ["normal"],
+  });
+  expect(chrome.tabs.create).toHaveBeenCalledWith(
+    expect.objectContaining({ windowId: 1, active: false }),
+  );
 });

@@ -204,8 +204,8 @@ class CaptureService:
                 worker.lease_expires_at = None
                 worker.status = worker_status  # type: ignore[assignment]
                 tx.upsert_worker(worker, now=now)
-        job.assigned_installation_id = None
-        job.assigned_worker_id = None
+        # Retain the last assignment identity for read-only terminal instructions.
+        # A cleared lease still rejects every heartbeat, upload and mutation.
         job.lease_expires_at = None
 
     def _recover_expired_leases(self, tx: CaptureTransaction, now: float) -> int:
@@ -764,9 +764,16 @@ class CaptureService:
         with self.repository.transaction() as tx:
             self._recover_expired_leases(tx, now)
             job = tx.job(None, job_id)
-            self._assert_worker_ownership(
-                job, installation_id, worker_id, assignment_generation, now
+            released = (
+                job.status not in ACTIVE_WORKER_JOB_STATUSES
+                and job.assigned_installation_id == installation_id
+                and job.assigned_worker_id == worker_id
+                and job.assignment_generation == assignment_generation
             )
+            if not released:
+                self._assert_worker_ownership(
+                    job, installation_id, worker_id, assignment_generation, now
+                )
             self._refresh_job_state(tx, job)
             batch, next_retry = select_instruction_batch(
                 job.missing_timestamps,
@@ -774,6 +781,9 @@ class CaptureService:
                 now=now,
                 batch_size=self.settings.capture_instruction_batch_size,
             )
+            if released:
+                batch = []
+                next_retry = None
             return CaptureInstructionsResponse(
                 job_id=job.id,
                 worker_id=worker_id,

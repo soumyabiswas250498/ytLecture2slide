@@ -44,3 +44,13 @@ input:focus-visible,
 select:focus-visible {
   outline: 3px solid #1763ca;
 }
+
+[hidden] {
+  display: none !important;
+}
+#saved-url {
+  overflow-wrap: anywhere;
+}
+button:disabled {
+  opacity: 0.6;
+}

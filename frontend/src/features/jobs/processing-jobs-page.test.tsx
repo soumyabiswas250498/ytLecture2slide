@@ -159,3 +159,33 @@ it("resumes intervention only on explicit action", async () => {
   );
   expect(controlCapture).toHaveBeenCalledWith(job.id, "resume", undefined);
 });
+
+it.each(["cancelled", "failed"] as const)(
+  "uses distinct applicable icons for %s jobs",
+  async (status) => {
+    vi.mocked(listCaptureJobs).mockResolvedValue({
+      items: [{ ...job, status }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      total_pages: 1,
+    });
+    renderPage();
+    const recapture = await screen.findByRole("button", {
+      name: "Recapture lecture",
+    });
+    expect(recapture).toHaveAttribute("title", "Recapture lecture");
+    expect(recapture.querySelector("svg")).toHaveClass("lucide-refresh-cw");
+    expect(
+      screen
+        .getByRole("button", { name: "Preview screenshots" })
+        .querySelector("svg"),
+    ).toHaveClass("lucide-images");
+    expect(
+      screen.queryByRole("button", { name: "Cancel capture" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Queue screenshot capture" }),
+    ).not.toBeInTheDocument();
+  },
+);

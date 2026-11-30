@@ -9,8 +9,8 @@ import {
 import { CaptureSessionNotice } from "@/features/capture/capture-session";
 import { VideoCaptureToolbar } from "@/features/capture/video-capture-toolbar";
 import { listCaptureJobs, queueCaptures, isLiveJob } from "@/services/capture";
-import { ActionButton } from "@/components/shared/action-button";
-import { Camera } from "lucide-react";
+import { ActionButton, ActionLink } from "@/components/shared/action-button";
+import { Play } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
@@ -631,16 +631,15 @@ export function VideosPage() {
                     </td>
                     <td className="px-2 py-1.5">
                       <div className="flex flex-nowrap items-center gap-1">
-                        <a
+                        <ActionLink
                           href={video.video_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title="Open original YouTube video"
+                          tooltip="Open original YouTube video"
                           aria-label={`Watch ${video.title} on YouTube`}
-                          className="inline-flex h-8 w-8 items-center justify-center"
                         >
                           <ExternalLink size={14} />
-                        </a>
+                        </ActionLink>
                         {video.pdf_available && (
                           <>
                             <ActionButton
@@ -655,14 +654,13 @@ export function VideosPage() {
                             >
                               <FileText size={14} />
                             </ActionButton>
-                            <a
+                            <ActionLink
                               href={pdfDownloadUrl(video.id)}
-                              title="Download historical PDF"
+                              tooltip="Download historical PDF"
                               aria-label="Download historical PDF"
-                              className="inline-flex h-8 w-8 items-center justify-center"
                             >
                               <Download size={14} />
-                            </a>
+                            </ActionLink>
                           </>
                         )}
                         {jobs.find((job) => job.video_db_id === video.id) ? (
@@ -683,18 +681,7 @@ export function VideosPage() {
                             }
                             onClick={() => queue.mutate(video.id)}
                           >
-                            <Camera size={14} />
-                          </ActionButton>
-                        )}
-                        {jobs.find((job) => job.video_db_id === video.id)
-                          ?.status === "cancelled" && (
-                          <ActionButton
-                            size="icon"
-                            tooltip="Queue screenshot capture"
-                            disabled={video.is_excluded || queue.isPending}
-                            onClick={() => queue.mutate(video.id)}
-                          >
-                            <Camera size={14} />
+                            <Play size={14} />
                           </ActionButton>
                         )}
                         <DetailsPopover

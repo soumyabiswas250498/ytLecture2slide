@@ -223,3 +223,22 @@ permission, acquisition strategy, keep-alive mechanism or extension retry schedu
 
 [Operations](docs/OPERATIONS.md), [automated evidence](docs/PHASE8_2F_REPORT.md) and
 [remaining manual acceptance](docs/MANUAL_ACCEPTANCE_CHECKLIST.md) define the current boundaries.
+
+
+## Manual acceptance bug-fix checkpoint (2026-11-30)
+
+Connection state is derived by a focused extension helper: saved URL precedes secure dashboard
+approval, and authenticated backend validation precedes worker startup. Local worker preference
+is independent of credentials; actual pool size is bounded by backend capacity. Shared ActionLink
+and DetailsPopover components centralize dashboard action styling and viewport containment.
+
+Releasing a job clears its mutation lease but retains the last assignment identity. Only that
+installation/worker/generation may read inactive instructions, with no assigned batch; writes
+still require a live lease. WorkerTabs owns terminal cleanup and retained-tab reconciliation,
+with session-marker verification before deletion. No schema or response-shape change is needed.
+
+Decoded seeks allow one bounded muted playback window when paused presentation stalls. A finite,
+in-tolerance decoded media timestamp and stable paused video remain mandatory before capture.
+No extension retry scheduler or weak currentTime-only fallback was introduced. Fresh background
+startup and missing-marker/non-normal-window grouping remain unaccepted; see
+`docs/MANUAL_TESTING_BUGFIX_REPORT.md`. Workers are stopped at this checkpoint.

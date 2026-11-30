@@ -53,6 +53,29 @@ describe("DetailsPopover", () => {
     );
   });
 
+  it("wraps bilingual metadata and constrains scrolling to available viewport space", async () => {
+    const description =
+      "বাংলা শিক্ষামূলক আলোচনা\nEnglish https://example.com/" +
+      "long".repeat(200);
+    render(
+      <DetailsPopover
+        title="Video metadata"
+        items={[{ label: "Description", value: description }]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "View details" }));
+    const popup = screen.getByRole("dialog");
+    expect(popup.className).toContain(
+      "max-h-[var(--radix-popover-content-available-height)]",
+    );
+    expect(popup.className).toContain("overflow-y-auto");
+    expect(popup.className).toContain("[overflow-wrap:anywhere]");
+    const value = popup.querySelector("dd")!;
+    expect(value.textContent).toBe(description);
+    expect(value.className).toContain("text-left");
+    expect(value.className).toContain("min-w-0");
+  });
+
   it("renders nothing when all items and warnings are empty", () => {
     const { container } = render(
       <DetailsPopover

@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Camera,
+  Images,
+  RefreshCw,
+  Square,
   Pause,
   Play,
   RotateCcw,
-  X,
   FileText,
   Download,
 } from "lucide-react";
-import { ActionButton } from "@/components/shared/action-button";
+import { ActionButton, ActionLink } from "@/components/shared/action-button";
 import { DetailsPopover } from "@/components/shared/details-popover";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
@@ -108,7 +109,7 @@ export function CaptureActions({
             disabled={disabled || mutation.isPending}
             onClick={() => setRecapture(true)}
           >
-            <Play size={14} />
+            <RefreshCw size={14} />
           </ActionButton>
         )}
         {isLiveJob(job) && job.status !== "generating_pdf" && (
@@ -157,23 +158,25 @@ export function CaptureActions({
               <RotateCcw size={14} />
             </ActionButton>
           )}
-        {!["completed", "cancelled"].includes(job.status) && (
+        {!["completed", "cancelled", "failed"].includes(job.status) && (
           <ActionButton
             size="icon"
             tooltip="Cancel capture"
             disabled={disabled || mutation.isPending}
             onClick={() => setCancel(true)}
           >
-            <X size={14} />
+            <Square size={14} />
           </ActionButton>
         )}
-        <ActionButton
-          size="icon"
-          tooltip="Preview screenshots"
-          onClick={() => setViewer(true)}
-        >
-          <Camera size={14} />
-        </ActionButton>
+        {job.captured.length > 0 && (
+          <ActionButton
+            size="icon"
+            tooltip="Preview screenshots"
+            onClick={() => setViewer(true)}
+          >
+            <Images size={14} />
+          </ActionButton>
+        )}
         {job.pdf_size > 0 && (
           <>
             <ActionButton
@@ -183,14 +186,13 @@ export function CaptureActions({
             >
               <FileText size={14} />
             </ActionButton>
-            <a
-              title="Download PDF"
+            <ActionLink
+              tooltip="Download PDF"
               aria-label="Download PDF"
-              className="inline-flex h-8 w-8 items-center justify-center"
               href={captureUrl(`jobs/${job.id}/pdf`)}
             >
               <Download size={14} />
-            </a>
+            </ActionLink>
           </>
         )}
       </div>

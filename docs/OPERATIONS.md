@@ -1,5 +1,11 @@
 # Installation, daily operation and recovery
 
+Current checkpoint (2026-11-30): workers are stopped after manual bug-fix investigation.
+Fresh background startup and a retained tab with missing ownership proof remain unresolved.
+Read [the checkpoint report](MANUAL_TESTING_BUGFIX_REPORT.md) before starting workers; review
+retained tabs explicitly. The deployment and all original media/pairing are preserved.
+
+
 Use README.md for the supported Python/Node prerequisites, environment table, Docker build,
 extension build/load and GUI pairing steps. Keep the existing Compose project name and
 `application-data` volume when upgrading; changing project names selects different storage.
@@ -132,3 +138,16 @@ before restarting workers. Test the restore first in an isolated volume and port
 
 Pending Chrome tests and explicit pass criteria: [manual checklist](MANUAL_ACCEPTANCE_CHECKLIST.md).
 Actual phase checks and limitations: [Phase 8.2F report](PHASE8_2F_REPORT.md).
+
+## Connection and worker preference
+
+Enter the backend origin, **Save URL**, then **Connect to Backend** and approve the existing
+secure request in Settings. Reopening the popup validates authentication; a saved token alone
+is insufficient. Invalid/revoked credentials return to the saved URL for fresh approval.
+**Clear Connection** stops workers, waits for in-flight work, verifies/closes owned tabs and
+clears local URL/auth/pairing state. Backend history/media and worker preference remain. An
+ownership error preserves evidence and configuration instead of guessing which tab to close.
+
+The selected integer worker count (1–4) persists in Chrome local storage independently of pairing.
+Actual slots respect backend capacity; choosing four when capacity is one does not overwrite
+that preference. Keep production capacity one until the report's open acceptance items pass.

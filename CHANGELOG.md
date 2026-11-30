@@ -1,6 +1,23 @@
 # Changelog
 
 
+### Fixed / checkpointed — Manual acceptance (2026-11-30)
+
+- Constrained shared metadata popovers to viewport space with scrolling and bilingual wrapping.
+- Added bounded worker-only native chat closing, explicit saved/authenticated connection states,
+  safe local connection clearing and independently persisted 1–4 worker preference.
+- Removed duplicate cancelled-row capture actions; standardized action icons and shared link styles.
+- Added backend-confirmed cancellation/failure cleanup, protected retained-tab reconciliation,
+  and same-assignment read-only terminal instructions without extending mutation leases.
+- Added bounded muted playback recovery for a live-confirmed paused decoded-frame stall,
+  preserved strict decoded proof, removed the arbitrary quality nudge and guarded tab startup.
+- Checks: 213 backend, 55 frontend, 123 extension tests; 13+1 local and 14 Docker E2E passed.
+  Deployment at 8080 preserves the existing volume/pairing and all 95 original media hashes.
+- **Incomplete:** fresh background startup and missing-marker/non-normal-window cleanup. Two
+  controlled captures/PDFs succeeded; the final fresh-tab run failed. Workers are stopped at
+  the user's remaining-budget checkpoint. See `docs/MANUAL_TESTING_BUGFIX_REPORT.md`.
+
+
 ### Changed — Phase 8.2F (2026-11-30)
 
 - Added verified manual screenshot retention, storage statistics/dry run/dashboard controls,

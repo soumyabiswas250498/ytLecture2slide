@@ -1,127 +1,115 @@
+import { getWorkerPreference, saveWorkerPreference } from "./worker-preference";
 import "./popup.css";
-import {
-  errorMessage,
-  message,
-  pairingStatusSchema,
-  poolStatusSchema,
-} from "./contracts";
+import { errorMessage, message, poolStatusSchema } from "./contracts";
+import type { ConnectionState } from "./connection";
 
 function element<T extends HTMLElement>(id: string): T {
   const result = document.getElementById(id);
   if (!result) throw new Error(`Missing UI element: ${id}`);
   return result as T;
 }
-
+const showError = (err: unknown) => {
+  element("error").textContent = errorMessage(err);
+};
 async function refresh(): Promise<void> {
   const pool = poolStatusSchema.parse(await message("status"));
-  const list = element<HTMLUListElement>("workers");
-  list.replaceChildren(
+  element("active-workers").textContent =
+    `Active workers: ${pool.workers.filter((w) => w.jobId !== null).length} · Pool slots: ${pool.running ? pool.concurrency : 0}`;
+  element("workers").replaceChildren(
     ...pool.workers.map((w) => {
       const li = document.createElement("li");
-      const progress = w.totalTimestamps
-        ? `${w.committedCount}/${w.totalTimestamps}`
-        : "idle";
-      li.textContent = `${w.workerId}: ${w.status}${w.videoId ? ` · ${w.videoId} (${progress})` : ""}${w.lastError ? ` · ${w.lastError}` : ""}`;
+      li.textContent = `${w.workerId}: ${w.status}${w.videoId ? ` · ${w.videoId} (${w.committedCount}/${w.totalTimestamps})` : ""}${w.lastError ? ` · ${w.lastError}` : ""}`;
       return li;
     }),
   );
 }
-
-function checkConnection(): void {
-  const connectButton = element<HTMLButtonElement>("connect-dashboard");
-  void message("health")
-    .then(() => {
-      element("connection").textContent = "Backend connected";
-      connectButton.hidden = true;
-    })
-    .catch(async () => {
-      const stored = await chrome.storage.local.get("pairingStatus");
-      const parsed = pairingStatusSchema.safeParse(stored.pairingStatus);
-      if (parsed.success && parsed.data.state === "pending") {
-        element("connection").textContent =
-          "Waiting for approval in Dashboard…";
-        connectButton.hidden = false;
-        return;
-      }
-      element("connection").textContent =
-        "Backend disconnected — connect to dashboard";
-      connectButton.hidden = false;
-      if (parsed.success && parsed.data.error) {
-        element("error").textContent = parsed.data.error;
-      }
-    });
+let connectionRevision = 0;
+let backendConnected = false;
+async function checkConnection(): Promise<void> {
+  const revision = ++connectionRevision;
+  const state = await message<ConnectionState>("connection");
+  if (revision !== connectionRevision) return;
+  const configuring = state.state === "configuration";
+  const connected = state.state === "connected";
+  element("backend-config").hidden = !configuring;
+  element("saved-backend").hidden = configuring;
+  element("saved-url").textContent = state.url;
+  element("connect-dashboard").hidden = configuring || connected;
+  element<HTMLButtonElement>("connect-dashboard").disabled =
+    state.pairing === "pending";
+  element("clear-connection").hidden = configuring;
+  backendConnected = connected;
+  element<HTMLButtonElement>("start").disabled =
+    !connected || element<HTMLSelectElement>("concurrency").disabled;
+  element("connection").textContent = connected
+    ? "Backend connected"
+    : state.pairing === "pending"
+      ? "Waiting for approval in Dashboard…"
+      : configuring
+        ? "Save your backend URL"
+        : "Backend URL saved — connect to backend";
+  element("error").textContent = state.error;
 }
-
-async function saveBackendUrlIfEntered(): Promise<void> {
-  const url = element<HTMLInputElement>("backend-url").value.trim();
-  if (!url) return;
-  const saved = String(await message("setBackendUrl", { url }));
-  element<HTMLInputElement>("backend-url").value = saved;
+function action(id: string, run: () => Promise<void>) {
+  element(id).addEventListener("click", () => {
+    element("error").textContent = "";
+    const button = element<HTMLButtonElement>(id);
+    button.disabled = true;
+    void run()
+      .catch(showError)
+      .finally(() => {
+        button.disabled = false;
+        if (id === "start") void checkConnection().catch(showError);
+      });
+  });
 }
-
-element("save-backend-url").addEventListener("click", () => {
-  element("error").textContent = "";
-  void saveBackendUrlIfEntered()
-    .then(() => checkConnection())
-    .catch((err) => {
-      element("error").textContent = errorMessage(err);
-    });
+action("save-backend-url", async () => {
+  await message("setBackendUrl", {
+    url: element<HTMLInputElement>("backend-url").value.trim(),
+  });
+  await checkConnection();
 });
-
-element("connect-dashboard").addEventListener("click", () => {
-  element("error").textContent = "";
-  element("connection").textContent = "Opening Dashboard for approval…";
-  void saveBackendUrlIfEntered()
-    .then(() => message("connect"))
-    .then(() => {
-      element("connection").textContent = "Waiting for approval in Dashboard…";
-    })
-    .catch((err) => {
-      element("connection").textContent =
-        "Backend disconnected — connect to dashboard";
-      element("error").textContent = errorMessage(err);
-    });
+action("connect-dashboard", async () => {
+  await message("connect");
+  await checkConnection();
 });
-
-element("start").addEventListener("click", () => {
-  element("error").textContent = "";
-  void message("start", {
+action("clear-connection", async () => {
+  await message("clearConnection");
+  await checkConnection();
+  await refresh();
+});
+action("start", async () => {
+  await message("start", {
     concurrency: Number(element<HTMLSelectElement>("concurrency").value),
-  })
-    .then(refresh)
-    .catch((err) => {
-      element("error").textContent = errorMessage(err);
-    });
+  });
+  await refresh();
 });
-
-element("stop").addEventListener("click", () => {
-  element("error").textContent = "";
-  void message("stop")
-    .then(refresh)
-    .catch((err) => {
-      element("error").textContent = errorMessage(err);
-    });
+action("stop", async () => {
+  await message("stop");
+  await refresh();
 });
-
-void message("getBackendUrl")
+void message<string>("getBackendUrl")
   .then((url) => {
-    element<HTMLInputElement>("backend-url").value = String(url);
+    element<HTMLInputElement>("backend-url").value = url;
   })
-  .catch(() => undefined);
-
-checkConnection();
-
-void refresh().catch((error) => {
-  element("error").textContent = errorMessage(error);
+  .catch(showError);
+void checkConnection().catch(showError);
+void refresh().catch(showError);
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.poolStatus) void refresh().catch(showError);
+  if (changes.config || changes.pairingStatus || changes.backendUrl)
+    void checkConnection().catch(showError);
 });
 
-chrome.storage.onChanged.addListener((changes) => {
-  if (changes.poolStatus) {
-    void refresh().catch((error) => {
-      element("error").textContent = errorMessage(error);
-    });
-  }
-  if (changes.config || changes.pairingStatus || changes.backendUrl) {
-    checkConnection();
-  }
+const concurrencySelect = element<HTMLSelectElement>("concurrency");
+concurrencySelect.disabled = true;
+void getWorkerPreference()
+  .then((value) => {
+    concurrencySelect.value = String(value);
+    concurrencySelect.disabled = false;
+    element<HTMLButtonElement>("start").disabled = !backendConnected;
+  })
+  .catch(showError);
+concurrencySelect.addEventListener("change", () => {
+  void saveWorkerPreference(Number(concurrencySelect.value)).catch(showError);
 });

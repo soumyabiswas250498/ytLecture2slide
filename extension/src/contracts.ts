@@ -64,6 +64,16 @@ export const captureStatusSchema = z.enum([
 ]);
 export type CaptureStatus = z.infer<typeof captureStatusSchema>;
 
+export function shouldCloseWorkerTab(status: string): boolean {
+  return [
+    "cancelled",
+    "failed",
+    "completed",
+    "generating_pdf",
+    "queued",
+  ].includes(status);
+}
+
 export const workerStatusSchema = z.enum([
   "idle",
   "assigned",

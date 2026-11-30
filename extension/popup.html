@@ -8,32 +8,42 @@
     <main>
       <h1>Lecture capture workers</h1>
       <p id="connection" role="status">Checking backend…</p>
+      <section id="backend-config">
+        <label
+          >Backend URL
+          <input
+            id="backend-url"
+            type="url"
+            placeholder="http://localhost:8080"
+            autocomplete="off"
+        /></label>
+        <div class="buttons">
+          <button id="save-backend-url" type="button">Save URL</button>
+        </div>
+      </section>
+      <section id="saved-backend" hidden>
+        <p id="saved-url"></p>
+        <div class="buttons">
+          <button id="clear-connection" type="button">Clear Connection</button>
+          <button id="connect-dashboard" type="button">
+            Connect to Backend
+          </button>
+        </div>
+      </section>
       <label
-        >Backend URL
-        <input
-          id="backend-url"
-          type="url"
-          placeholder="http://localhost:8080"
-          autocomplete="off"
-      /></label>
-      <div class="buttons">
-        <button id="save-backend-url" type="button">Save URL</button>
-        <button id="connect-dashboard" type="button">
-          Connect to Dashboard
-        </button>
-      </div>
-      <label
-        >Parallel workers (1–4)
+        >Selected workers (1–4)
         <select id="concurrency">
           <option value="1" selected>1 worker</option>
           <option value="2">2 workers</option>
+          <option value="3">3 workers</option>
           <option value="4">4 workers</option>
         </select></label
       >
       <div class="buttons">
-        <button id="start">Start workers</button>
+        <button id="start" disabled>Start workers</button>
         <button id="stop">Stop workers</button>
       </div>
+      <p id="active-workers" role="status"></p>
       <ul id="workers" aria-live="polite"></ul>
       <p id="error" role="alert"></p>
       <p>
