@@ -1,5 +1,28 @@
 # Changelog
 
+### Changed — temporary OPFS video staging (2026-12-01)
+
+- Replace the full-video chunk array with sequential OPFS writes and direct closed-File uploads.
+- Preserve the shared 1 GiB budget and same-session retries; purge old staging on cold offscreen
+  startup and remove files after receipt, cancellation, terminal failure or Clear Connection.
+- Report storage failures without RAM fallback. Keep failed deletions reserved, retry cleanup and
+  block new acquisitions until resolved; preserve credentials if Clear Connection cleanup fails.
+- Keep backend contracts, acquisition/QUIC behavior, pairing and UI layout intact. Add filesystem
+  and lifecycle tests plus a manual baseline/OPFS memory acceptance procedure. Actual Chrome
+  memory/throughput improvements remain pending user measurements.
+
+### Reliability — Phase 9.6
+
+- Recover durable uploads after expired leases and either publication rename boundary; preserve
+  pause/cancel state, revoked-installation restrictions and uncertain recovery bodies.
+- Isolate malformed/orphan receipts during startup; defer locked uploads and keep cleanup idempotent.
+- Reuse completed full-decode validation after source checksum verification and verified frames
+  after interruptions. Exclude downtime from processing attempt timeouts; remove pending PNGs.
+- Release obsolete assignment Blobs and upload handlers, weakly cache immutable Blob checksums,
+  coalesce slow diagnostic storage writes and bound pending diagnostic bytes.
+- Add configurable Docker log rotation without deleting historical media or backups.
+- Add synthetic recovery/stability regressions; preserve UI, authentication, acquisition and Canvas.
+
 ### Fixed — YouTube thumbnails (2026-11-30)
 
 - Allow HTTPS images from `i.ytimg.com` and `img.youtube.com` in the production Nginx CSP,

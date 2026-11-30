@@ -151,3 +151,56 @@ ownership error preserves evidence and configuration instead of guessing which t
 The selected integer worker count (1–4) persists in Chrome local storage independently of pairing.
 Actual slots respect backend capacity; choosing four when capacity is one does not overwrite
 that preference. Keep production capacity one until the report's open acceptance items pass.
+
+## Phase 9.6 restart and storage behavior
+
+The single backend process recovers durable upload receipts before processing resumes. Complete
+staged bodies with valid receipts are checksummed and published; expired leases do not require
+another acquisition of that verified media. Pause/cancel remains effective, and revoked installations
+cannot acquire new rights through recovery. Corrupt/orphan/conflicting receipts and potentially
+complete bodies stay available for operator repair. Warnings identify the job without logging secrets.
+A legacy video with no receipt still requires operator review or an authorized full retransmission.
+
+Interrupted extraction rechecks the source receipt and existing JPEG hashes, reuses completed
+full-decode validation, and extracts only missing/damaged frames. PDF retries use complete verified
+screenshots. Source deletion still requires full committed PDF verification; interrupted deletion
+can repeat safely. Processing timeouts apply per execution attempt, excluding backend downtime.
+
+Upload requests restart from zero; no byte-level resume exists. A new offscreen session removes
+previous-session temporary media and reports it missing to the backend. Keep the original extension installation,
+pairing and saved preferences; reload the rebuilt unpacked extension manually.
+
+Application JSON logs retain their existing 5 MB × 4 rotation. Docker stdout/stderr now defaults to
+10 MB × 3 per service (`DOCKER_LOG_MAX_SIZE`, `DOCKER_LOG_MAX_FILES`); recreate services after changing
+these settings. Diagnostic history remains capped at 5,000 events / approximately 2 MiB, including
+pending entries, and slow Chrome storage no longer accumulates queued snapshots. No historical
+screenshots, PDFs, recoverable failed/cancelled media, database backups or execution-event rows are
+automatically purged. Review disk growth and keep verified backups externally; those histories
+require deliberate operator retention decisions. Persistent lock files are intentional, not leaked locks.
+
+See [Phase 9.6 report](PHASE9_6_REPORT.md) for measured fixture timings, actual checks and manual
+restart/concurrency acceptance. Live four-worker throughput and Chrome RSS require user testing.
+
+## Temporary OPFS staging
+
+Current extension builds write video chunks to the extension-private `lecture-video-staging` OPFS
+directory. This is separate from `chrome.storage.local` pairing/preferences and the backend volume.
+The shared 1 GiB staging budget includes active bodies, completed files and files awaiting deletion;
+it is not a RAM limit. No additional storage permission or IndexedDB database is introduced.
+
+Same-session pause/resume and backend-directed upload retries reuse the verified file. Receipt,
+cancellation, terminal failure and Clear Connection remove it after I/O stops. Deletion errors
+remain visible/charged and prevent new acquisitions until cleanup succeeds. Clear Connection
+reports failure and preserves credentials when cleanup cannot finish; retry after fixing storage.
+Storage initialization/quota/write/read failures never fall back to full-video RAM retention.
+
+A genuinely new offscreen document purges only its staging directory before claiming work.
+Ordinary service-worker wake does not purge a live document. No previous-session file is adopted
+or resumed, even if physically left on disk after a crash. Chrome storage quotas/eviction and
+physical disk space still apply; errors follow existing bounded backend retries where assigned.
+
+Reload the existing `extension/dist` entry manually, without removing pairing. No backend deployment
+or database migration is needed for this follow-up. Before normal rollout, run the
+[memory acceptance procedure](OPFS_MEMORY_ACCEPTANCE.md); actual browser RAM reduction and throughput
+remain unverified until those measurements pass. The push-based SDK can buffer upstream when disk
+writes are slow. Stop rollout if buffering merely moves there; do not change SABR/QUIC behavior.

@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { RetainedMedia as OpfsRetention } from "./retention";
+import { fakeOpfs } from "./testing/fake-opfs";
 import { ApiError } from "../api";
 import { StreamController } from "./controller";
-import { RetainedMedia } from "./retention";
+import { FakeRetention as RetainedMedia } from "./testing/fake-retention";
 import type { StreamApi } from "./api";
 import type { Upload } from "./upload";
 import type { Acquire } from "./acquisition";
@@ -95,7 +97,7 @@ beforeEach(() => {
   acquire = vi.fn(async (key, _video, _signal, report) => {
     retention.reserve(key, 4);
     report(progress);
-    return { blob: new Blob(["test"]), progress };
+    return { blob: new File(["test"], "test-video"), progress };
   });
   upload = vi.fn(
     (_worker, _job, _blob, signal) =>
@@ -532,4 +534,122 @@ it("releases a readiness-deferred assignment locally and claims another job", as
   expect(reports.filter(({ body }) => body.result === "failure")).toHaveLength(
     1,
   );
+});
+
+it.each([401, 403, 404])(
+  "releases retained media after assignment authority is lost: %i",
+  async (status) => {
+    jobs.set("worker-1", job("worker-1"));
+    await controller.tick(1);
+    await controller.tick(1);
+    expect(retention.bytes).toBe(4);
+    vi.mocked(api.poll).mockRejectedValueOnce(
+      new ApiError("authority lost", false, status),
+    );
+    await controller.tick(1);
+    expect(retention.bytes).toBe(0);
+    await controller.close();
+  },
+);
+it("releases retained media when backend no longer returns an assignment", async () => {
+  jobs.set("worker-1", job("worker-1"));
+  await controller.tick(1);
+  await controller.tick(1);
+  jobs.delete("worker-1");
+  await controller.tick(1);
+  expect(retention.bytes).toBe(0);
+  await controller.close();
+});
+
+async function diskController() {
+  const fs = fakeOpfs();
+  const disk = new OpfsRetention(100, fs.open);
+  const changed = vi.fn();
+  const download: Acquire = async (key, _video, signal) => {
+    await disk.begin(key);
+    await disk.append(key, new Uint8Array([1, 2, 3, 4]), signal);
+    return { blob: await disk.finish(key), progress };
+  };
+  const local = new StreamController(
+    api,
+    download,
+    disk,
+    owner,
+    changed,
+    upload,
+  );
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  await local.tick(1);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+  await local.tick(1);
+  await local.tick(1);
+  return { fs, disk, local, current };
+}
+it.each(["failed", "cancelled"])(
+  "removes OPFS videos on terminal %s without a command",
+  async (state) => {
+    const { fs, disk, local, current } = await diskController();
+    expect(fs.files.size).toBe(1);
+    expect(upload.mock.calls[0][2]).toBeInstanceOf(File);
+    current.status = state;
+    await local.tick(1);
+    expect(upload.mock.calls[0][3].aborted).toBe(true);
+    expect(disk.bytes).toBe(0);
+    expect(fs.files.size).toBe(0);
+    await local.close();
+  },
+);
+it("preserves OPFS file identity on pause/resume and removes it after a polled receipt", async () => {
+  const { fs, local, current } = await diskController();
+  const file = upload.mock.calls[0][2];
+  command(current, "pause");
+  await local.tick(1);
+  expect(fs.files.size).toBe(1);
+  command(current, "resume");
+  await local.tick(1);
+  expect(upload.mock.calls[1][2]).toBe(file);
+  current.receipt_id = "durable";
+  current.status = "uploaded";
+  await local.tick(1);
+  expect(fs.files.size).toBe(0);
+  await local.close();
+});
+it("reports missing disk media through backend policy instead of uploading a cached File", async () => {
+  const { fs, disk, local } = await diskController();
+  fs.remove.mockImplementation(async (name) => {
+    expect(upload.mock.calls[0][3].aborted).toBe(true);
+    fs.files.delete(name);
+  });
+  fs.files.clear();
+  await local.tick(1);
+  expect(reports.at(-1)?.body).toMatchObject({
+    result: "media_missing",
+    failure_reason: "storage_read_failed",
+  });
+  expect(upload.mock.calls[0][3].aborted).toBe(true);
+  expect(disk.bytes).toBe(0);
+  await local.close();
+});
+it("keeps failed deletes reserved and visible, retries cleanup before claiming more work", async () => {
+  const { fs, disk, local, current } = await diskController();
+  fs.remove.mockRejectedValue(new DOMException("busy", "InvalidStateError"));
+  current.receipt_id = "durable";
+  current.status = "uploaded";
+  await local.tick(1);
+  expect(disk.bytes).toBe(4);
+  expect(local.snapshot().logs).toContain(
+    "Temporary video cleanup pending; storage remains reserved",
+  );
+  const claims = vi.mocked(api.claim).mock.calls.length;
+  await local.tick(1);
+  expect(api.claim).toHaveBeenCalledTimes(claims);
+  fs.remove.mockImplementation(async (name) => {
+    fs.files.delete(name);
+  });
+  jobs.delete("worker-1");
+  await local.tick(1);
+  expect(disk.bytes).toBe(0);
+  expect(api.claim).toHaveBeenCalledTimes(claims + 1);
+  await local.close();
 });

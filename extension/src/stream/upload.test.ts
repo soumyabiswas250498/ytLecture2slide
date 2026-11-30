@@ -133,3 +133,54 @@ it.each(["network", "corrupt", "unauthorized", "missing receipt"])(
     await rejected;
   },
 );
+
+it("reuses a checksum only for the same immutable retained Blob on retry", async () => {
+  const blob = new Blob([new Uint8Array(1024 * 1024)]);
+  const slices = vi.spyOn(blob, "slice");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    xhr.send.mockClear();
+    const pending = uploadVideo(
+      "worker-1",
+      job,
+      blob,
+      new AbortController().signal,
+      vi.fn(),
+    );
+    await waitForRequest();
+    xhr.responseText = JSON.stringify({
+      ...job,
+      status: "uploaded",
+      receipt_id: "durable",
+    });
+    xhr.onload();
+    await pending;
+    expect(slices).toHaveBeenCalledTimes(2);
+    expect(xhr.onload).toBeNull();
+    expect(xhr.onerror).toBeNull();
+    expect(xhr.onabort).toBeNull();
+    expect(xhr.upload.onprogress).toBeNull();
+  }
+});
+
+it("uploads an OPFS-style File directly with unchanged checksum and authentication", async () => {
+  const file = new File(["abc"], "temporary-video", { lastModified: 1 });
+  const pending = uploadVideo(
+    "worker-1",
+    job,
+    file,
+    new AbortController().signal,
+    vi.fn(),
+  );
+  await waitForRequest();
+  expect(xhr.send).toHaveBeenCalledWith(file);
+  expect(xhr.open.mock.calls[0][1]).toContain(
+    "size=3&sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  );
+  xhr.responseText = JSON.stringify({
+    ...job,
+    status: "uploaded",
+    receipt_id: "durable",
+  });
+  xhr.onload();
+  await expect(pending).resolves.toMatchObject({ receipt_id: "durable" });
+});

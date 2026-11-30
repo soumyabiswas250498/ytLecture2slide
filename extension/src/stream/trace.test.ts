@@ -91,3 +91,35 @@ it("formats diagnostic wall-clock time with date, timezone and HH:MM:SS", () => 
     formatTrace({ ...entry("test"), at: "2026-11-30T09:00:00.123Z" }),
   ).toContain("2026-11-30 09:00:00 UTC");
 });
+
+it("coalesces slow storage writes and preserves the latest bounded diagnostics", async () => {
+  let release: (() => void) | undefined;
+  const area = storage();
+  const original = area.set;
+  let first = true;
+  area.set = vi.fn(async (state) => {
+    if (first) {
+      first = false;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    await original(state);
+  });
+  const store = new TraceStore(area, 10, 4000);
+  store.append(entry("first"));
+  const pending = store.flush();
+  await vi.waitFor(() => expect(release).toBeDefined());
+  const flushes: Promise<void>[] = [];
+  for (let i = 0; i < 200; i++) {
+    store.append(entry(`event-${i}`));
+    flushes.push(store.flush());
+  }
+  release!();
+  await Promise.all([pending, ...flushes]);
+  expect(area.set).toHaveBeenCalledTimes(2);
+  const result = await store.read();
+  expect(result.entries).toHaveLength(10);
+  expect(result.entries.at(-1)?.event).toBe("event-199");
+  expect(result.dropped).toBe(191);
+});

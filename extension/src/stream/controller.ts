@@ -12,7 +12,7 @@ import type {
   WorkerView,
 } from "./contracts";
 import { uploadVideo, type Upload } from "./upload";
-import { RetainedMedia } from "./retention";
+import { MediaStorageError, type MediaRetention } from "./retention";
 
 interface Slot {
   id: string;
@@ -60,7 +60,7 @@ export class StreamController {
   constructor(
     private api: StreamApi,
     private acquire: Acquire,
-    readonly retention: RetainedMedia,
+    readonly retention: MediaRetention,
     private owner: string,
     private importantChange: () => void = () => undefined,
     private upload: Upload = uploadVideo,
@@ -70,7 +70,12 @@ export class StreamController {
       capacity: this.capacity,
       retainedBytes: this.retention.bytes,
       memoryLimitBytes: this.retention.limitBytes,
-      logs: [...this.logs],
+      logs: this.retention.cleanupPending
+        ? [
+            ...this.logs,
+            "Temporary video cleanup pending; storage remains reserved",
+          ].slice(-30)
+        : [...this.logs],
       workers: [...this.slots.values()].map((slot): WorkerView => ({
         workerId: slot.id,
         jobId: slot.job?.id ?? slot.lastJob?.id ?? null,
@@ -108,6 +113,7 @@ export class StreamController {
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.retention.retryCleanup();
       this.capacity = Math.max(0, Math.min(4, capacity));
       for (let index = 1; index <= this.capacity; index++) {
         const id = `worker-${index}`;
@@ -142,14 +148,14 @@ export class StreamController {
     await slot.task;
     slot.task = undefined;
     slot.controller = undefined;
-    this.retention.releasePartial(slot.key);
+    await this.retention.releasePartial(slot.key);
     if (
       discardOutcome &&
       slot.outcome &&
       "id" in slot.outcome &&
       slot.outcome.id !== slot.job?.retained_media_id
     )
-      this.retention.discard(slot.outcome.id);
+      await this.retention.discard(slot.outcome.id);
     if (discardOutcome) slot.outcome = undefined;
     slot.progress = null;
     slot.uploadFailure = undefined;
@@ -160,9 +166,14 @@ export class StreamController {
       mediaBytes: this.retention.bytes,
     });
   }
+  private async releaseAssignment(slot: Slot): Promise<void> {
+    const mediaId = slot.job?.retained_media_id;
+    await this.stop(slot);
+    if (mediaId) await this.retention.discard(mediaId);
+  }
   async close(): Promise<void> {
     await Promise.all([...this.slots.values()].map((slot) => this.stop(slot)));
-    this.retention.clear();
+    await this.retention.clear();
     this.slots.clear();
   }
   private async send(
@@ -244,9 +255,9 @@ export class StreamController {
         }
       },
     )
-      .then(({ blob, progress }) => {
+      .then(async ({ blob, progress }) => {
         if (controller.signal.aborted) {
-          this.retention.releasePartial(slot.key);
+          await this.retention.releasePartial(slot.key);
           return;
         }
         const id = this.retention.retain(slot.key, this.owner, job.id, blob);
@@ -254,8 +265,8 @@ export class StreamController {
         slot.progress = progress;
         this.importantChange();
       })
-      .catch((error: unknown) => {
-        this.retention.releasePartial(slot.key);
+      .catch(async (error: unknown) => {
+        await this.retention.releasePartial(slot.key);
         if (!controller.signal.aborted) {
           const failure = acquisitionFailure(error, "stream_acquisition");
           slot.outcome = { failure: failure.reason };
@@ -318,7 +329,7 @@ export class StreamController {
         const received = slot.received;
         const mediaId = slot.job?.retained_media_id;
         await this.stop(slot);
-        if (mediaId) this.retention.discard(mediaId);
+        if (mediaId) await this.retention.discard(mediaId);
         slot.error = null;
         slot.lastJob = received;
         slot.job = null;
@@ -326,7 +337,7 @@ export class StreamController {
       }
       let instructions: Instructions;
       if (!slot.job) {
-        if (!eligible) return;
+        if (!eligible || this.retention.cleanupPending) return;
         await this.api.register(slot.id);
         instructions = await this.api.claim(slot.id);
       } else {
@@ -346,7 +357,8 @@ export class StreamController {
             error instanceof ApiError &&
             [401, 403, 404, 409].includes(error.status ?? 0)
           ) {
-            await this.stop(slot);
+            if (error.status === 409) await this.stop(slot);
+            else await this.releaseAssignment(slot);
             slot.job = null;
           }
           throw error;
@@ -360,6 +372,7 @@ export class StreamController {
       const previous = slot.job;
       const job = instructions.job;
       if (!job) {
+        await this.releaseAssignment(slot);
         slot.job = null;
         return;
       }
@@ -373,7 +386,7 @@ export class StreamController {
           previous.assignment_generation !== job.assignment_generation &&
           !cancel)
       ) {
-        await this.stop(slot);
+        await this.releaseAssignment(slot);
         slot.job = null;
         throw new Error("Obsolete assignment rejected");
       }
@@ -408,7 +421,7 @@ export class StreamController {
         if (command.action === "pause" || command.action === "cancel") {
           await this.stop(slot);
           if (command.action === "cancel" && job.retained_media_id)
-            this.retention.discard(job.retained_media_id);
+            await this.retention.discard(job.retained_media_id);
         } else {
           // Execute reset/readiness locally, then acknowledge. Acquisition reports follow ack.
           await this.stop(slot);
@@ -430,7 +443,7 @@ export class StreamController {
         const received = slot.job;
         const mediaId = slot.job.retained_media_id;
         await this.stop(slot);
-        if (mediaId) this.retention.discard(mediaId);
+        if (mediaId) await this.retention.discard(mediaId);
         slot.error = null;
         slot.lastJob = received;
         slot.job = null;
@@ -440,7 +453,9 @@ export class StreamController {
         stoppedStates.has(slot.job.status) ||
         (slot.job.status === "retrying" && slot.job.lease_expires_at === null)
       ) {
-        await this.stop(slot);
+        if (["cancelled", "failed"].includes(slot.job.status))
+          await this.releaseAssignment(slot);
+        else await this.stop(slot);
         slot.lastJob = slot.job;
         slot.job = null;
         return;
@@ -459,13 +474,12 @@ export class StreamController {
           await this.stop(slot, false);
           slot.outcome = undefined;
         }
-        if (
-          !this.retention.lookup(
-            slot.job.retained_media_id,
-            this.owner,
-            slot.job.id,
-          )
-        ) {
+        const retained = await this.retention.lookup(
+          slot.job.retained_media_id,
+          this.owner,
+          slot.job.id,
+        );
+        if (!retained) {
           await this.send(slot, { result: "media_missing" });
         } else {
           if (slot.uploadFailure) {
@@ -482,11 +496,7 @@ export class StreamController {
                 : {},
             );
           } else if (instructions.next_stage === "uploading") {
-            const blob = this.retention.lookup(
-              slot.job.retained_media_id,
-              this.owner,
-              slot.job.id,
-            )!;
+            const blob = retained;
             const progress: Progress = {
               ...(slot.job.progress ?? preparing()),
               stage: "uploading",
@@ -565,6 +575,25 @@ export class StreamController {
         this.launch(slot);
       } else await this.send(slot, {});
     } catch (error) {
+      if (error instanceof MediaStorageError && slot.job) {
+        this.log(slot, `Temporary video storage failed (${error.reason})`);
+        const mediaId = slot.job.retained_media_id;
+        await this.stop(slot);
+        if (error.reason === "storage_read_failed" && mediaId)
+          await this.retention.discard(mediaId);
+        try {
+          await this.send(slot, {
+            result:
+              error.reason === "storage_read_failed"
+                ? "media_missing"
+                : "failure",
+            failure_reason: error.reason,
+          });
+        } catch {
+          this.log(slot, "Storage failure awaits backend synchronization");
+        }
+        return;
+      }
       // Even during backend outage, stop work at lease expiry; no autonomous retries.
       if (
         slot.job?.lease_expires_at &&

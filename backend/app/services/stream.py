@@ -590,3 +590,47 @@ class StreamService:
             self._release(tx, job, now)
             tx.save_stream(job)
             return job
+
+    def reconcile_media_receipt(
+        self,
+        job_id: str,
+        installation: str,
+        worker_id: str,
+        generation: int,
+        receipt_id: str,
+        verified_size: int,
+    ) -> None:
+        """Startup-only authority for a fully reverified durable backend receipt.
+
+        Expired leases cannot invalidate already published media. This boundary is not
+        exposed to workers; live uploads still require the current generation and lease.
+        Paused/failed/cancelled jobs retain their control state and recoverable media.
+        """
+        with self.repository.stream_transaction() as tx:
+            job = tx.stream_job(job_id)
+            self._identity(job, installation, worker_id)
+            record = tx.session.get(CaptureInstallationRecord, installation)
+            if record is None or record.status != "connected":
+                raise CaptureError("Extension connection has been revoked", 401)
+            if generation > job.assignment_generation or job.receipt_id not in {None, receipt_id}:
+                raise CaptureError("Receipt assignment conflicts with stored job")
+            if job.status not in {"uploading", "retrying", "paused", "failed", "cancelled"}:
+                raise CaptureError("Job is not eligible for durable receipt recovery")
+            job.receipt_id = receipt_id
+            job.next_retry_at = None
+            if job.progress:
+                job.progress.upload = TransferProgress(
+                    bytes=verified_size, total_bytes=verified_size
+                )
+            self._release(tx, job, time.time())
+            if job.desired_state == "running" and job.status not in {"failed", "cancelled"}:
+                # Internal recovery restores a completed upload, not worker execution rights.
+                job.status = "uploaded"
+                job.failure_reason = None
+            elif job.desired_state == "paused":
+                job.status = "paused"
+                job.suspended_stage = "uploaded"
+                if job.command and job.command.action == "pause":
+                    job.command.acknowledged_at = job.command.acknowledged_at or time.time()
+            job.updated_at = time.time()
+            tx.save_stream(job)

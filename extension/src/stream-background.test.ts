@@ -389,3 +389,21 @@ it("retains an opaque unassociated browser error without assigning it to a downl
   });
   expect(JSON.stringify(logs)).not.toContain("private-signature");
 });
+
+it("preserves connection credentials and reports cleanup errors when offscreen stop fails", async () => {
+  const config = store.config;
+  send.mockImplementation(async (request) =>
+    request.action === "stop"
+      ? { ok: false, error: "storage_cleanup_failed" }
+      : true,
+  );
+  const response = await message("clearConnection");
+  expect(response).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("cleanup failed"),
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(store.config).toEqual(config);
+  expect(store.installationId).toBe("keep");
+  expect(store.selectedWorkers).toBe(4);
+});

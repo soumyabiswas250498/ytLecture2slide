@@ -16,8 +16,9 @@ export class TraceStore {
   private bytes = 0;
   private ready: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
-  private writes: Promise<void> = Promise.resolve();
+  private writing: Promise<void> | null = null;
   private pending: TraceEntry[] = [];
+  private pendingBytes = 0;
   private dirty = false;
   constructor(
     private storage: Pick<chrome.storage.StorageArea, "get" | "set">,
@@ -39,6 +40,7 @@ export class TraceStore {
     }
     for (const entry of this.pending) this.add(entry);
     this.pending = [];
+    this.pendingBytes = 0;
   }
   private add(entry: TraceEntry): void {
     this.dirty = true;
@@ -56,8 +58,12 @@ export class TraceStore {
   append(entry: TraceEntry): void {
     const safe = traceSchema.parse({ ...entry, data: sanitize(entry.data) });
     this.pending.push(safe);
-    if (this.pending.length > this.maxEntries) {
-      this.pending.shift();
+    this.pendingBytes += JSON.stringify(safe).length * 2;
+    while (
+      this.pending.length > this.maxEntries ||
+      this.pendingBytes > this.maxBytes
+    ) {
+      this.pendingBytes -= JSON.stringify(this.pending.shift()!).length * 2;
       this.dropped++;
     }
     if (!this.timer)
@@ -70,20 +76,29 @@ export class TraceStore {
   }
   async flush(): Promise<void> {
     await this.ready;
-    for (const entry of this.pending) this.add(entry);
-    this.pending = [];
-    if (!this.dirty) {
-      await this.writes;
-      return;
-    }
-    this.dirty = false;
-    const state = { entries: [...this.entries], dropped: this.dropped };
-    this.writes = this.writes
-      .catch(() => undefined)
-      .then(async () => {
-        await this.storage.set({ streamTrace: state });
+    if (!this.writing)
+      this.writing = this.persist().finally(() => {
+        this.writing = null;
       });
-    await this.writes;
+    await this.writing;
+  }
+  private async persist(): Promise<void> {
+    // Coalesce while Chrome storage is slow: at most one snapshot is in flight.
+    while (true) {
+      for (const entry of this.pending) this.add(entry);
+      this.pending = [];
+      this.pendingBytes = 0;
+      if (!this.dirty) return;
+      this.dirty = false;
+      try {
+        await this.storage.set({
+          streamTrace: { entries: [...this.entries], dropped: this.dropped },
+        });
+      } catch (error) {
+        this.dirty = true;
+        throw error;
+      }
+    }
   }
   async read(): Promise<{ entries: TraceEntry[]; dropped: number }> {
     await this.flush();
@@ -93,6 +108,7 @@ export class TraceStore {
     await this.ready;
     this.entries = [];
     this.pending = [];
+    this.pendingBytes = 0;
     this.bytes = 0;
     this.dropped = 0;
     this.dirty = true;

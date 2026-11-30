@@ -51,6 +51,11 @@ services:
       CAPTURE_MAX_PIXELS: ${CAPTURE_MAX_PIXELS:-3686400}
     volumes:
       - application-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "${DOCKER_LOG_MAX_SIZE:-10m}"
+        max-file: "${DOCKER_LOG_MAX_FILES:-3}"
     restart: unless-stopped
   frontend:
     build:
@@ -62,6 +67,11 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "${DOCKER_LOG_MAX_SIZE:-10m}"
+        max-file: "${DOCKER_LOG_MAX_FILES:-3}"
     restart: unless-stopped
 volumes:
   application-data:

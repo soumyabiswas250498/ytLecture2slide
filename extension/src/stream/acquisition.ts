@@ -21,7 +21,7 @@ import type { Progress } from "./contracts";
 import { resolveSession } from "./session";
 import { selectVideoOnlyFormat } from "./youtube";
 import { verifyCompletion, verifyContainer, verifyMetadata } from "./integrity";
-import type { RetainedMedia } from "./retention";
+import type { MediaRetention } from "./retention";
 Logger.getInstance().setLogLevels(LogLevel.NONE);
 
 // Recover individual segments as in the POC; backend policy owns whole acquisitions.
@@ -49,7 +49,8 @@ function toSabrFormat(format: AdaptiveFormatItem) {
   });
 }
 export interface AcquisitionResult {
-  blob: Blob;
+  /** Closed OPFS File; retained as Blob-compatible input without copying its contents. */
+  blob: File;
   progress: Progress;
 }
 export type Acquire = (
@@ -59,7 +60,7 @@ export type Acquire = (
   report: (progress: Progress) => void,
 ) => Promise<AcquisitionResult>;
 export function createAcquirer(
-  retention: RetainedMedia,
+  retention: MediaRetention,
   transport: TransportBridge = runtimeTransport,
 ): Acquire {
   return async (key, videoId, signal, report) => {
@@ -183,7 +184,7 @@ export function createAcquirer(
       stream.abort();
     };
     bounded.addEventListener("abort", abort, { once: true });
-    const chunks: BlobPart[] = [];
+
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let bytes = 0;
     let lastBytes = 0;
@@ -210,6 +211,8 @@ export function createAcquirer(
           : null,
     });
     try {
+      await retention.begin(key);
+      bounded.throwIfAborted();
       reset(FIRST_BYTE_TIMEOUT_MS);
       report(progress());
       trace("sabr.start", {
@@ -241,9 +244,7 @@ export function createAcquirer(
           bytes + value.byteLength > selected.exactBytes
         )
           throw new Error("incomplete_download");
-        retention.reserve(key, value.byteLength);
-        // Hold original chunks; avoid the POC's additional Uint8Array copy.
-        chunks.push(value as BlobPart);
+        await retention.append(key, value as Uint8Array<ArrayBuffer>, bounded);
         bytes += value.byteLength;
         downloadTrace.record(value.byteLength, retention.bytes);
         reset(STALL_TIMEOUT_MS);
@@ -263,8 +264,7 @@ export function createAcquirer(
         expectedBytes: selected.exactBytes,
       });
       verifyCompletion(bytes, selected.exactBytes, ended, bounded.aborted);
-      const blob = new Blob(chunks, { type: selected.cleanMimeType });
-      chunks.length = 0;
+      const blob = await retention.finish(key);
       await verifyContainer(blob, selected.cleanMimeType);
       await verifyMetadata(
         blob,
@@ -292,6 +292,7 @@ export function createAcquirer(
       return { blob, progress: final };
     } catch (error) {
       clearTimeout(timer!);
+      controller.abort();
       const diagnostic = await diagnostics.failure(
         error,
         boundary,
@@ -310,7 +311,7 @@ export function createAcquirer(
         diagnostic,
         error: failure,
       });
-      retention.releasePartial(key);
+      await retention.releasePartial(key);
       throw failure;
     } finally {
       clearTimeout(timer!);
@@ -322,7 +323,7 @@ export function createAcquirer(
         await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
-      chunks.length = 0;
+
       trace("download.resources.released", { assignment: key });
     }
   };

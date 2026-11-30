@@ -279,6 +279,13 @@ def test_publish_failure_never_acknowledges(stream_client: TestClient) -> None:
         )
     assert controller(client).get(job.id).receipt_id is None
     assert not list(transfer(client).root.glob("*.video"))
+    # A complete checksummed body with durable staging metadata is recoverable work.
+    service = transfer(client)
+    assert (service.partial / f"{job.id}.part").read_bytes() == DATA
+    assert not list(service.partial.glob("*.reserve"))
+    service.recover()
+    assert controller(client).get(job.id).status == "uploaded"
+    assert service.receipt(job.id).sha256 == metadata(job).sha256
     assert_clean(client)
 
 
@@ -356,3 +363,157 @@ def test_idle_upload_times_out_and_cleans_partial(stream_client: TestClient) -> 
         )
     assert not controller(client).get(job.id).receipt_id
     assert_clean(client)
+
+
+@pytest.mark.parametrize("state", ["expired", "paused", "cancelled", "revoked"])
+def test_published_receipt_recovers_without_reacquisition(
+    stream_client: TestClient, state: str
+) -> None:
+    client = stream_client
+    auth, job = ready(client)
+    service = transfer(client)
+    with patch.object(controller(client), "acknowledge_media_receipt", side_effect=ConnectionError):
+        assert (
+            client.put(
+                path(job), headers=auth, params=metadata(job).model_dump(), content=DATA
+            ).status_code
+            == 507
+        )
+    if state in {"paused", "cancelled"}:
+        control(client, job, "pause" if state == "paused" else "cancel")
+    elif state == "revoked":
+        assert (
+            client.post(
+                f"/api/v1/capture/admin/extensions/{job.assigned_installation_id}/revoke",
+                headers=ADMIN_AUTH,
+            ).status_code
+            == 200
+        )
+    else:
+        with controller(client).repository.stream_transaction() as tx:
+            current = tx.stream_job(job.id)
+            current.lease_expires_at = 1
+            tx.save_stream(current)
+    service.recover()
+    result = controller(client).get(job.id)
+    assert (service.root / f"{job.id}.video").read_bytes() == DATA
+    if state == "revoked":
+        assert result.receipt_id is None
+    else:
+        assert result.receipt_id
+        assert (
+            result.status
+            == {"expired": "uploaded", "paused": "paused", "cancelled": "cancelled"}[state]
+        )
+        if state == "paused":
+            resumed = control(client, result, "resume")
+            assert resumed.status == "uploaded"
+    service.recover()
+    assert controller(client).get(job.id).receipt_id == result.receipt_id
+
+
+def test_staged_manifest_and_bad_receipts_do_not_block_startup(stream_client: TestClient) -> None:
+    from uuid import uuid4
+
+    client = stream_client
+    auth, job = ready(client)
+    service = transfer(client)
+    original = service._publish
+
+    def publish_then_interrupt(*args: object) -> None:
+        original(*args)  # type: ignore[arg-type]
+        (service.root / f"{job.id}.json").replace(service.partial / f"{job.id}.receipt")
+        raise OSError("restart between media and manifest publication")
+
+    with patch.object(service, "_publish", side_effect=publish_then_interrupt):
+        assert (
+            client.put(
+                path(job), headers=auth, params=metadata(job).model_dump(), content=DATA
+            ).status_code
+            == 507
+        )
+    corrupt = service.root / f"{uuid4()}.json"
+    corrupt.write_text("broken json")
+    unknown = service.root / f"{uuid4()}.json"
+    unknown.write_bytes((service.partial / f"{job.id}.receipt").read_bytes())
+    with TestClient(create_app(controller(client).settings)) as restarted:
+        assert controller(restarted).get(job.id).status == "uploaded"
+        assert corrupt.read_text() == "broken json"
+        assert unknown.exists()
+        assert not (service.partial / f"{job.id}.receipt").exists()
+        assert len(list(service.root.glob("*.video"))) == 1
+
+
+def test_recovery_skips_live_upload_lock(stream_client: TestClient) -> None:
+    service = transfer(stream_client)
+    part = service.partial / "active.part"
+    part.write_bytes(b"incomplete")
+    with service.lock("active"):
+        service.recover()
+        assert part.exists()
+    service.recover()
+    service.recover()
+    assert not part.exists()
+
+
+def test_crash_after_manifest_before_media_rename_reuses_complete_body(
+    stream_client: TestClient,
+) -> None:
+    from uuid import uuid4
+
+    from app.services.stream_upload import MediaReceipt
+
+    client = stream_client
+    _auth, job = ready(client)
+    service = transfer(client)
+    (service.partial / f"{job.id}.part").write_bytes(DATA)
+    receipt = MediaReceipt(
+        id=str(uuid4()),
+        job_id=job.id,
+        installation=job.assigned_installation_id or "",
+        worker=job.assigned_worker_id or "",
+        generation=job.assignment_generation,
+        size=len(DATA),
+        sha256=hashlib.sha256(DATA).hexdigest(),
+    )
+    (service.partial / f"{job.id}.receipt").write_text(receipt.model_dump_json())
+    service.recover()
+    assert controller(client).get(job.id).status == "uploaded"
+    assert (service.root / f"{job.id}.video").read_bytes() == DATA
+    assert service.receipt(job.id).id == receipt.id
+    assert_clean(client)
+
+
+def test_sustained_lost_ack_retries_do_not_duplicate_resources(stream_client: TestClient) -> None:
+    client = stream_client
+    auth, job = ready(client)
+    receipt_ids: set[str] = set()
+    for _ in range(100):
+        response = client.put(
+            path(job), headers=auth, params=metadata(job).model_dump(), content=DATA
+        )
+        assert response.status_code == 200
+        receipt_ids.add(response.json()["receipt_id"])
+        assert_clean(client)
+    assert len(receipt_ids) == 1
+    assert len(list(transfer(client).root.glob("*.video"))) == 1
+    assert len(list(transfer(client).root.glob("*.json"))) == 1
+    with controller(client).repository.stream_transaction() as tx:
+        assert len(list(tx.stream_jobs())) == 1
+        assert len(tx.list_all_workers()) == 1
+
+
+def test_corrupt_staged_receipt_preserves_potentially_complete_body(
+    stream_client: TestClient,
+) -> None:
+    service = transfer(stream_client)
+    part = service.partial / "unreconciled.part"
+    part.write_bytes(DATA)
+    part.with_suffix(".receipt").write_text("corrupt recovery metadata")
+    part.with_suffix(".reserve").write_text(str(len(DATA)))
+    service.recover()
+    assert part.read_bytes() == DATA
+    assert not part.with_suffix(".reserve").exists()
+    controller(stream_client).settings.stream_storage_max_bytes = len(DATA)
+    with pytest.raises(CaptureError, match="storage limit"):
+        service._reserve("other", 1)

@@ -463,3 +463,26 @@ Readiness checks reuse the `retrying` state while keeping their count separate f
 failure retries. Optional fields in the existing job JSON preserve compatibility without a migration.
 The dashboard projects human-readable waiting reasons and deadline timestamps. Completed downloads
 clear waiting metadata; media completeness verification and durable upload remain unchanged.
+
+
+## Temporary OPFS staging — current extension
+
+The browser filesystem adapter is injected into the session media store. Native OPFS calls are
+confined to `extension/src/stream/opfs.ts`; controller/acquisition depend on the typed storage
+boundary. Production has no in-memory fallback. Cold offscreen initialization purges the dedicated
+staging directory once; identity changes/Clear Connection release tracked files without clearing
+pairing or unrelated storage. Browser service-worker restarts do not reset a live offscreen store.
+
+Acquisition sequentially writes at most 1 MiB views, closes the writer, obtains a File and performs
+existing container/metadata checks. The internal Blob-compatible acquisition result is narrowed
+to File; the controller continues assigning opaque media IDs with installation/job ownership.
+This preserves the independent acquisition/upload boundary without passing files over runtime
+messages or changing backend contracts. Upload reads bounded checksum slices and sends the File
+through existing XHR. Closed writer references are released; only handles, metadata and File
+snapshots are retained. A shared 1 GiB staging cap replaces the historical RAM-retention counter.
+
+Receipts/cancellation/terminal failures delete files after active I/O settles. Same-session retries
+retain them. Cleanup failures remain charged, coalesce retries and block new acquisitions; quota,
+write/close/read errors remain explicit. No media recovery across offscreen sessions is supported.
+No dependencies, manifest permissions, backend schema or acquisition/network strategy changed.
+The existing push-based SABR SDK is outside this write-buffer bound; Chrome measurements gate rollout.

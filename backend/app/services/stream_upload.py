@@ -9,14 +9,14 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.domain.capture import CaptureError, CaptureInput
 from app.domain.stream import StreamJob
-from app.infrastructure.capture_images import durable_replace
+from app.infrastructure.capture_images import durable_replace, publish_bytes
 from app.services.stream import StreamService
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,13 @@ class StreamUploadService:
     def _reserve(self, job: str, size: int) -> None:
         with self.lock("storage", blocking=True):
             used = sum(path.stat().st_size for path in self.root.glob("*.video"))
+            # Deferred recovery bodies remain real storage even after reservations expire.
+            used += sum(
+                path.stat().st_size
+                for path in self.partial.glob("*.part")
+                if path.with_suffix(".receipt").exists()
+                and not path.with_suffix(".reserve").exists()
+            )
             reserved = sum(int(path.read_text()) for path in self.partial.glob("*.reserve"))
             if used + reserved + size > self.settings.stream_storage_max_bytes:
                 raise CaptureError("Backend video storage limit exceeded", 507)
@@ -105,18 +112,16 @@ class StreamUploadService:
     def _publish(self, part: Path, receipt: MediaReceipt) -> None:
         with self.lock("storage", blocking=True):
             destination = self.root / f"{receipt.job_id}.video"
+            manifest = self.partial / f"{receipt.job_id}.receipt"
+            # Persist recovery metadata before publishing media. Keep it on failure so a
+            # restart can bridge both the rename and SQLite-acknowledgment crash windows.
+            publish_bytes(manifest, receipt.model_dump_json().encode())
             if destination.exists():
-                # A crash after rename but before manifest publication leaves recoverable media.
                 if not self._verify(destination, receipt):
                     raise CaptureError("Unreconciled video differs; preserved for operator review")
             else:
                 durable_replace(part, destination)
-            manifest = self.partial / f"{receipt.job_id}.receipt"
-            try:
-                manifest.write_text(receipt.model_dump_json())
-                durable_replace(manifest, self.root / f"{receipt.job_id}.json")
-            finally:
-                manifest.unlink(missing_ok=True)
+            durable_replace(manifest, self.root / f"{receipt.job_id}.json")
             (self.partial / f"{receipt.job_id}.reserve").unlink(missing_ok=True)
 
     async def receive(
@@ -207,7 +212,8 @@ class StreamUploadService:
                     "Backend storage unavailable; retained media can be retried", 507
                 ) from exc
             finally:
-                part.unlink(missing_ok=True)
+                if not (self.partial / f"{job}.receipt").exists():
+                    part.unlink(missing_ok=True)
                 reservation.unlink(missing_ok=True)
 
     def receipt(self, job_id: str) -> MediaReceipt:
@@ -222,30 +228,61 @@ class StreamUploadService:
             raise CaptureError("Stored video integrity check failed; file preserved")
         return receipt
 
+    def _recover_receipt(self, path: Path) -> None:
+        if path.is_symlink():
+            raise CaptureError("Symlink receipt preserved for operator review")
+        receipt = MediaReceipt.model_validate_json(path.read_bytes())
+        # Manifest contents never choose filesystem paths outside this job's UUID.
+        if str(UUID(receipt.job_id)) != path.stem:
+            raise CaptureError("Receipt filename does not match job identity")
+        current = self.controller.get(receipt.job_id)
+        if current.video_cleaned or current.status == "completed":
+            return
+        video = self.root / f"{receipt.job_id}.video"
+        part = self.partial / f"{receipt.job_id}.part"
+        if path.suffix == ".receipt" and not video.exists() and self._verify(part, receipt):
+            with self.lock("storage", blocking=True):
+                durable_replace(part, video)
+        if not self._verify(video, receipt):
+            raise CaptureError("Stored video integrity failure; files preserved")
+        if path.suffix == ".receipt":
+            destination = self.root / f"{receipt.job_id}.json"
+            if destination.exists():
+                existing = MediaReceipt.model_validate_json(destination.read_bytes())
+                if existing != receipt:
+                    raise CaptureError("Conflicting receipt preserved for operator review")
+            durable_replace(path, destination)
+        if current.receipt_id == receipt.id:
+            return
+        self.controller.reconcile_media_receipt(
+            receipt.job_id,
+            receipt.installation,
+            receipt.worker,
+            receipt.generation,
+            receipt.id,
+            receipt.size,
+        )
+
     def recover(self) -> None:
-        for pattern in ("*.part", "*.reserve", "*.receipt"):
+        for pattern in ("*.receipt", "*.json"):
+            directory = self.partial if pattern == "*.receipt" else self.root
+            for path in directory.glob(pattern):
+                try:
+                    with self.lock(path.stem):
+                        self._recover_receipt(path)
+                except (CaptureError, OSError, ValueError, ValidationError):
+                    # One orphan/corrupt receipt must not prevent other jobs or startup.
+                    logger.warning("Media receipt recovery deferred", extra={"job_id": path.stem})
+        for pattern in ("*.part", "*.reserve"):
             for path in self.partial.glob(pattern):
-                with self.lock(path.stem):
-                    path.unlink()
-        for path in self.root.glob("*.json"):
-            receipt = MediaReceipt.model_validate_json(path.read_bytes())
-            current = self.controller.get(receipt.job_id)
-            if current.video_cleaned or current.status == "completed":
-                continue
-            if not self._verify(self.root / f"{receipt.job_id}.video", receipt):
-                logger.error("Stored video integrity failure", extra={"job_id": receipt.job_id})
-                continue
-            try:
-                self.controller.acknowledge_media_receipt(
-                    receipt.job_id,
-                    receipt.installation,
-                    receipt.worker,
-                    receipt.generation,
-                    receipt.id,
-                    receipt.size,
-                )
-            except CaptureError:
-                # Pause, cancellation and expired leases retain verified files for reconciliation.
-                logger.info(
-                    "Verified video awaiting reconciliation", extra={"job_id": receipt.job_id}
-                )
+                try:
+                    with self.lock(path.stem):
+                        if path.suffix == ".part" and path.with_suffix(".receipt").exists():
+                            logger.warning(
+                                "Upload body preserved for receipt repair",
+                                extra={"job_id": path.stem},
+                            )
+                            continue
+                        path.unlink(missing_ok=True)
+                except (CaptureError, OSError):
+                    logger.warning("Temporary upload cleanup deferred", extra={"job_id": path.stem})

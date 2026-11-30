@@ -8,6 +8,7 @@ import {
 } from "googlevideo/protos";
 import { createAcquirer } from "./acquisition";
 import { RetainedMedia } from "./retention";
+import { fakeOpfs } from "./testing/fake-opfs";
 import type { TransportBridge } from "./transport-client";
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), metadata: vi.fn() }));
@@ -123,7 +124,7 @@ let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
-  retention = new RetainedMedia(1000);
+  retention = new RetainedMedia(1000, fakeOpfs().open);
   fetchMock = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", fetchMock);
   mocks.resolve.mockResolvedValue({

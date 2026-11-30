@@ -9,6 +9,11 @@ export type AcquisitionPhase =
   | "stream_acquisition";
 const reasons = new Set([
   "retention_limit",
+  "storage_unavailable",
+  "storage_write_failed",
+  "storage_close_failed",
+  "storage_read_failed",
+  "storage_cleanup_failed",
   "incomplete_download",
   "invalid_media",
   "download_stalled",
@@ -66,6 +71,8 @@ export function acquisitionFailure(
 }
 
 export function failureExplanation(failure: AcquisitionFailure): string {
+  if (failure.reason.startsWith("storage_"))
+    return "Temporary video storage unavailable; backend controls bounded retries. No RAM fallback.";
   if (failure.reason !== "download_network_error") return "";
   const detail = failure.diagnostic;
   const explanation =

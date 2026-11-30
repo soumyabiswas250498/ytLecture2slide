@@ -246,10 +246,14 @@ async function handle(
       contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
     });
     if (contexts.length) {
-      await chrome.runtime.sendMessage({
+      const stopped: unknown = await chrome.runtime.sendMessage({
         target: "stream-offscreen",
         action: "stop",
       });
+      if (stopped !== true)
+        throw new Error(
+          "Temporary video cleanup failed; retry Clear Connection",
+        );
       await chrome.offscreen.closeDocument();
     }
     await chrome.storage.local.remove([

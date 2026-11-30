@@ -1,19 +1,28 @@
 import { expect, it } from "vitest";
 import { RetainedMedia } from "./retention";
+import { fakeOpfs } from "./testing/fake-opfs";
 import { verifyCompletion, verifyContainer } from "./integrity";
 import { selectVideoOnlyFormat } from "./youtube";
 import { formatTime } from "./contracts";
-it("enforces shared bounded memory without evicting accepted media", () => {
-  const store = new RetainedMedia(8);
-  store.reserve("a", 4);
-  const id = store.retain("a", "installation", "job", new Blob(["test"]));
-  store.reserve("b", 4);
-  expect(() => store.reserve("b", 1)).toThrow("retention_limit");
-  expect(store.lookup(id, "other", "job")).toBeNull();
-  expect(store.lookup(id, "installation", "other")).toBeNull();
-  store.releasePartial("b");
+it("enforces shared bounded staging without evicting accepted media", async () => {
+  const store = new RetainedMedia(8, fakeOpfs().open);
+  await store.begin("a");
+  await store.append(
+    "a",
+    new TextEncoder().encode("test"),
+    new AbortController().signal,
+  );
+  const id = store.retain("a", "installation", "job", await store.finish("a"));
+  await store.begin("b");
+  await store.append("b", new Uint8Array(4), new AbortController().signal);
+  await expect(
+    store.append("b", new Uint8Array(1), new AbortController().signal),
+  ).rejects.toThrow("retention_limit");
+  expect(await store.lookup(id, "other", "job")).toBeNull();
+  expect(await store.lookup(id, "installation", "other")).toBeNull();
+  await store.releasePartial("b");
   expect(store.bytes).toBe(4);
-  store.discard(id);
+  await store.discard(id);
   expect(store.bytes).toBe(0);
 });
 it.each([
@@ -109,3 +118,32 @@ it("formats all displayed time durations in HH:MM:SS", () => {
 });
 it("formats durations beyond one day without wrapping", () =>
   expect(formatTime(90000)).toBe("25:00:00"));
+
+it("preserves the previously approved 1 GiB shared logical budget", () => {
+  expect(new RetainedMedia().limitBytes).toBe(1024 * 1024 * 1024);
+});
+it("releases repeated four-worker files without accumulating staged bytes", async () => {
+  const store = new RetainedMedia(16, fakeOpfs().open);
+  for (let cycle = 0; cycle < 1000; cycle++) {
+    const ids = await Promise.all(
+      Array.from({ length: 4 }, async (_, worker) => {
+        const key = `${cycle}:${worker}`;
+        await store.begin(key);
+        await store.append(
+          key,
+          new TextEncoder().encode("test"),
+          new AbortController().signal,
+        );
+        return store.retain(key, "owner", key, await store.finish(key));
+      }),
+    );
+    expect(store.bytes).toBe(16);
+    await store.begin("extra");
+    await expect(
+      store.append("extra", new Uint8Array(1), new AbortController().signal),
+    ).rejects.toThrow("retention_limit");
+    for (const id of ids) await store.discard(id);
+    await store.releasePartial("extra");
+    expect(store.bytes).toBe(0);
+  }
+});

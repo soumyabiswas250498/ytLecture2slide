@@ -11,6 +11,9 @@ export type Upload = (
   progress: (bytes: number) => void,
 ) => Promise<Job>;
 
+// Blob contents are immutable; weak keys release cached digests with retained media.
+const checksums = new WeakMap<Blob, string>();
+
 /** One HTTP request, original retained Blob. XHR provides native upload progress. */
 export const uploadVideo: Upload = async (
   worker,
@@ -19,7 +22,10 @@ export const uploadVideo: Upload = async (
   signal,
   progress,
 ) => {
-  const checksum = await sha256(blob, signal);
+  signal.throwIfAborted();
+  const checksum = checksums.get(blob) ?? (await sha256(blob, signal));
+  signal.throwIfAborted();
+  checksums.set(blob, checksum);
   const { backendOrigin, config } = await getApiContext();
   signal.throwIfAborted();
   const query = new URLSearchParams({
@@ -38,7 +44,13 @@ export const uploadVideo: Upload = async (
       xhr.abort();
       reject(new DOMException("Aborted", "AbortError"));
     };
-    const cleanup = (): void => signal.removeEventListener("abort", abort);
+    const cleanup = (): void => {
+      signal.removeEventListener("abort", abort);
+      xhr.upload.onprogress = null;
+      xhr.onload = null;
+      xhr.onerror = null;
+      xhr.onabort = null;
+    };
     xhr.open(
       "PUT",
       `${backendOrigin}/api/v1/stream/workers/${encodeURIComponent(worker)}/jobs/${job.id}/media?${query}`,

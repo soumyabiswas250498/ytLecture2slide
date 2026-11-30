@@ -24,10 +24,11 @@ vi.mock("./integrity", async (original) => ({
 }));
 import { createAcquirer } from "./acquisition";
 import { RetainedMedia } from "./retention";
+import { fakeOpfs } from "./testing/fake-opfs";
 let retention: RetainedMedia;
 beforeEach(() => {
   vi.resetAllMocks();
-  retention = new RetainedMedia(1000);
+  retention = new RetainedMedia(1000, fakeOpfs().open);
   mocks.resolve.mockResolvedValue({
     videoId: "stream00001",
     serverAbrStreamingUrl: "https://r.googlevideo.com/videoplayback",
@@ -428,4 +429,20 @@ it("downloads without content length using fresh video-level duration and EOF", 
   expect(result.blob.size).toBe(100);
   expect(report.mock.calls[0][0].download.total_bytes).toBeNull();
   expect(result.progress.download.percent).toBe(100);
+});
+
+it("reports OPFS unavailability before starting acquisition without falling back to RAM", async () => {
+  const store = new RetainedMedia(1000, async () => {
+    throw new Error("no storage");
+  });
+  await expect(
+    createAcquirer(store)(
+      "key",
+      "stream00001",
+      new AbortController().signal,
+      vi.fn(),
+    ),
+  ).rejects.toMatchObject({ reason: "storage_unavailable" });
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(store.bytes).toBe(0);
 });

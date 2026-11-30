@@ -64,14 +64,22 @@ measured and protected from that legacy cleanup action. Archived Canvas screensh
 The existing POC acquisition strategy is preserved: one hidden iframe resolves a session, followed
 by parallel video-only SABR downloads at native 480p/360p under backend authority. No unrelated
 Chrome tabs are opened or closed by this stream path; iframe resources are released by acquisition
-cleanup. Complete Blobs remain in the bounded 1 GiB (1,073,741,824 bytes) logical budget until
-durable upload receipt. This budget is shared with active downloads; browser memory overhead is additional.
-Browser/offscreen restart or Clear Connection loses ephemeral Blobs; backend retry policy controls
-any reacquisition. Clear Connection stops acquisition and preserves committed backend data.
+cleanup. Video chunks are written sequentially to temporary OPFS files, sharing a **1 GiB
+(1,073,741,824 bytes) staging budget** across active downloads and completed videos. The extension
+holds one write at a time per worker and uploads the closed file directly; this counter measures
+browser staging storage, not RAM. Browser/SDK/OS buffering remains additional.
+Verified files survive same-session upload retries and pause/resume. They are deleted after backend
+receipt, cancellation, terminal failure or Clear Connection. A new offscreen session deletes old
+staging before accepting work; a service-worker wake preserves a live offscreen session. There is
+no cross-session video recovery or byte-level resume. Storage failures are explicit, with no RAM
+fallback. Pairing/preferences and committed backend media remain intact.
+See [OPFS implementation results](docs/OPFS_STAGING_REPORT.md) and the
+[user-operated memory acceptance procedure](docs/OPFS_MEMORY_ACCEPTANCE.md).
 
 Legacy Canvas code and job records remain available through **Processing Jobs → Legacy history**.
 The PDF Library includes historical, Canvas and stream artifacts. Physical Canvas removal belongs
-to Phase 9.7. Phase 9.6 has not begun.
+to Phase 9.7. Phase 9.6 adds durable receipt reconciliation, processing checkpoint reuse,
+bounded diagnostics and restart-safe cleanup. See [recovery results and manual checks](docs/PHASE9_6_REPORT.md).
 
 ## Setup
 
@@ -261,7 +269,7 @@ Safe SABR error names/codes appear in diagnostic logs and worker explanations; U
 raw upstream messages stay hidden. Resolution selection remains limited to 480p/360p.
 See [POC alignment results](docs/POC_ALIGNMENT_REPORT.md).
 Incomplete downloads restart from zero under existing bounded backend retries; retained complete
-Blobs remain reusable for upload retry. The SDK retries a failed segment at most twice within
+OPFS files remain reusable for same-session upload retry. The SDK retries a failed segment at most twice within
 the current acquisition, using its existing exponential backoff. Backend whole-download retry
 budgets, leases and pause/cancel remain authoritative; the 12-second first-byte and 25-second
 media-stall limits still apply. SDK and acquisition abort signals both cancel network requests.
@@ -271,7 +279,7 @@ For the reported `ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS`, the approved comp
 
 1. Keep capacity/selection at one. Pause the acquisition queue and the affected job. Allow any
    complete Chrome-held videos to finish uploading before browser shutdown; pausing alone does
-   not make those Blobs durable. Preserve the existing extension installation and pairing.
+   not preserve those videos across a new offscreen session. Preserve the existing extension installation and pairing.
 2. Fully quit Google Chrome yourself, then launch the same profile from Terminal:
    `open -a "Google Chrome" --args --disable-quic`.
 3. Verify `--disable-quic` in `chrome://version`, and reload the existing unpacked `extension/dist`

@@ -14,6 +14,7 @@ configureTrace("offscreen", (entry) => {
     .catch(() => console.error("Diagnostic forwarding failed"));
 });
 trace("offscreen.started", { resolverLimit: 1 });
+const retention = new RetainedMedia();
 let controller: StreamController | null = null;
 let identity = "";
 let enabled = true;
@@ -56,7 +57,38 @@ async function cycle(): Promise<void> {
     config: config.data,
   });
   if (!controller) {
-    const retention = new RetainedMedia();
+    try {
+      await retention.initialize();
+    } catch (error) {
+      trace("storage.initialization.failed", { error });
+      await chrome.runtime.sendMessage({
+        target: "stream-background",
+        action: "publish",
+        data: {
+          capacity: 0,
+          workers: [],
+          logs: [
+            "Temporary video storage unavailable; workers cannot start. No RAM fallback.",
+          ],
+          retainedBytes: retention.bytes,
+          memoryLimitBytes: retention.limitBytes,
+          observedAt: Date.now(),
+          backendCapacity: 0,
+          acquisitionEnabled: stored.acquisitionEnabled,
+        },
+      });
+      await api(
+        "/availability",
+        json("PUT", {
+          selected_workers: 1,
+          effective_capacity: 0,
+          active_workers: 0,
+          enabled: stored.acquisitionEnabled,
+        }),
+        "stream",
+      );
+      return;
+    }
     controller = new StreamController(
       streamApi,
       createAcquirer(retention),
@@ -158,7 +190,13 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       controller = null;
       identity = "";
       respond(true);
-    })();
+    })().catch((error: unknown) => {
+      trace("storage.shutdown.failed", { error });
+      respond({
+        ok: false,
+        error: "Temporary video cleanup failed; retry Clear Connection",
+      });
+    });
     return true;
   }
   if (message.data.action === "wake") {

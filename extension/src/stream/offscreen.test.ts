@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   configure: vi.fn(),
   health: vi.fn(),
   constructed: vi.fn(),
+  storage: vi.fn(),
 }));
 vi.mock("../api", () => ({
   api: mocks.health,
@@ -16,6 +17,13 @@ vi.mock("../api", () => ({
   }),
 }));
 vi.mock("./api", () => ({ streamApi: {} }));
+vi.mock("./retention", () => ({
+  RetainedMedia: class {
+    initialize = mocks.storage;
+    bytes = 0;
+    limitBytes = 1024 * 1024 * 1024;
+  },
+}));
 vi.mock("./acquisition", () => ({ createAcquirer: vi.fn() }));
 vi.mock("./session", () => ({ acceptSession: vi.fn() }));
 vi.mock("./controller", () => ({
@@ -49,6 +57,7 @@ beforeEach(() => {
   mocks.health.mockResolvedValue({ concurrent_limit: 2 });
   mocks.tick.mockResolvedValue(undefined);
   mocks.close.mockResolvedValue(undefined);
+  mocks.storage.mockResolvedValue(undefined);
   send.mockImplementation(async (message) =>
     message.action === "context"
       ? {
@@ -172,4 +181,37 @@ it("follows dashboard capacity despite legacy preferences and drains existing wo
     }),
     "stream",
   );
+});
+
+it("blocks claims and publishes an explicit error while OPFS initialization is unavailable", async () => {
+  mocks.storage.mockRejectedValueOnce(new Error("storage_unavailable"));
+  await import("./offscreen");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.constructed).not.toHaveBeenCalled();
+  expect(mocks.tick).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "publish",
+      data: expect.objectContaining({
+        capacity: 0,
+        logs: [expect.stringContaining("No RAM fallback")],
+      }),
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.constructed).toHaveBeenCalledOnce();
+  expect(mocks.tick).toHaveBeenCalledWith(2);
+});
+it("reports shutdown cleanup failures instead of acknowledging successful cleanup", async () => {
+  await import("./offscreen");
+  await vi.advanceTimersByTimeAsync(1);
+  mocks.close.mockRejectedValueOnce(new Error("storage_cleanup_failed"));
+  const respond = vi.fn();
+  listener(
+    { target: "stream-offscreen", action: "stop" },
+    { id: "extension" },
+    respond,
+  );
+  await vi.advanceTimersByTimeAsync(1);
+  expect(respond).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
 });

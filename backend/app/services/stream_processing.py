@@ -19,7 +19,7 @@ from app.domain.pdfs import PdfConfig, PdfDocumentMetadata, PdfError, PdfImageIn
 from app.domain.stream import StreamJob, StreamStatus
 from app.domain.time_format import format_timestamp
 from app.infrastructure.capture_images import durable_replace, jpeg_dimensions, verify_jpeg_file
-from app.infrastructure.native_video import NativeVideo
+from app.infrastructure.native_video import NativeVideo, VideoFormat, VideoProbe, VideoStream
 from app.infrastructure.pdf_generator import PyMuPdfGenerator
 from app.services.capture import CaptureService
 from app.services.capture_storage import verify_archive
@@ -208,6 +208,8 @@ class StreamProcessingService:
         root.mkdir(parents=True, exist_ok=True)
         pending = root / "stream.pending.pdf"
         try:
+            # A new execution attempt gets its own timeout; downtime is not processing time.
+            self._stage(job_id, self.controller.get(job_id).status)
             self._check(job_id)
             job = self.controller.get(job_id)
             with self.repository.stream_transaction() as tx:
@@ -217,8 +219,10 @@ class StreamProcessingService:
                 and bool(frames)
                 and all(verify_jpeg_file(root / f"{f.timestamp}.jpg", f.sha256) for f in frames)
             )
-            if job.status != "generating_pdf" or not complete:
+            if not complete:
                 self._validate_extract(job_id, root)
+            elif job.status != "generating_pdf":
+                self._stage(job_id, "generating_pdf")
             self._pdf(job_id, root, pending)
             self._cleanup(self.controller.get(job_id))
         except ProcessingInterrupted:
@@ -238,13 +242,37 @@ class StreamProcessingService:
         finally:
             pending.unlink(missing_ok=True)
             (root / "extract.pending.jpg").unlink(missing_ok=True)
+            (root / "extract.pending.png").unlink(missing_ok=True)
 
     def _validate_extract(self, job_id: str, root: Path) -> None:
         self._stage(job_id, "validating")
-        self._update(job_id, lambda j: setattr(j.processing, "validation", "validating"))
+        # The immutable receipt is rehashed on every resume. Reuse full-decode results only
+        # when that exact source passed validation and its metadata was committed together.
         self.transfer.receipt(job_id)
         media = self.transfer.root / f"{job_id}.video"
-        probe = self.native.validate(media, lambda: self._check(job_id))
+        validated_progress = self.controller.get(job_id).processing
+        if (
+            validated_progress.validation == "valid"
+            and validated_progress.duration
+            and validated_progress.width
+            and validated_progress.height
+            and validated_progress.format_name
+        ):
+            probe = VideoProbe(
+                streams=[
+                    VideoStream(
+                        codec_type="video",
+                        width=validated_progress.width,
+                        height=validated_progress.height,
+                    )
+                ],
+                format=VideoFormat(
+                    format_name=validated_progress.format_name, duration=validated_progress.duration
+                ),
+            )
+        else:
+            self._update(job_id, lambda j: setattr(j.processing, "validation", "validating"))
+            probe = self.native.validate(media, lambda: self._check(job_id))
         stream = next(s for s in probe.streams if s.codec_type == "video")
         job = self.controller.get(job_id)
         source = (

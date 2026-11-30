@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { DownloadTrace } from "./download-trace";
 import { configureTrace, trace, type TraceEntry } from "./trace";
 import { TraceStore } from "./trace-store";
-import { RetainedMedia } from "./retention";
+import { FakeRetention as RetainedMedia } from "./testing/fake-retention";
 it("aggregates 300,000 read/reservation events and keeps lifecycle/failure evidence in bounded storage", async () => {
   const area = {
     get: vi.fn(async () => ({})),

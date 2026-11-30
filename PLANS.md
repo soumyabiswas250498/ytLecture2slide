@@ -1,5 +1,21 @@
 # Development plan — ytLecture2slide
 
+## Temporary OPFS staging follow-up — 2026-12-01
+
+Implemented session-scoped OPFS video staging, sequential bounded writes, direct File upload,
+conservative async cleanup and explicit storage failures without RAM fallback. Approved budget
+remains 1 GiB. See [implementation report](docs/OPFS_STAGING_REPORT.md) and
+[manual memory acceptance](docs/OPFS_MEMORY_ACCEPTANCE.md). Automated checks/build pass; Chrome
+RSS/throughput and slow-disk acceptance remain pending. No Phase 9.7 or Canvas removal.
+
+## Phase 9.6 — recovery, stability and resource optimization
+
+Implemented durable staged-upload recovery, expired-lease receipt reconciliation, full-decode
+checkpoint reuse, per-attempt processing timeouts, Blob/listener release, weak checksum caching,
+coalesced bounded diagnostics and Docker log rotation. Synthetic restart/stability/security checks
+and deployment evidence are in [Phase 9.6 report](docs/PHASE9_6_REPORT.md). Manual Chrome acceptance
+remains with the user. Phase 9.7 is unstarted; Canvas remains. Earlier entries below are historical.
+
 ## Thumbnail display correction — 2026-11-30
 
 Allow the two HTTPS YouTube thumbnail hosts in the production image CSP. Verified 33 Videos
