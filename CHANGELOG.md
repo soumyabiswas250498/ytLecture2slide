@@ -1,5 +1,22 @@
 # Changelog
 
+### Fixed — YouTube thumbnails (2026-11-30)
+
+- Allow HTTPS images from `i.ytimg.com` and `img.youtube.com` in the production Nginx CSP,
+  fixing thumbnails blocked by the security header without allowing arbitrary external images.
+- Add an offline Playwright regression using the actual configured policy: both thumbnail
+  hosts load and an unrelated host is blocked. No dependency or API changes.
+
+### Security — Phase 9.5A (2026-11-30)
+
+- Add dedicated login, protected workspace routes, logout and global expiry/cache cleanup.
+- Persist seven-day administrator sessions in SQLite with secret-change invalidation, rotation,
+  Strict/HttpOnly cookies, HTTPS Secure cookies, CSRF checks and login throttling.
+- Deny API access by default, preserve worker-only installation credentials and administrator CLI
+  Bearers, protect all artifacts and disable public API documentation.
+- Add trusted hosts, explicit LAN HTTP configuration, Nginx security headers, endpoint inventory
+  and authorization regressions. Preserve existing data, environment and extension pairing.
+
 ### Changed — compact Processing metrics (2026-11-30)
 
 - Set Processing content to 336px instead of filling remaining space.

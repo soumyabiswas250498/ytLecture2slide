@@ -7,7 +7,7 @@ import {
 } from "./stream/trace";
 import { z } from "zod";
 import "./popup.css";
-import { errorMessage } from "./contracts";
+import { errorMessage, normalizeBackendOrigin } from "./contracts";
 import type { ConnectionState } from "./connection";
 import {
   formatTime,
@@ -251,9 +251,15 @@ action("clear-logs", async () => {
   await refreshLogs();
 });
 action("save-backend-url", async () => {
-  await message("setBackendUrl", {
-    url: element<HTMLInputElement>("backend-url").value.trim(),
+  const url = normalizeBackendOrigin(
+    element<HTMLInputElement>("backend-url").value,
+  );
+  const origin = new URL(url);
+  const granted = await chrome.permissions.request({
+    origins: [`${origin.protocol}//${origin.hostname}/*`],
   });
+  if (!granted) throw new Error("Backend origin permission required");
+  await message("setBackendUrl", { url });
   await checkConnection();
 });
 action("connect-dashboard", async () => {

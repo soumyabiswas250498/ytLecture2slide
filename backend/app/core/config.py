@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     backend_host: str = Field(default="127.0.0.1", min_length=1)
     backend_port: int = Field(default=8000, ge=1, le=65535)
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    trusted_hosts: list[str] = ["localhost", "127.0.0.1", "[::1]", "testserver", "backend"]
+    auth_allow_lan_http: bool = False
     storage_dir: Path = PROJECT_ROOT / "storage"
     database_path: Path | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -52,7 +54,7 @@ class Settings(BaseSettings):
     capture_max_workers: int = Field(default=4, ge=1, le=4)
     capture_admin_token: SecretStr | None = Field(default=None, min_length=32)
     capture_pairing_ttl_seconds: int = Field(default=300, ge=30, le=900)
-    capture_admin_session_ttl_seconds: int = Field(default=43200, ge=300, le=86400)
+    capture_admin_session_ttl_seconds: int = Field(default=604800, ge=300, le=2592000)
     capture_max_upload_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=32 * 1024 * 1024)
     capture_max_pixels: int = Field(default=1280 * 720 * 4, ge=1, le=7680 * 4320)
     capture_interval_seconds: int = Field(default=60, ge=1, le=3600)
@@ -79,13 +81,20 @@ class Settings(BaseSettings):
                 "CAPTURE_ADMIN_TOKEN (32+ characters) is required when capture is enabled"
             )
         if self.app_env == "production":
+            if self.capture_admin_token is None:
+                raise ValueError("CAPTURE_ADMIN_TOKEN is required in production")
             for origin in self.cors_origins:
                 parsed = urlsplit(origin)
-                if parsed.scheme == "http" and parsed.hostname not in {
-                    "localhost",
-                    "127.0.0.1",
-                    "::1",
-                }:
+                if (
+                    not self.auth_allow_lan_http
+                    and parsed.scheme == "http"
+                    and parsed.hostname
+                    not in {
+                        "localhost",
+                        "127.0.0.1",
+                        "::1",
+                    }
+                ):
                     raise ValueError("Remote CORS origins must use HTTPS in production")
         return self
 

@@ -10,19 +10,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.api.capture import Credential, require_admin
 from app.api.capture import service as capture_service
+from app.core.security import Credential, require_admin
 from app.domain.pdfs import PdfConfig, PdfLibraryItem, PdfLibraryPage, PdfState
 from app.repositories.settings import SettingsRepository
 from app.services.pdfs import PdfService
 
-
-def library_admin(request: Request, credential: Credential) -> None:
-    if request.app.state.settings.capture_enabled:
-        require_admin(request, capture_service(request), credential)
-
-
-router = APIRouter(prefix="/api/v1", tags=["pdfs"], dependencies=[Depends(library_admin)])
+router = APIRouter(prefix="/api/v1", tags=["pdfs"], dependencies=[Depends(require_admin)])
 
 
 def service(request: Request) -> PdfService:
@@ -95,7 +89,7 @@ def download_pdfs_zip(
     entries = []
     if payload.capture_job_ids:
         capture = capture_service(request)
-        require_admin(request, capture, credential)
+        require_admin(request, credential)
         for job_id in dict.fromkeys(payload.capture_job_ids):
             path = capture.pdf_path(None, str(job_id))
             entries.append((path, f"capture-{job_id}.pdf", path.stat().st_size))

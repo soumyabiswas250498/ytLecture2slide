@@ -9,10 +9,10 @@ retained tabs explicitly. The deployment and all original media/pairing are pres
 Use README.md for the supported Python/Node prerequisites, environment table, Docker build,
 extension build/load and GUI pairing steps. Keep the existing Compose project name and
 `application-data` volume when upgrading; changing project names selects different storage.
-The normal URL is http://127.0.0.1:8080. A remote Ubuntu installation needs an HTTPS reverse
-proxy and trusted network/access control covering the entire application. Only the frontend
-is published, on loopback. Channel/discovery/exclusion APIs retain their existing private-network
-access model; capture management and the PDF Library additionally require administrator login.
+The normal URL is http://127.0.0.1:8080. Only the frontend proxy is published, on loopback by default. All workspace APIs and artifacts
+require authentication. For a remote Ubuntu LAN deployment, configure exact trusted hosts and
+either frontend TLS or explicit trusted-LAN HTTP opt-in as described in README.md. HTTP allows
+LAN interception of credentials. Never publish FastAPI or mount application storage in Nginx.
 
 ## Upgrade
 
@@ -24,7 +24,7 @@ access model; capture management and the PDF Library additionally require admini
 4. Run `docker compose stop backend`, then `docker compose up -d --force-recreate --wait`.
    The startup migration creates an integrity-checked SQLite backup before a pending upgrade.
    A backup failure stops migration; fix space/permissions and retry rather than bypassing it.
-5. Check `/api/v1/ready`, sign in again in Settings (sessions expire on backend restart), and
+5. Check `/api/v1/ready`, check `/login` (sessions persist across backend restart), and
    check channels, jobs, PDF Library and Connected Extensions. Installation pairing persists.
 6. Rebuild the extension (`npm ci && npm run build` in `extension`) and reload its existing
    unpacked entry. Reload does not require a new installation or new pairing.
@@ -114,7 +114,7 @@ before restarting workers. Test the restore first in an isolated volume and port
 
 ## Troubleshooting
 
-- **Administrator session expired:** sign in in Settings again; keep extension pairing intact.
+- **Administrator session expired:** sign in at `/login` again; keep extension pairing intact.
 - **Pairing pending:** approval expires after five minutes. Check matching backend URL and the
   pending request, approve once, and allow polling to finish. Normal polling has its own budget;
   repeated wrong secrets remain rate-limited. Do not expose secrets in URLs or screenshots.

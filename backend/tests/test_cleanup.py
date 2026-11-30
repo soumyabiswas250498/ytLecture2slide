@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from alembic.config import Config
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -68,14 +69,29 @@ def test_processing_history_is_read_only(migrated_client: TestClient) -> None:
             VALUES ('manual', 'running', 'downloading', 0, 1, 0, 0, 0, 0, 0, 0, '[]', '[]',
                     '2026-11-27 03:00:00', '2026-11-27 03:00:00')""")
         )
-    response = migrated_client.get("/api/v1/pipeline/runs")
+    response = migrated_client.get("/api/v1/pipeline/runs", headers=admin_headers(migrated_client))
     assert response.status_code == 200
     run = response.json()["items"][0]
     assert run["status"] == "running"  # Preserve recorded state; it is not a live executor.
     assert run["estimated_remaining_seconds"] is None
-    assert migrated_client.post("/api/v1/pipeline/runs", json={}).status_code == 405
-    assert migrated_client.get(f"/api/v1/pipeline/runs/{run['id']}").json() == run
-    assert migrated_client.get("/api/v1/pipeline/runs/999999").status_code == 404
+    assert (
+        migrated_client.post(
+            "/api/v1/pipeline/runs", headers=admin_headers(migrated_client), json={}
+        ).status_code
+        == 405
+    )
+    assert (
+        migrated_client.get(
+            f"/api/v1/pipeline/runs/{run['id']}", headers=admin_headers(migrated_client)
+        ).json()
+        == run
+    )
+    assert (
+        migrated_client.get(
+            "/api/v1/pipeline/runs/999999", headers=admin_headers(migrated_client)
+        ).status_code
+        == 404
+    )
 
 
 def test_database_backup_preserves_committed_wal_content(tmp_path: Path) -> None:

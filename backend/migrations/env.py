@@ -3,6 +3,7 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
 from app.core.config import Settings
+from app.infrastructure import admin_session_models as _admin_session_models  # noqa: F401
 from app.infrastructure import capture_models as _capture_models  # noqa: F401
 from app.infrastructure import models as _models  # noqa: F401
 from app.infrastructure.database import Base, create_database_engine

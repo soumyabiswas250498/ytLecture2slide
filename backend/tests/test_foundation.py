@@ -6,9 +6,10 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from alembic.config import Config
+from auth_helpers import admin_headers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import OperationalError
 
@@ -30,7 +31,7 @@ def test_factory_initializes_and_closes_database(settings: Settings) -> None:
 
 @pytest.mark.parametrize("endpoint,status", [("health", "ok"), ("ready", "ready")])
 def test_health(client: TestClient, endpoint: str, status: str) -> None:
-    response = client.get(f"/api/v1/{endpoint}")
+    response = client.get(f"/api/v1/{endpoint}", headers=admin_headers(client))
     assert response.status_code == 200
     assert response.json() == {"status": status}
 
@@ -48,12 +49,13 @@ def test_not_ready_does_not_leak_database_details(client: TestClient) -> None:
 
 
 def test_missing_route_has_consistent_error(client: TestClient) -> None:
-    response = client.get("/api/v1/missing")
+    response = client.get("/api/v1/missing", headers=admin_headers(client))
     assert response.status_code == 404
     assert response.json() == {"error": {"code": "http_error", "message": "Not Found"}}
 
 
 def test_errors_are_sanitized(settings: Settings) -> None:
+    settings.capture_admin_token = SecretStr("test-only-admin-token-with-32-characters")
     app = create_app(settings)
 
     @app.get("/failure")
@@ -65,10 +67,10 @@ def test_errors_are_sanitized(settings: Settings) -> None:
         return {"count": count}
 
     with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.get("/failure")
+        response = client.get("/failure", headers=admin_headers(client))
         assert response.status_code == 500
         assert "sensitive" not in response.text
-        invalid = client.get("/validate", params={"count": "secret"})
+        invalid = client.get("/validate", headers=admin_headers(client), params={"count": "secret"})
         assert invalid.status_code == 422
         assert invalid.json()["error"]["code"] == "validation_error"
         assert "secret" not in invalid.text
@@ -156,6 +158,7 @@ def test_migration_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     with TestClient(app):
         assert set(inspect(app.state.engine).get_table_names()) == {
             "alembic_version",
+            "admin_sessions",
             "capture_installations",
             "capture_pairing_requests",
             "capture_jobs",

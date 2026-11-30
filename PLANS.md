@@ -1,5 +1,24 @@
 # Development plan — ytLecture2slide
 
+## Thumbnail display correction — 2026-11-30
+
+Allow the two HTTPS YouTube thumbnail hosts in the production image CSP. Verified 33 Videos
+Vitest tests, one offline Playwright browser regression, ESLint, TypeScript, changed-test
+Prettier and production build. Initial sandboxed Chromium launch was blocked by macOS;
+the permitted rerun passed. Existing Zod annotation and bundle-size build warnings remain.
+No dependencies, API or architecture changes; live visual acceptance remains with the user.
+Frontend rebuilt and redeployed; Nginx syntax validation, HTTP 200 health response with the
+updated CSP, and Docker healthy status passed.
+
+## Phase 9.5A — authentication and access protection (2026-11-30)
+
+Implemented dedicated login, durable administrator sessions, global frontend guard, deny-by-default
+API authorization, worker-origin hardening and protected artifact delivery. See
+[security report](docs/PHASE9_5A_SECURITY_REPORT.md) and
+[route inventory](docs/ENDPOINT_AUTHORIZATION.md). Automated verification and deployment evidence
+are recorded in the report. Manual browser/extension acceptance remains with the user.
+Phase 9.6 is not started.
+
 ## Processing width follow-up — 2026-11-30
 
 Use 336px Processing content width (360px including cell padding) and prevent transfer

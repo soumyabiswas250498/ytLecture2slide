@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pymupdf
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -283,14 +284,21 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         include_uncertain=True,
     )
     with TestClient(create_app(settings)) as client:
-        state = client.get(f"/api/v1/videos/{video_id}/pdf").json()
+        state = client.get(f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client)).json()
         assert state["status"] == "generated"
         assert state["page_count"] == 3
         assert state["source_slide_generation"] == slide_dir.name
-        assert client.post(f"/api/v1/videos/{video_id}/pdf", json={}).status_code == 405
+        assert (
+            client.post(
+                f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client), json={}
+            ).status_code
+            == 405
+        )
 
         # 3. Library listing, search, and metadata
-        lib = client.get("/api/v1/pdfs", params={"search": "Evaluation"})
+        lib = client.get(
+            "/api/v1/pdfs", headers=admin_headers(client), params={"search": "Evaluation"}
+        )
         assert lib.status_code == 200
         lib_data = lib.json()
         assert lib_data["total"] == 1
@@ -298,18 +306,18 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         assert lib_data["items"][0]["video_title"] == "Authorized Evaluation Lecture"
         assert lib_data["items"][0]["channel_name"] == "BSSEI Competitive"
 
-        meta = client.get(f"/api/v1/pdfs/{video_id}")
+        meta = client.get(f"/api/v1/pdfs/{video_id}", headers=admin_headers(client))
         assert meta.status_code == 200
         assert meta.json()["page_count"] == 3
 
         # 4. Preview & Individual download
-        prev = client.get(f"/api/v1/pdfs/{video_id}/preview")
+        prev = client.get(f"/api/v1/pdfs/{video_id}/preview", headers=admin_headers(client))
         assert prev.status_code == 200
         assert prev.headers["content-type"] == "application/pdf"
         assert "inline" in prev.headers["content-disposition"]
         assert prev.content[:4] == b"%PDF"
 
-        dl = client.get(f"/api/v1/pdfs/{video_id}/download")
+        dl = client.get(f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client))
         assert dl.status_code == 200
         assert "attachment" in dl.headers["content-disposition"]
         assert dl.content[:4] == b"%PDF"
@@ -317,6 +325,7 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         # 5. Bulk ZIP download (including an unavailable ID)
         zip_res = client.post(
             "/api/v1/pdfs/download-zip",
+            headers=admin_headers(client),
             json={"video_ids": [video_id, 99999]},
         )
         assert zip_res.status_code == 200
@@ -332,11 +341,11 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         assert not list(settings.pdf_dir.glob("*.tmp.zip"))  # type: ignore[union-attr]
 
         # 6. Delete PDF preserves source slides & frames
-        del_res = client.delete(f"/api/v1/videos/{video_id}/pdf")
+        del_res = client.delete(f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client))
         assert del_res.status_code == 200
         assert del_res.json()["status"] == "pending"
         assert (slide_dir / "manifest.json").exists()
-        assert client.get("/api/v1/pdfs").json()["total"] == 0
+        assert client.get("/api/v1/pdfs", headers=admin_headers(client)).json()["total"] == 0
 
 
 def test_all_compression_modes_preserve_dimensions_and_record_metadata(tmp_path: Path) -> None:
@@ -413,22 +422,35 @@ def test_channel_metadata_preserved_after_deletion_and_unknown_fallback(tmp_path
 
     with TestClient(create_app(settings)) as client:
         # Previously generated PDF remains accessible while channel exists
-        assert client.get(f"/api/v1/pdfs/{video_id}/download").status_code == 200
+        assert (
+            client.get(
+                f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client)
+            ).status_code
+            == 200
+        )
 
         # Delete the channel via API
-        vid_row = client.get("/api/v1/videos").json()["items"]
+        vid_row = client.get("/api/v1/videos", headers=admin_headers(client)).json()["items"]
         linked_vid = next(v for v in vid_row if v["id"] == video_id)
         ch_id = linked_vid["channel_id"]
         assert ch_id is not None
-        assert client.delete(f"/api/v1/channels/{ch_id}").status_code == 204
+        assert (
+            client.delete(f"/api/v1/channels/{ch_id}", headers=admin_headers(client)).status_code
+            == 204
+        )
 
         # Video history and PDF Library must preserve "BSSEI Competitive" (never "Deleted channel")
-        lib = client.get("/api/v1/pdfs").json()
+        lib = client.get("/api/v1/pdfs", headers=admin_headers(client)).json()
         assert lib["total"] == 1
         assert lib["items"][0]["channel_name"] == "BSSEI Competitive"
         assert "BSSEI Competitive" in lib["items"][0]["pdf_filename"]
 
-        assert client.get(f"/api/v1/pdfs/{video_id}/download").status_code == 200
+        assert (
+            client.get(
+                f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client)
+            ).status_code
+            == 200
+        )
 
     # Unknown-channel fallback for unlinked video with NULL channel_name
     assert unlinked.channel_name is None

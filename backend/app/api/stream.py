@@ -6,7 +6,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from starlette.requests import ClientDisconnect
 
-from app.api.capture import Admin, Owner, Service
+from app.api.capture import Owner, Service
+from app.core.security import Admin
 from app.domain.capture import CaptureError, CreateCaptureJobsRequest
 from app.domain.stream import (
     StreamAction,

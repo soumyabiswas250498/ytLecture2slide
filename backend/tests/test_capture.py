@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pymupdf
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import SecretStr, ValidationError
@@ -106,7 +107,7 @@ def upload(
 
 
 def test_disabled_by_default(migrated_client: TestClient) -> None:
-    assert migrated_client.get(f"{PREFIX}/health").status_code == 404
+    assert migrated_client.get(f"{PREFIX}/health").status_code == 401
     with pytest.raises(ValidationError):
         Settings(_env_file=None, capture_enabled=True)
     with pytest.raises(ValidationError):
@@ -115,12 +116,19 @@ def test_disabled_by_default(migrated_client: TestClient) -> None:
 
 def test_legacy_poc_and_manual_register_removed(capture_client: TestClient) -> None:
     client = capture_client
-    assert client.get("/api/v1/capture-poc/health").status_code == 404
-    reg_poc = client.post("/api/v1/capture-poc/register", json={"installation_id": str(uuid4())})
+    assert client.get("/api/v1/capture-poc/health").status_code == 401
+    reg_poc = client.post(
+        "/api/v1/capture-poc/register",
+        headers=admin_headers(client),
+        json={"installation_id": str(uuid4())},
+    )
     assert reg_poc.status_code == 404
-    assert client.get("/api/v1/capture-poc/jobs").status_code == 404
+    assert client.get("/api/v1/capture-poc/jobs", headers=admin_headers(client)).status_code == 404
     assert (
-        client.post(f"{PREFIX}/register", json={"installation_id": str(uuid4())}).status_code == 404
+        client.post(
+            f"{PREFIX}/register", headers=ADMIN_AUTH, json={"installation_id": str(uuid4())}
+        ).status_code
+        == 404
     )
 
 

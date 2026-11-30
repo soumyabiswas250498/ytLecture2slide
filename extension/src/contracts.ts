@@ -3,6 +3,7 @@ import { z } from "zod";
 declare global {
   const __BACKEND_ORIGIN__: string;
   const __DASHBOARD_ORIGIN__: string;
+  const __ALLOW_LAN_HTTP__: boolean;
 }
 
 export const createPairingResponseSchema = z.object({
@@ -29,6 +30,19 @@ export const pairingStatusSchema = z.object({
   error: z.string().optional(),
 });
 
+export function isPrivateLanHost(hostname: string): boolean {
+  const octets = hostname.split(".").map(Number);
+  return (
+    octets.length === 4 &&
+    octets.every(
+      (part) => Number.isInteger(part) && part >= 0 && part <= 255,
+    ) &&
+    (octets[0] === 10 ||
+      (octets[0] === 192 && octets[1] === 168) ||
+      (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+  );
+}
+
 export function normalizeBackendOrigin(raw: string): string {
   const parsed = new URL(raw.trim());
   if (
@@ -40,7 +54,10 @@ export function normalizeBackendOrigin(raw: string): string {
     !(
       parsed.protocol === "https:" ||
       (parsed.protocol === "http:" &&
-        ["localhost", "127.0.0.1"].includes(parsed.hostname))
+        (["localhost", "127.0.0.1"].includes(parsed.hostname) ||
+          (typeof __ALLOW_LAN_HTTP__ !== "undefined" &&
+            __ALLOW_LAN_HTTP__ &&
+            isPrivateLanHost(parsed.hostname))))
     )
   ) {
     throw new Error(

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.capture import router as capture_router
 from app.api.capture_dashboard import router as capture_dashboard_router
@@ -16,13 +17,16 @@ from app.api.pipeline import router as pipeline_router
 from app.api.settings import router as settings_router
 from app.api.stream import router as stream_router
 from app.api.videos import discovery_router, videos_router
+from app.core.access import AccessProtection
 from app.core.config import Settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.core.security import _PairingRateLimiter
 from app.infrastructure.database import check_database, create_database_engine, session_factory
 from app.infrastructure.pdf_generator import PyMuPdfGenerator
 from app.infrastructure.storage import Storage
 from app.infrastructure.youtube_client import YouTubeApiClient
+from app.repositories.admin_sessions import AdminSessionStore
 from app.repositories.capture import CaptureRepository
 from app.repositories.pdfs import PdfRepository
 from app.repositories.settings import SettingsRepository
@@ -49,6 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             check_database(engine)
             sessions = session_factory(engine)
+            if inspect(engine).has_table("admin_sessions"):
+                AdminSessionStore(sessions, config).prune()
             app.state.youtube_client = (
                 YouTubeApiClient(
                     config.youtube_api_key,
@@ -108,8 +114,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine.dispose()
             logging.getLogger("app").info("Database connections closed")
 
-    app = FastAPI(title="ytLecture2slide", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="ytLecture2slide",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.settings = config
+    app.state.login_limiter = _PairingRateLimiter(max_requests=30)
+    app.add_middleware(AccessProtection, application=app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.cors_origins,
@@ -117,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "X-CSRF-Protection"],
     )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.trusted_hosts)
     register_error_handlers(app)
     app.include_router(stream_router)
     app.include_router(capture_router)

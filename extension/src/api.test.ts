@@ -155,3 +155,27 @@ it("traces backend requests and responses with correlation IDs and redacted cred
   expect(events[1].data.payload.reason).toBe("queue_paused");
   expect(JSON.stringify(events)).not.toContain("private-");
 });
+
+it.each([
+  "/../admin/session",
+  "/workers/../../jobs",
+  "/workers\\claim",
+  "https://evil.example/api",
+  "/workers#fragment",
+])("rejects unsafe worker path %s before sending credentials", async (path) => {
+  await expect(api(path)).rejects.toThrow("Invalid worker API path");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+it("rejects untrusted offscreen backend origins", async () => {
+  const { configureApiContext } = await import("./api");
+  expect(() =>
+    configureApiContext({
+      backendOrigin: "http://public.example",
+      config: {
+        token: "a".repeat(43),
+        installationId: "35262052-eef7-4a73-b47d-d3913b38a633",
+      },
+    }),
+  ).toThrow();
+  configureApiContext(null);
+});

@@ -83,7 +83,7 @@ def test_queue_bulk_duplicates_exclusions_and_recapture(stream_client: TestClien
     assert len(response.json()["created"]) == 1
     assert response.json()["created"][0]["id"] != job_id
     assert controller.get(job_id).status == "completed"
-    video_page = stream_client.get("/api/v1/videos").json()
+    video_page = stream_client.get("/api/v1/videos", headers=ADMIN_AUTH).json()
     assert next(v for v in video_page["items"] if v["id"] == ids[0])["pdf_job_id"] == job_id
     # Pre-9.5 stream payloads lack video_db_id, but retain their indexed library link.
     from app.infrastructure.capture_models import CaptureJobRecord

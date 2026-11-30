@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pymupdf
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -88,6 +89,7 @@ def _make_jpeg(
 def _seed_video(client: TestClient, yt_id: str, title: str, duration: int = 185) -> int:
     ch_resp = client.post(
         "/api/v1/channels",
+        headers=admin_headers(client),
         json={
             "name": "Test Channel",
             "channel_url": f"https://www.youtube.com/@test-{uuid4().hex[:6]}",
@@ -138,7 +140,11 @@ def test_bulk_job_creation_dedup_exclusion_and_existing_pdf(orch_client: TestCli
     v3 = _seed_video(client, "vid00000003", "Recorded Demo Session", duration=125)
 
     # Exclude "Demo" keyword via exclusion service
-    client.put("/api/v1/settings/exclusion-keywords", json={"keywords": ["demo"]})
+    client.put(
+        "/api/v1/settings/exclusion-keywords",
+        headers=admin_headers(client),
+        json={"keywords": ["demo"]},
+    )
 
     resp = client.post(
         f"{API}/jobs",

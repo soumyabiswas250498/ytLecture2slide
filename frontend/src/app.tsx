@@ -1,3 +1,8 @@
+import {
+  AuthBoundary,
+  LoginPage,
+  LogoutButton,
+} from "@/features/auth/auth-boundary";
 import { Outlet, Route, Routes } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -40,9 +45,7 @@ function Shell() {
           <span className="text-xs text-muted-foreground">
             Lecture workspace
           </span>
-          <span className="rounded-full border border-border bg-white px-2.5 py-0.5 text-xs">
-            Chrome lecture capture
-          </span>
+          <LogoutButton />
         </header>
         <main id="main" className="w-full flex-1 p-4 sm:p-5 lg:p-6">
           <Outlet />
@@ -58,22 +61,25 @@ function Shell() {
 export function App() {
   return (
     <Routes>
-      <Route element={<Shell />}>
-        <Route index element={<Dashboard />} />
-        <Route path="/channels" element={<ChannelsPage />} />
-        <Route path="/videos" element={<VideosPage />} />
-        <Route path="/jobs" element={<ProcessingJobsPage />} />
-        <Route path="/library" element={<PdfLibraryPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route
-          path="*"
-          element={
-            <EmptyState
-              title="Page not found"
-              description="Choose a section from the navigation to continue."
-            />
-          }
-        />
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<AuthBoundary />}>
+        <Route element={<Shell />}>
+          <Route index element={<Dashboard />} />
+          <Route path="/channels" element={<ChannelsPage />} />
+          <Route path="/videos" element={<VideosPage />} />
+          <Route path="/jobs" element={<ProcessingJobsPage />} />
+          <Route path="/library" element={<PdfLibraryPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route
+            path="*"
+            element={
+              <EmptyState
+                title="Page not found"
+                description="Choose a section from the navigation to continue."
+              />
+            }
+          />
+        </Route>
       </Route>
     </Routes>
   );

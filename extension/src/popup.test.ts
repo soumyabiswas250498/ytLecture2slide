@@ -55,6 +55,7 @@ beforeEach(async () => {
     clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
   });
   vi.stubGlobal("chrome", {
+    permissions: { request: vi.fn().mockResolvedValue(true) },
     storage: {
       local: {
         get: async () => store,

@@ -2,7 +2,7 @@ import { formatISTDateTime } from "@/lib/utils";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { Check, LogOut, ShieldCheck, Unplug, X } from "lucide-react";
+import { Check, Unplug, X } from "lucide-react";
 import { NotificationAlert } from "@/components/shared/notification-alert";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,6 @@ import {
   approvePairingRequest,
   getAdminSession,
   getExtensionsOverview,
-  loginAdminSession,
-  logoutAdminSession,
   rejectPairingRequest,
   revokeExtension,
 } from "@/services/extensions";
@@ -31,7 +29,6 @@ export function ConnectedExtensionsSection() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const highlightedRequestId = searchParams.get("pairing_request");
-  const [adminToken, setAdminToken] = useState("");
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     message: string;
@@ -56,41 +53,6 @@ export function ConnectedExtensionsSection() {
         : isAuthenticated
           ? 3000
           : false,
-  });
-
-  const refreshAll = async () => {
-    await queryClient.invalidateQueries({
-      queryKey: ["capture", "admin-session"],
-    });
-    await queryClient.invalidateQueries({
-      queryKey: ["capture", "extensions"],
-    });
-  };
-
-  const loginMutation = useMutation({
-    mutationFn: (token: string) => loginAdminSession(token),
-    onSuccess: async () => {
-      setAdminToken("");
-      setFeedback({
-        type: "success",
-        message: "Administrator session started.",
-      });
-      await refreshAll();
-    },
-    onError: (err) => {
-      setFeedback({ type: "error", message: getErrorMessage(err) });
-    },
-  });
-
-  const logoutMutation = useMutation({
-    mutationFn: () => logoutAdminSession(),
-    onSuccess: async () => {
-      setFeedback({ type: "success", message: "Administrator session ended." });
-      await refreshAll();
-    },
-    onError: (err) => {
-      setFeedback({ type: "error", message: getErrorMessage(err) });
-    },
   });
 
   const approveMutation = useMutation({
@@ -177,18 +139,6 @@ export function ConnectedExtensionsSection() {
             installations.
           </p>
         </div>
-        {isAuthenticated && !sessionExpired && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => logoutMutation.mutate()}
-            disabled={logoutMutation.isPending}
-          >
-            <LogOut size={14} aria-hidden="true" />
-            Sign out
-          </Button>
-        )}
       </div>
 
       {feedback && (
@@ -211,39 +161,7 @@ export function ConnectedExtensionsSection() {
           Chrome capture orchestration is disabled on the backend.
         </p>
       ) : !isAuthenticated || sessionExpired ? (
-        <form
-          className="mt-4 flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (adminToken.trim()) loginMutation.mutate(adminToken.trim());
-          }}
-        >
-          <div className="min-w-[260px] flex-1">
-            <label
-              htmlFor="capture-admin-token"
-              className="block text-xs font-medium text-foreground"
-            >
-              Administrator Token
-            </label>
-            <input
-              id="capture-admin-token"
-              type="password"
-              autoComplete="off"
-              value={adminToken}
-              onChange={(e) => setAdminToken(e.target.value)}
-              placeholder="Enter backend administrator token"
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none"
-            />
-          </div>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!adminToken.trim() || loginMutation.isPending}
-          >
-            <ShieldCheck size={14} aria-hidden="true" />
-            {loginMutation.isPending ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
+        <p>Administrator session expired. Sign in again.</p>
       ) : (
         <div className="mt-4 space-y-5">
           <div>

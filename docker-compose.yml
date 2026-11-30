@@ -6,8 +6,13 @@ services:
       APP_ENV: production
       BACKEND_HOST: 0.0.0.0
       BACKEND_PORT: 8000
+      # Only the private Docker reverse proxy can reach this unexposed service.
+      FORWARDED_ALLOW_IPS: "*"
       STORAGE_DIR: /data
       DATABASE_PATH: /data/database/app.db
+      TRUSTED_HOSTS: '${TRUSTED_HOSTS:-["localhost","127.0.0.1","[::1]","backend"]}'
+      AUTH_ALLOW_LAN_HTTP: ${AUTH_ALLOW_LAN_HTTP:-false}
+      CAPTURE_ADMIN_SESSION_TTL_SECONDS: ${CAPTURE_ADMIN_SESSION_TTL_SECONDS:-604800}
       CORS_ORIGINS: '[]'
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
@@ -53,7 +58,7 @@ services:
       args:
         VITE_API_URL: /api/v1
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8080}:8080"
     depends_on:
       backend:
         condition: service_healthy

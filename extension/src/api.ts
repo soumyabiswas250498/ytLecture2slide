@@ -23,7 +23,12 @@ interface ApiContext {
 let offscreenContext: ApiContext | null = null;
 /** Offscreen pages can access only chrome.runtime; background supplies validated config. */
 export function configureApiContext(context: ApiContext | null): void {
-  offscreenContext = context;
+  offscreenContext = context
+    ? {
+        backendOrigin: normalizeBackendOrigin(context.backendOrigin),
+        config: configSchema.parse(context.config),
+      }
+    : null;
 }
 
 export async function getBackendOrigin(): Promise<string> {
@@ -121,6 +126,13 @@ export async function api(
   init: RequestInit = {},
   scope: "capture" | "stream" = "capture",
 ): Promise<unknown> {
+  if (
+    !path.startsWith("/") ||
+    path.includes("..") ||
+    path.includes("\\") ||
+    path.includes("#")
+  )
+    throw new Error("Invalid worker API path");
   const context = await getApiContext();
   const {
     backendOrigin,

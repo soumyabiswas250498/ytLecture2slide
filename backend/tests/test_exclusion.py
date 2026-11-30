@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -117,18 +118,23 @@ def test_exclusion_crud_reevaluation_and_enforcement(exclusion_client: TestClien
     eligible_id, math_id = _seed_videos(client)
 
     # Initially empty
-    resp = client.get("/api/v1/settings/exclusion-keywords")
+    resp = client.get("/api/v1/settings/exclusion-keywords", headers=admin_headers(client))
     assert resp.status_code == 200
     assert resp.json()["keywords"] == []
     assert "Math" in resp.json()["suggested_keywords"]
 
     # Reject empty / duplicate via PUT
-    bad = client.put("/api/v1/settings/exclusion-keywords", json={"keywords": ["Math", "math"]})
+    bad = client.put(
+        "/api/v1/settings/exclusion-keywords",
+        headers=admin_headers(client),
+        json={"keywords": ["Math", "math"]},
+    )
     assert bad.status_code == 422
 
     # Save English + Bengali keywords -> reevaluates existing videos
     put = client.put(
         "/api/v1/settings/exclusion-keywords",
+        headers=admin_headers(client),
         json={"keywords": ["Math", "গণিত"]},
     )
     assert put.status_code == 200
@@ -138,21 +144,25 @@ def test_exclusion_crud_reevaluation_and_enforcement(exclusion_client: TestClien
     assert data["eligible_video_count"] == 1
 
     # Summary & eligibility filter reflect classification
-    summary = client.get("/api/v1/videos/summary").json()
+    summary = client.get("/api/v1/videos/summary", headers=admin_headers(client)).json()
     assert summary["eligible"] == 1
     assert summary["excluded"] == 1
 
-    excluded_list = client.get("/api/v1/videos?eligibility=excluded").json()
+    excluded_list = client.get(
+        "/api/v1/videos?eligibility=excluded", headers=admin_headers(client)
+    ).json()
     assert excluded_list["total"] == 1
     assert excluded_list["items"][0]["id"] == math_id
     assert excluded_list["items"][0]["is_excluded"] is True
     assert excluded_list["items"][0]["excluded_keywords"] == ["Math", "গণিত"]
 
     # Removing keywords restores eligibility
-    clear_resp = client.put("/api/v1/settings/exclusion-keywords", json={"keywords": []})
+    clear_resp = client.put(
+        "/api/v1/settings/exclusion-keywords", headers=admin_headers(client), json={"keywords": []}
+    )
     assert clear_resp.status_code == 200
     assert clear_resp.json()["excluded_video_count"] == 0
     assert clear_resp.json()["eligible_video_count"] == 2
-    vid_after = client.get(f"/api/v1/videos/{math_id}").json()
+    vid_after = client.get(f"/api/v1/videos/{math_id}", headers=admin_headers(client)).json()
     assert vid_after["is_excluded"] is False
     assert vid_after["excluded_keywords"] == []

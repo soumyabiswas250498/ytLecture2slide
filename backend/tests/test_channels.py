@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -117,6 +118,7 @@ def test_channel_crud_and_persistence(monkeypatch: pytest.MonkeyPatch, tmp_path:
     with TestClient(create_app(Settings(_env_file=None))) as client:
         create_res = client.post(
             "/api/v1/channels",
+            headers=admin_headers(client),
             json={
                 "name": "  বাংলা পাঠশালা  ",
                 "channel_url": "https://m.youtube.com/@BanglaPathshala/videos?si=123",
@@ -133,12 +135,13 @@ def test_channel_crud_and_persistence(monkeypatch: pytest.MonkeyPatch, tmp_path:
         assert created["is_active"] is True
         assert created["youtube_channel_id"] is None
 
-        get_res = client.get(f"/api/v1/channels/{created_id}")
+        get_res = client.get(f"/api/v1/channels/{created_id}", headers=admin_headers(client))
         assert get_res.status_code == 200
         assert get_res.json()["name"] == "বাংলা পাঠশালা"
 
         patch_res = client.patch(
             f"/api/v1/channels/{created_id}",
+            headers=admin_headers(client),
             json={
                 "search_keyword": "WBPSC",
                 "sample_video_url": None,
@@ -153,14 +156,17 @@ def test_channel_crud_and_persistence(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
     # Recreate app and confirm SQLite persistence
     with TestClient(create_app(Settings(_env_file=None))) as client:
-        persisted = client.get(f"/api/v1/channels/{created_id}")
+        persisted = client.get(f"/api/v1/channels/{created_id}", headers=admin_headers(client))
         assert persisted.status_code == 200
         assert persisted.json()["name"] == "বাংলা পাঠশালা"
         assert persisted.json()["is_active"] is False
 
-        del_res = client.delete(f"/api/v1/channels/{created_id}")
+        del_res = client.delete(f"/api/v1/channels/{created_id}", headers=admin_headers(client))
         assert del_res.status_code == 204
-        assert client.get(f"/api/v1/channels/{created_id}").status_code == 404
+        assert (
+            client.get(f"/api/v1/channels/{created_id}", headers=admin_headers(client)).status_code
+            == 404
+        )
 
 
 def test_duplicate_prevention_by_url_and_youtube_channel_id(
@@ -168,6 +174,7 @@ def test_duplicate_prevention_by_url_and_youtube_channel_id(
 ) -> None:
     res1 = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Channel One",
             "channel_url": "https://www.youtube.com/@ChannelOne",
@@ -179,6 +186,7 @@ def test_duplicate_prevention_by_url_and_youtube_channel_id(
     # Same URL via mobile host and tracking param
     dup_url = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Channel One Copy",
             "channel_url": "http://m.youtube.com/@channelone/videos?si=abc",
@@ -190,6 +198,7 @@ def test_duplicate_prevention_by_url_and_youtube_channel_id(
     # Different URL but matching UC... channel ID extracted from /channel/UC...
     dup_yt_id = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Channel One By ID",
             "channel_url": "https://www.youtube.com/channel/UC1111111111111111111111",
@@ -201,6 +210,7 @@ def test_duplicate_prevention_by_url_and_youtube_channel_id(
     # Create second channel and attempt updating it to conflict with first
     res2 = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Channel Two",
             "channel_url": "https://www.youtube.com/@ChannelTwo",
@@ -211,6 +221,7 @@ def test_duplicate_prevention_by_url_and_youtube_channel_id(
 
     conflict_patch = migrated_client.patch(
         f"/api/v1/channels/{second_id}",
+        headers=admin_headers(migrated_client),
         json={"channel_url": "https://www.youtube.com/@channelone"},
     )
     assert conflict_patch.status_code == 409
@@ -238,9 +249,18 @@ def test_list_search_filter_and_pagination(migrated_client: TestClient) -> None:
         },
     ]
     for item in channels:
-        assert migrated_client.post("/api/v1/channels", json=item).status_code == 201
+        assert (
+            migrated_client.post(
+                "/api/v1/channels", headers=admin_headers(migrated_client), json=item
+            ).status_code
+            == 201
+        )
 
-    page1 = migrated_client.get("/api/v1/channels", params={"page": 1, "page_size": 2})
+    page1 = migrated_client.get(
+        "/api/v1/channels",
+        headers=admin_headers(migrated_client),
+        params={"page": 1, "page_size": 2},
+    )
     assert page1.status_code == 200
     body1 = page1.json()
     assert body1["total"] == 3
@@ -248,12 +268,18 @@ def test_list_search_filter_and_pagination(migrated_client: TestClient) -> None:
     assert len(body1["items"]) == 2
     assert body1["summary"] == {"total": 3, "active": 2, "inactive": 1}
 
-    page2 = migrated_client.get("/api/v1/channels", params={"page": 2, "page_size": 2})
+    page2 = migrated_client.get(
+        "/api/v1/channels",
+        headers=admin_headers(migrated_client),
+        params={"page": 2, "page_size": 2},
+    )
     assert len(page2.json()["items"]) == 1
 
     # Search by keyword and filter by active status
     ido_active = migrated_client.get(
-        "/api/v1/channels", params={"search": "ido", "is_active": "true"}
+        "/api/v1/channels",
+        headers=admin_headers(migrated_client),
+        params={"search": "ido", "is_active": "true"},
     )
     assert ido_active.status_code == 200
     assert ido_active.json()["total"] == 2
@@ -261,7 +287,9 @@ def test_list_search_filter_and_pagination(migrated_client: TestClient) -> None:
     assert ido_active.json()["summary"] == {"total": 3, "active": 2, "inactive": 1}
 
     # Literal '%' search should match only Beta Math 100%, not everything
-    percent_search = migrated_client.get("/api/v1/channels", params={"search": "100%"})
+    percent_search = migrated_client.get(
+        "/api/v1/channels", headers=admin_headers(migrated_client), params={"search": "100%"}
+    )
     assert percent_search.status_code == 200
     assert percent_search.json()["total"] == 1
     assert percent_search.json()["items"][0]["name"] == "Beta Math 100%"
@@ -270,6 +298,7 @@ def test_list_search_filter_and_pagination(migrated_client: TestClient) -> None:
 def test_csv_import_validation_duplicates_and_bengali(migrated_client: TestClient) -> None:
     seed_res = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Existing Channel",
             "channel_url": "https://www.youtube.com/@existingchannel",
@@ -291,6 +320,7 @@ def test_csv_import_validation_duplicates_and_bengali(migrated_client: TestClien
     )
     res = migrated_client.post(
         "/api/v1/channels/import",
+        headers=admin_headers(migrated_client),
         files={"file": ("channels.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert res.status_code == 200
@@ -306,7 +336,9 @@ def test_csv_import_validation_duplicates_and_bengali(migrated_client: TestClien
     assert report["imported"][1]["is_active"] is False
 
     # Existing record was NOT overwritten
-    existing_after = migrated_client.get(f"/api/v1/channels/{seed_res.json()['id']}").json()
+    existing_after = migrated_client.get(
+        f"/api/v1/channels/{seed_res.json()['id']}", headers=admin_headers(migrated_client)
+    ).json()
     assert existing_after["name"] == "Existing Channel"
     assert existing_after["search_keyword"] == "CUSTOM"
     assert existing_after["is_active"] is False
@@ -324,6 +356,7 @@ def test_csv_legacy_3_column_and_invalid_header(migrated_client: TestClient) -> 
     )
     res = migrated_client.post(
         "/api/v1/channels/import",
+        headers=admin_headers(migrated_client),
         files={"file": ("legacy.csv", legacy_csv.encode("utf-8"), "text/csv")},
     )
     assert res.status_code == 200
@@ -333,6 +366,7 @@ def test_csv_legacy_3_column_and_invalid_header(migrated_client: TestClient) -> 
     bad_header_csv = "name,url\nFoo,https://www.youtube.com/@foo\n"
     bad_res = migrated_client.post(
         "/api/v1/channels/import",
+        headers=admin_headers(migrated_client),
         files={"file": ("bad.csv", bad_header_csv.encode("utf-8"), "text/csv")},
     )
     assert bad_res.status_code == 422
@@ -342,7 +376,7 @@ def test_csv_legacy_3_column_and_invalid_header(migrated_client: TestClient) -> 
 def test_csv_export_template_and_round_trip(
     migrated_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    tpl = migrated_client.get("/api/v1/channels/template")
+    tpl = migrated_client.get("/api/v1/channels/template", headers=admin_headers(migrated_client))
     assert tpl.status_code == 200
     assert "text/csv" in tpl.headers["content-type"]
     assert tpl.text.strip() == "channel_name,channel_url,sample_video_url,search_keyword,is_active"
@@ -350,6 +384,7 @@ def test_csv_export_template_and_round_trip(
     # Seed channels including Bengali name and inactive state
     migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "ইতিহাস ক্লাস",
             "channel_url": "https://www.youtube.com/@itihasclass",
@@ -360,6 +395,7 @@ def test_csv_export_template_and_round_trip(
     )
     migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={
             "name": "Paused Channel",
             "channel_url": "https://www.youtube.com/@pausedchannel",
@@ -368,7 +404,9 @@ def test_csv_export_template_and_round_trip(
         },
     )
 
-    exported = migrated_client.get("/api/v1/channels/export")
+    exported = migrated_client.get(
+        "/api/v1/channels/export", headers=admin_headers(migrated_client)
+    )
     assert exported.status_code == 200
     rows = list(csv.DictReader(io.StringIO(exported.text)))
     assert len(rows) == 2
@@ -379,6 +417,7 @@ def test_csv_export_template_and_round_trip(
     # Re-importing into same DB skips all duplicates
     reimport_same = migrated_client.post(
         "/api/v1/channels/import",
+        headers=admin_headers(migrated_client),
         files={"file": ("export.csv", exported.content, "text/csv")},
     )
     assert reimport_same.status_code == 200
@@ -394,11 +433,12 @@ def test_csv_export_template_and_round_trip(
     with TestClient(create_app(Settings(_env_file=None))) as fresh_client:
         round_trip = fresh_client.post(
             "/api/v1/channels/import",
+            headers=admin_headers(fresh_client),
             files={"file": ("export.csv", exported.content, "text/csv")},
         )
         assert round_trip.status_code == 200
         assert round_trip.json()["imported_count"] == 2
-        listed = fresh_client.get("/api/v1/channels").json()
+        listed = fresh_client.get("/api/v1/channels", headers=admin_headers(fresh_client)).json()
         assert listed["summary"] == {"total": 2, "active": 1, "inactive": 1}
         names = {item["name"] for item in listed["items"]}
         assert names == {"ইতিহাস ক্লাস", "Paused Channel"}
@@ -409,6 +449,7 @@ def test_validation_error_messages_are_meaningful_and_sanitized(
 ) -> None:
     res = migrated_client.post(
         "/api/v1/channels",
+        headers=admin_headers(migrated_client),
         json={"name": "Test", "channel_url": "https://notyoutube.example/secret-token"},
     )
     assert res.status_code == 422

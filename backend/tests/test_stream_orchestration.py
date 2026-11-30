@@ -361,7 +361,7 @@ def test_auth_revocation_and_historical_isolation(stream_client: TestClient) -> 
     assert client.get(f"{API}/jobs").status_code == 401
     assert client.post(f"{API}/workers/w1/claim").status_code == 401
     auth = worker(client)
-    assert client.get(f"{API}/jobs", headers=auth).status_code == 401
+    assert client.get(f"{API}/jobs", headers=auth).status_code == 403
     job = claim(client, auth)
     other = worker(client, "other")
     assert report(client, other, job).status_code == 409

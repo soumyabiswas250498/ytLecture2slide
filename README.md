@@ -4,17 +4,22 @@ A self-hosted workspace for discovering educational lectures, acquiring authoriz
 its Chrome extension, and creating timestamped screenshot PDFs locally. Channels and keywords are
 configurable across examinations. No LLM, OCR or paid AI API is used.
 
-Phase 9.5 integrates the stream pipeline into the dashboard and extension popup. The deployment
+Phase 9.5A protects the dashboard, APIs and artifacts with administrator sessions. The deployment
 URL is **http://127.0.0.1:8080**. See [Phase 9.5 results and manual steps](docs/PHASE9_5_REPORT.md).
 Live Chrome acquisition reliability remains a separate acceptance requirement. Earlier phase
 reports record historical behavior; the workflow below describes the current application.
 
+Video thumbnails load directly from YouTube over HTTPS. The production Content Security Policy
+allows images from `i.ytimg.com` and `img.youtube.com`; other external image hosts remain blocked.
+After changing `frontend/nginx.conf`, rebuild the frontend with
+`docker compose up -d --build --no-deps frontend` and reload the dashboard.
+
 ## Workflow
 
-1. Manage channels in Channels, including UTF-8 CSV import/export. Discover Videos runs manually.
+1. Open `/login` and enter the configured `CAPTURE_ADMIN_TOKEN`. The dashboard uses an
+   HttpOnly, SameSite=Strict cookie; it never persists that secret in browser storage.
+2. Manage channels in Channels, including UTF-8 CSV import/export. Discover Videos runs manually.
    Keywords and exclusions are configurable. Excluded videos stay visible with processing disabled.
-2. Sign in under **Settings → Connected Extensions** using the configured administrator token.
-   The dashboard uses an HttpOnly session cookie; it never persists that secret in localStorage.
 3. Reload the existing unpacked **extension/dist** build in regular Chrome. Preserve the existing
    installation and pairing. Save the backend URL, Connect to Backend and approve in Settings only
    if the installation is not already connected. Compose uses `http://127.0.0.1:8080` for both.
@@ -90,15 +95,49 @@ npm ci
 npm run dev
 ```
 
-Local dashboard: http://localhost:5173, proxied backend: http://127.0.0.1:8000, API schema:
-http://127.0.0.1:8000/docs. Build the extension with `cd extension && npm ci && npm run build`,
+Local dashboard: http://localhost:5173, proxied backend: http://127.0.0.1:8000.
+Swagger, ReDoc and the public API schema are disabled; see the
+[endpoint authorization inventory](docs/ENDPOINT_AUTHORIZATION.md). Build the extension with `cd extension && npm ci && npm run build`,
 then reload `extension/dist` from `chrome://extensions`. No browser operation is required to build.
 The allowed backend origin is configured at extension build time with `CAPTURE_BACKEND_ORIGIN`
 (and `CAPTURE_DASHBOARD_ORIGIN` if different). HTTPS and loopback HTTP are supported.
 
 Set `CAPTURE_ENABLED=true` and a private random `CAPTURE_ADMIN_TOKEN` of at least 32 characters
 in the backend environment. Installation pairing tokens remain separate from administrator login.
-Backend restart expires dashboard sessions; sign in again. Existing extension pairing is durable.
+Sessions persist across backend restarts, default to seven days, and expire on logout or
+administrator-secret change. Existing extension pairing stays independent and durable.
+
+## Authentication and trusted LAN deployment
+
+Every workspace API and media endpoint requires authentication, including historical Canvas APIs.
+CLI tools retain administrator Bearer authentication; installation Bearers have worker-only access.
+Login works even when capture processing is disabled. Production requires `CAPTURE_ADMIN_TOKEN`.
+Cookie mutations require `X-CSRF-Protection: 1` and an accepted origin; the frontend supplies both.
+
+`CAPTURE_ADMIN_SESSION_TTL_SECONDS` defaults to `604800`. Set `TRUSTED_HOSTS` to exact server
+hostnames/IPs without ports. Compose publishes only Nginx, defaults to loopback, leaves FastAPI
+unpublished and uses the existing private Docker network. Keep `CORS_ORIGINS=[]` for same-origin
+Compose access. Local development retains explicitly configured Vite origins.
+
+For trusted LAN HTTP, explicitly set `AUTH_ALLOW_LAN_HTTP=true`, add the private server IP to
+`TRUSTED_HOSTS`, and set `FRONTEND_BIND_ADDRESS` to that LAN interface. **Plain HTTP does not
+protect the administrator secret, session cookie or installation credentials against LAN traffic
+interception.** Do not expose this deployment through public forwarding or tunnels.
+For a LAN HTTP extension build, set `CAPTURE_ALLOW_LAN_HTTP=true` and
+`CAPTURE_BACKEND_ORIGIN=http://<private-IPv4>:<port>` when running `npm run build`; only private
+IPv4 ranges are permitted with this opt-in. Reload the existing unpacked extension, preserving
+its storage and pairing. Saving a backend URL requests permission for that exact host; backend
+requests use the configured origin and port, omit cookies and reject redirects.
+
+HTTPS can terminate at the frontend Nginx: mount a trusted certificate and key read-only, add
+`listen 8443 ssl`, `ssl_certificate` and `ssl_certificate_key` to its server configuration, and
+replace the published mapping with the frontend TLS listener. Retain internal HTTP 8080 for
+container health checks. Keep `AUTH_ALLOW_LAN_HTTP=false`, configure the hostname in
+`TRUSTED_HOSTS`, and build/configure the extension for the HTTPS origin. The proxy supplies the
+scheme; FastAPI trusts forwarding headers only because its Docker service has no published port.
+HTTPS requests receive Secure cookies. Certificate provisioning and browser trust are manual.
+
+See [security report and manual checks](docs/PHASE9_5A_SECURITY_REPORT.md).
 
 ## Configuration and capacity
 

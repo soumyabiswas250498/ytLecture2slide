@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from alembic import command
 from alembic.config import Config
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -928,7 +929,9 @@ class TestDiscoveryServiceLock:
 
 class TestVideoApiEndpoints:
     def test_get_video_summary(self, migrated_discovery_client: TestClient) -> None:
-        response = migrated_discovery_client.get("/api/v1/videos/summary")
+        response = migrated_discovery_client.get(
+            "/api/v1/videos/summary", headers=admin_headers(migrated_discovery_client)
+        )
         assert response.status_code == 200
         data = response.json()
         assert "total" in data
@@ -936,7 +939,9 @@ class TestVideoApiEndpoints:
         assert "today" in data
 
     def test_list_videos_empty(self, migrated_discovery_client: TestClient) -> None:
-        response = migrated_discovery_client.get("/api/v1/videos")
+        response = migrated_discovery_client.get(
+            "/api/v1/videos", headers=admin_headers(migrated_discovery_client)
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["items"] == []
@@ -944,12 +949,15 @@ class TestVideoApiEndpoints:
 
     def test_list_videos_pagination_params(self, migrated_discovery_client: TestClient) -> None:
         response = migrated_discovery_client.get(
-            "/api/v1/videos?page=1&page_size=5&sort_by=published_at&sort_order=asc"
+            "/api/v1/videos?page=1&page_size=5&sort_by=published_at&sort_order=asc",
+            headers=admin_headers(migrated_discovery_client),
         )
         assert response.status_code == 200
 
     def test_get_video_not_found(self, migrated_discovery_client: TestClient) -> None:
-        response = migrated_discovery_client.get("/api/v1/videos/99999")
+        response = migrated_discovery_client.get(
+            "/api/v1/videos/99999", headers=admin_headers(migrated_discovery_client)
+        )
         assert response.status_code == 404
 
     def test_discovery_run_requires_api_key(
@@ -963,7 +971,7 @@ class TestVideoApiEndpoints:
         command.upgrade(alembic_cfg, "head")
         settings = Settings(_env_file=None)
         with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-            response = client.post("/api/v1/discovery/run")
+            response = client.post("/api/v1/discovery/run", headers=admin_headers(client))
             assert response.status_code == 422  # configuration_error
 
     def test_discovery_run_mocked(self, migrated_discovery_client: TestClient) -> None:
@@ -972,7 +980,9 @@ class TestVideoApiEndpoints:
             from app.domain.videos import DiscoveryRunSummary
 
             mock_discover.return_value = DiscoveryRunSummary(channels_checked=0)
-            response = migrated_discovery_client.post("/api/v1/discovery/run")
+            response = migrated_discovery_client.post(
+                "/api/v1/discovery/run", headers=admin_headers(migrated_discovery_client)
+            )
         assert response.status_code == 200
         data = response.json()
         assert "new_videos_added" in data
@@ -983,15 +993,21 @@ class TestVideoApiEndpoints:
             from app.domain.videos import DiscoveryRunSummary
 
             mock_discover.return_value = DiscoveryRunSummary(channels_checked=1)
-            response = migrated_discovery_client.post("/api/v1/discovery/channel/1")
+            response = migrated_discovery_client.post(
+                "/api/v1/discovery/channel/1", headers=admin_headers(migrated_discovery_client)
+            )
         assert response.status_code == 200
 
     def test_list_videos_invalid_sort_rejected(self, migrated_discovery_client: TestClient) -> None:
-        response = migrated_discovery_client.get("/api/v1/videos?sort_by=INVALID")
+        response = migrated_discovery_client.get(
+            "/api/v1/videos?sort_by=INVALID", headers=admin_headers(migrated_discovery_client)
+        )
         assert response.status_code == 422
 
     def test_list_videos_channel_filter(self, migrated_discovery_client: TestClient) -> None:
-        response = migrated_discovery_client.get("/api/v1/videos?channel_id=1")
+        response = migrated_discovery_client.get(
+            "/api/v1/videos?channel_id=1", headers=admin_headers(migrated_discovery_client)
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["items"] == []
@@ -1110,15 +1126,30 @@ def test_shared_discovery_client_counts_per_run_and_closes(migrated_settings: Se
     with TestClient(application) as client:
         yt = application.state.youtube_client
         with patch.object(yt, "close", wraps=yt.close) as close:
-            assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 0
+            assert (
+                client.post("/api/v1/discovery/run", headers=admin_headers(client)).json()[
+                    "api_requests_made"
+                ]
+                == 0
+            )
             assert application.state.youtube_client is yt
             _create_channel(migrated_settings, youtube_channel_id="UCtest00000000000000000001")
             import httpx
 
             response = httpx.Response(200, json={"items": []})
             with patch.object(yt._client, "get", return_value=response):
-                assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 1
-                assert client.post("/api/v1/discovery/run").json()["api_requests_made"] == 1
+                assert (
+                    client.post("/api/v1/discovery/run", headers=admin_headers(client)).json()[
+                        "api_requests_made"
+                    ]
+                    == 1
+                )
+                assert (
+                    client.post("/api/v1/discovery/run", headers=admin_headers(client)).json()[
+                        "api_requests_made"
+                    ]
+                    == 1
+                )
                 assert yt.search_quota_used == 2
             assert not close.called
     assert yt._client.is_closed

@@ -18,8 +18,8 @@ function renderSection(initialEntry = "/settings") {
 }
 
 describe("ConnectedExtensionsSection", () => {
-  it("authenticates admin, approves pending request, and revokes connected extension", async () => {
-    let authenticated = false;
+  it("uses existing session, approves pending request, and revokes connected extension", async () => {
+    let authenticated = true;
     let pending = [
       {
         request_id: "req-1234",
@@ -101,12 +101,9 @@ describe("ConnectedExtensionsSection", () => {
 
     renderSection("/settings?pairing_request=req-1234");
 
-    await screen.findByLabelText("Administrator Token");
-    fireEvent.change(screen.getByLabelText("Administrator Token"), {
-      target: { value: "admin-secret-token" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
-
+    expect(
+      screen.queryByLabelText("Administrator Token"),
+    ).not.toBeInTheDocument();
     await screen.findByText("Chrome Desktop");
     expect(screen.getByText(/Active workers: 2/)).toBeInTheDocument();
 

@@ -95,7 +95,7 @@ def test_unauthorized_management_requests_rejected(sec_client: TestClient) -> No
     for auth_headers in [{}, worker_auth, {"Authorization": "Bearer wrong-token"}]:
         for method, path, body in management_calls:
             resp = client.request(method, path, json=body, headers=auth_headers)
-            assert resp.status_code == 401, (
+            assert resp.status_code == (403 if auth_headers == worker_auth else 401), (
                 f"{method} {path} with {auth_headers} returned {resp.status_code}"
             )
 
@@ -133,14 +133,14 @@ def test_csrf_origin_and_production_https_enforcement(sec_client: TestClient) ->
             capture_admin_token=SecretStr(ADMIN_TOKEN),
         )
 
-    # Production runtime rejects non-loopback HTTP administrative requests
+    # The host allowlist rejects untrusted hosts before administrative access.
     client.app.state.settings.app_env = "production"  # type: ignore[attr-defined]
     assert (
         client.get(
             f"{API}/jobs",
             headers={**ADMIN_AUTH, "Host": "remote.example.com"},
         ).status_code
-        == 403
+        == 400
     )
 
 

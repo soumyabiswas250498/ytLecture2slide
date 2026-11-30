@@ -1,4 +1,7 @@
 import { defineConfig } from "vite";
+import { isPrivateLanHost } from "./src/contracts";
+
+const allowLanHttp = process.env.CAPTURE_ALLOW_LAN_HTTP === "true";
 
 const backendOrigin = new URL(
   process.env.CAPTURE_BACKEND_ORIGIN ?? "http://127.0.0.1:8080",
@@ -16,7 +19,8 @@ for (const origin of [backendOrigin, dashboardOrigin]) {
     !(
       origin.protocol === "https:" ||
       (origin.protocol === "http:" &&
-        ["localhost", "127.0.0.1"].includes(origin.hostname))
+        (["localhost", "127.0.0.1"].includes(origin.hostname) ||
+          (allowLanHttp && isPrivateLanHost(origin.hostname))))
     )
   ) {
     throw new Error(
@@ -50,12 +54,18 @@ export default defineConfig({
                 "alarms",
               ],
               host_permissions: [
-                "http://127.0.0.1/*",
-                "http://localhost/*",
-                "https://www.youtube.com/*",
-                "https://*.googlevideo.com/*",
+                ...new Set([
+                  `${backendOrigin.protocol}//${backendOrigin.hostname}/*`,
+                  "http://127.0.0.1/*",
+                  "http://localhost/*",
+                  "https://www.youtube.com/*",
+                  "https://*.googlevideo.com/*",
+                ]),
               ],
-              optional_host_permissions: ["https://*/*"],
+              optional_host_permissions: [
+                "https://*/*",
+                ...(allowLanHttp ? ["http://*/*"] : []),
+              ],
               declarative_net_request: {
                 rule_resources: [
                   {
@@ -76,8 +86,7 @@ export default defineConfig({
               ],
               action: { default_popup: "popup.html" },
               content_security_policy: {
-                extension_pages:
-                  "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*",
+                extension_pages: `script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ${backendOrigin.origin} https://*`,
               },
             },
             null,
@@ -88,6 +97,7 @@ export default defineConfig({
     },
   ],
   define: {
+    __ALLOW_LAN_HTTP__: JSON.stringify(allowLanHttp),
     __BACKEND_ORIGIN__: JSON.stringify(backendOrigin.origin),
     __DASHBOARD_ORIGIN__: JSON.stringify(dashboardOrigin.origin),
   },

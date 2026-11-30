@@ -6,7 +6,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
-from app.api.capture import Admin, Service
+from app.api.capture import Service
+from app.core.security import Admin
 from app.domain.capture_dashboard import (
     CaptureDashboardSettings,
     CaptureDashboardStats,
