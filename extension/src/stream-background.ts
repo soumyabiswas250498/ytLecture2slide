@@ -1,3 +1,9 @@
+import { TransportRegistry } from "./stream/transport-registry";
+import {
+  safeNetworkError,
+  transportRegistrationSchema,
+  transportLookupSchema,
+} from "./stream/transport-contracts";
 import { getWorkerPreference, saveWorkerPreference } from "./worker-preference";
 import {
   configureTrace,
@@ -25,6 +31,7 @@ import {
   unobserve,
 } from "./stream/observation";
 
+const transportRegistry = new TransportRegistry();
 const traceStore = new TraceStore(chrome.storage.local);
 configureTrace("background", (entry) => traceStore.append(entry));
 trace("background.started", {
@@ -96,6 +103,40 @@ async function handle(
     })
     .parse(raw);
   if (sender.id !== chrome.runtime.id) throw new Error("Untrusted message");
+  if (
+    ["transportRegister", "transportLookup", "transportFinish"].includes(
+      input.action,
+    )
+  ) {
+    if (sender.url !== chrome.runtime.getURL("offscreen.html"))
+      throw new Error("Untrusted transport source");
+    if (input.action === "transportFinish") {
+      transportRegistry.finish(
+        transportLookupSchema.parse(input.data).assignment,
+      );
+      return null;
+    }
+    if (input.action === "transportLookup")
+      return transportRegistry.lookup(
+        transportLookupSchema.parse(input.data).assignment,
+      );
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    });
+    const context = contexts.find(
+      (c) => c.documentUrl === chrome.runtime.getURL("offscreen.html"),
+    );
+    if (
+      !context?.documentId ||
+      (sender.documentId && sender.documentId !== context.documentId)
+    )
+      throw new Error("Unverified offscreen document");
+    transportRegistry.register(
+      transportRegistrationSchema.parse(input.data),
+      context.documentId,
+    );
+    return null;
+  }
   if (input.action === "trace") {
     if (
       ![
@@ -197,6 +238,7 @@ async function handle(
     return connectToDashboard();
   }
   if (input.action === "clearConnection") {
+    transportRegistry.clear();
     clearPairing();
     await chrome.storage.local.set({ acquisitionEnabled: false });
     await creating;
@@ -257,7 +299,15 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     ].includes(String(raw.action));
   const action = "action" in raw ? String(raw.action) : "unknown";
   // Reading/writing the trace itself is excluded to prevent recursive logging.
-  const logging = !["trace", "getLogs", "clearLogs", "status"].includes(action);
+  const logging = ![
+    "trace",
+    "getLogs",
+    "clearLogs",
+    "status",
+    "transportRegister",
+    "transportLookup",
+    "transportFinish",
+  ].includes(action);
   const requestId = crypto.randomUUID();
   const started = Date.now();
   if (logging)
@@ -291,14 +341,15 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
 });
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
+    transportRegistry.observe(details);
     if (details.type === "sub_frame") {
       void observationChange(() => observeNavigation(details)).catch(() =>
         console.error("Frame observation failed"),
       );
     } else {
-      void observations
-        .then(() => captureSession(details))
-        .catch(() => console.error("Session observation failed"));
+      void observationChange(() => captureSession(details)).catch(() =>
+        console.error("Session observation failed"),
+      );
     }
     return undefined;
   },
@@ -316,23 +367,30 @@ const observedUrls = {
     "https://*.googlevideo.com/videoplayback*",
   ],
 };
-chrome.webRequest.onCompleted.addListener(
-  (details) =>
-    trace("network.completed", {
-      ...requestMetadata(details),
-      status: details.statusCode,
-      fromCache: details.fromCache,
-    }),
-  observedUrls,
-);
-chrome.webRequest.onErrorOccurred.addListener(
-  (details) =>
-    trace("network.failed", {
-      ...requestMetadata(details),
-      networkError: details.error,
-    }),
-  observedUrls,
-);
+chrome.webRequest.onCompleted.addListener((details) => {
+  const transport = transportRegistry.complete(
+    details.requestId,
+    details.statusCode,
+  );
+  trace("network.completed", {
+    ...requestMetadata(details),
+    status: details.statusCode,
+    fromCache: details.fromCache,
+    transport,
+  });
+}, observedUrls);
+chrome.webRequest.onErrorOccurred.addListener((details) => {
+  const transport = transportRegistry.complete(
+    details.requestId,
+    null,
+    details.error,
+  );
+  trace("network.failed", {
+    ...requestMetadata(details),
+    networkError: safeNetworkError(details.error),
+    transport,
+  });
+}, observedUrls);
 chrome.alarms.onAlarm.addListener(() => {
   trace("background.alarm");
   void recoverPairing()

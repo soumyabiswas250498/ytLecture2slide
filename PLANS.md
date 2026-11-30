@@ -1,5 +1,34 @@
 # Development plan — ytLecture2slide
 
+## Approved follow-up — immediate requests and POC session/error alignment (2026-11-30)
+
+Implemented immediate native fetch with asynchronous background tracking, latest valid session
+capture until metadata is ready, and safe SABR names/codes in diagnostics and worker explanations.
+Kept 480p/360p-only selection, strict integrity checks and existing backend control. Session
+updates share resolver lifecycle serialization; cancellation/timeout cleans up pending metadata.
+Current validation and remaining manual acceptance: [alignment report](docs/POC_ALIGNMENT_REPORT.md).
+No deployment or new phase authorized.
+
+## Historical follow-up — restore POC segment recovery (2026-11-30)
+
+Implemented two bounded SDK segment retries and composed SDK/acquisition cancellation, retaining
+backend whole-download control and all completeness checks. Clear stale current errors on
+automatic retry. Real-SDK synthetic UMP coverage and all 265 extension tests pass, together with
+lint, formatting, type checking and production build. Live ordinary-Chrome download/upload/PDF
+acceptance remains user-operated.
+See [implementation report](docs/POC_RECOVERY_REPORT.md). This supersedes earlier zero-SDK-retry
+rules; no backend deployment, persistent browser changes or Phase 9.6 work.
+
+## Historical follow-up — QUIC download diagnostics (2026-11-30)
+
+Implemented per-attempt browser/media request correlation, bounded safe error diagnostics,
+HTTP-200 body-read failure evidence, aggregate progress logging and clearer popup errors.
+Existing backend retry policy, acquisition strategy, pairing and public APIs remain unchanged.
+Rebuilt extension; actual verification and manual QUIC-disabled comparison are in
+[the follow-up report](docs/QUIC_DOWNLOAD_REPORT.md). Live transport mitigation remains pending
+user-operated Chrome testing. No backend deployment, permanent browser changes, Phase 9.6,
+commit, push or merge.
+
 ## Current phase — 9.5 (2026-11-30)
 
 Dashboard/extension stream integration is implemented: stream queue/controls and full lifecycle

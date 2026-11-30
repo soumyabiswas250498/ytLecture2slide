@@ -90,6 +90,18 @@ it("prefers 480p, falls back to 360p, excludes DRM and distinguishes estimates",
     ])?.exactBytes,
   ).toBeNull();
 });
+
+it("keeps the approved 480p/360p-only policy instead of POC lower-resolution fallback", () => {
+  expect(
+    selectVideoOnlyFormat(
+      [144, 240, 720].map((height) => ({
+        itag: height,
+        height,
+        mimeType: 'video/mp4; codecs="avc1"',
+      })),
+    ),
+  ).toBeNull();
+});
 it("formats all displayed time durations in HH:MM:SS", () => {
   expect(formatTime(3661.5)).toBe("01:01:01");
   expect(formatTime(null)).toBe("--:--:--");

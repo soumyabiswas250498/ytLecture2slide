@@ -307,6 +307,7 @@ it("sanitizes upstream failures and lets backend decide retries", async () => {
   ).toBe("download_network_error");
   expect(JSON.stringify(controller.snapshot())).not.toContain("secret");
   expect(acquire).toHaveBeenCalledTimes(1);
+  expect(reports.filter((r) => r.body.result === "failure")).toHaveLength(1);
 });
 
 it("keeps backend intervention status and job identity visible after releasing execution", async () => {
@@ -333,6 +334,61 @@ it("does not display a previous backend failure as a current preparing error", a
   jobs.set("worker-1", current);
   await controller.tick(1);
   expect(controller.snapshot().workers[0].error).toBeNull();
+});
+
+it("clears the visible acquisition error on automatic retry and preserves history", async () => {
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  acquire.mockRejectedValueOnce(new Error("download_network_error"));
+  await controller.tick(1);
+  await controller.tick(1);
+  expect(controller.snapshot().workers[0].error).toContain(
+    "Acquisition failed",
+  );
+  current.status = "preparing";
+  acquire.mockImplementationOnce(
+    (_key, _video, signal, report) =>
+      new Promise((_resolve, reject) => {
+        report(progress);
+        signal.addEventListener("abort", () => reject(new Error("cancelled")), {
+          once: true,
+        });
+      }),
+  );
+  await controller.tick(1);
+  expect(acquire).toHaveBeenCalledTimes(2);
+  expect(controller.snapshot().workers[0].error).toBeNull();
+  expect(controller.snapshot().logs.join(" ")).toContain("Acquisition failed");
+  await controller.close();
+});
+
+it("lease expiry cancels SDK recovery and reports only one whole-download failure", async () => {
+  vi.useFakeTimers();
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  acquire.mockImplementationOnce(
+    (_key, _video, signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("cancelled")), {
+          once: true,
+        });
+      }),
+  );
+  try {
+    await controller.tick(1);
+    const signal = acquire.mock.calls[0][2];
+    current.status = "downloading";
+    await vi.advanceTimersByTimeAsync(101_000);
+    expect(signal.aborted).toBe(true);
+    await controller.tick(1);
+    await controller.tick(1);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(reports.filter((r) => r.body.result === "failure")).toHaveLength(1);
+    expect(retention.bytes).toBe(0);
+    await controller.close();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("uploads four original Blobs and releases memory only after durable receipt", async () => {

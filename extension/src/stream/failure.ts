@@ -1,4 +1,5 @@
-/** Diagnostics contain fixed labels only, never upstream messages or credentials. */
+import type { AcquisitionDiagnostic } from "./transport-contracts";
+/** Diagnostics contain safe labels and protocol identifiers, never raw messages or credentials. */
 export type AcquisitionPhase =
   | "initialization"
   | "session_registration"
@@ -39,6 +40,7 @@ export class AcquisitionFailure extends Error {
   constructor(
     error: unknown,
     readonly phase: AcquisitionPhase,
+    readonly diagnostic?: AcquisitionDiagnostic,
   ) {
     const message = error instanceof Error ? error.message : "";
     const reason = reasons.has(message) ? message : "download_network_error";
@@ -51,8 +53,22 @@ export class AcquisitionFailure extends Error {
 export function acquisitionFailure(
   error: unknown,
   phase: AcquisitionPhase,
+  diagnostic?: AcquisitionDiagnostic,
 ): AcquisitionFailure {
   return error instanceof AcquisitionFailure
     ? error
-    : new AcquisitionFailure(error, phase);
+    : new AcquisitionFailure(error, phase, diagnostic);
+}
+
+export function failureExplanation(failure: AcquisitionFailure): string {
+  if (failure.reason !== "download_network_error") return "";
+  const detail = failure.diagnostic;
+  const explanation =
+    detail?.category === "sabr_protocol_error" ||
+    detail?.category === "invalid_protocol_response" ||
+    detail?.category === "unexpected_content_type"
+      ? "Video stream processing failed; see diagnostic logs."
+      : "Video download interrupted; backend controls bounded retries.";
+  const sabr = detail?.sabrError;
+  return `${explanation}${sabr ? ` SABR: ${sabr.type} (code ${sabr.code}).` : ""}${detail?.networkError ? ` Browser diagnostic: ${detail.networkError}.` : ""}`;
 }

@@ -1,5 +1,37 @@
 # Architecture — ytLecture2slide
 
+## QUIC diagnostics follow-up
+
+The existing offscreen fetch adapter registers media request descriptors through a validated,
+trusted runtime bridge without awaiting acknowledgment; native fetch starts immediately.
+Background TransportRegistry binds Chrome request IDs only to an exact URL/method and verified
+offscreen document. Personal
+Chrome tabs, other documents and ambiguous requests remain unassociated. Descriptors are in-memory,
+limited to 64 entries with 120-second expiry. Up to 64 early offscreen request identities
+are buffered with a 5-second expiry for events preceding registration; they contain only
+URL/method/document/frame/request identifiers and safe terminal status, never request bodies.
+Late matching requires the same exact URL/method and verified document, with ambiguous matches
+left unknown. Up to 64 finished-assignment identifiers expire after 120 seconds to reject late
+registration after cleanup. Terminal matched network events discard their URL, and
+acquisition cleanup/Clear Connection removes entries. Service-worker loss may remove diagnostics
+without changing acquisition or backend authority. Diagnostic RPC waits are capped at 500 ms
+and are not awaited on the video request path. Failure lookup accepts only the current request
+identifier, so a recovered earlier transport failure cannot describe a later SABR failure.
+
+Acquisition catches response-body errors separately from the earlier HTTP-header response. It
+records a fixed SDK/application category, reading/validation boundary, received bytes, latest
+request status, available opaque Chrome error description and bounded SABR error type/code.
+Only the strict SDK error shape is parsed; arbitrary messages and sensitive text remain omitted.
+It waits at most 250 ms for a late Chrome terminal event before using unknown evidence.
+Signed URLs, arbitrary exception messages,
+credentials and media bytes never enter exported results. Browser error descriptions do not control
+retry policy. HTTP APIs, failure reason strings, job records and retry budgets remain unchanged.
+
+Chunk/reservation activity is aggregated before runtime transport/storage: at most one periodic
+sample per second per attempt plus final counters. Existing trace-store limits remain. Manual
+`--disable-quic` testing is an external browser comparison, not an extension transport override.
+See [verification and limitations](docs/QUIC_DOWNLOAD_REPORT.md).
+
 ## Current integration — Phase 9.5
 
 The modular monolith and approved stack remain. The primary dashboard uses the existing stream
@@ -325,6 +357,19 @@ No extension retry scheduler or weak currentTime-only fallback was introduced. F
 startup and missing-marker/non-normal-window grouping remain unaccepted; see
 `docs/MANUAL_TESTING_BUGFIX_REPORT.md`. Workers are stopped at this checkpoint.
 
+## Current bounded segment recovery
+
+The POC comparison identified a recovery regression: the integration disabled the SDK
+segment retries that the POC bounded at two. Acquisition now restores that limit using
+googlevideo 4.1.1 bookkeeping and exponential backoff (500 ms, then 1,000 ms). This is
+recovery inside an active stream, not an independent job scheduler. Backend whole-download
+budgets, leases/generations, commands and backoff remain authoritative. Existing 12-second
+first-byte and 25-second media-stall watchdogs cap recovery, including server-directed waits.
+The fetch adapter composes SDK/request and acquisition abort signals and refuses to issue a
+request after cancellation. EOF/exact-byte/container/native-metadata checks remain mandatory;
+98% partial success remains forbidden. Fresh acquisition clears the current worker error
+without removing diagnostic history. See [comparison and evidence](docs/POC_RECOVERY_REPORT.md).
+
 ## Phase 9.2 acquisition boundary
 
 `extension/src/stream` adapts the existing standalone POC SABR engine. The service worker owns
@@ -344,7 +389,11 @@ The user-requested tested path supersedes earlier experimental document/nonce ga
 worker resolves through the original POC hidden iframe and service-worker SABR observer at a time;
 resolved streams run concurrently under backend capacity. A persisted single pending resolution,
 frame-zero/native-tab exclusion and cancellation cleanup isolate sessions. The original POC framing
-rule/mute helper are reused. There is no independent job or retry scheduler. Phase 9.2 completeness,
+rule/mute helper are reused. Capture, navigation, registration and cleanup now share the
+observation queue. Valid session captures keep replacing pending data until watch metadata is
+ready, matching the POC; invalid, unrelated and post-cleanup messages do not replace it.
+Cancellation/timeout races the entire session-and-metadata wait, so an already-captured token
+does not delay iframe cleanup. There is no independent job or retry scheduler. Phase 9.2 completeness,
 retention and backend authority remain required adaptations.
 
 A shared structured trace has injected sinks: runtime transport in offscreen/popup, serialized

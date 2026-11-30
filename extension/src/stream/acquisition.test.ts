@@ -55,7 +55,7 @@ function stream(bytes: number, close = true) {
     },
   });
 }
-it("requires exact bytes and EOF, reports final progress and disables library retries", async () => {
+it("requires exact bytes and EOF, reports final progress and enables bounded segment recovery", async () => {
   mocks.start.mockResolvedValue({ videoStream: stream(100) });
   const progress = vi.fn();
   const result = await createAcquirer(retention)(
@@ -67,7 +67,7 @@ it("requires exact bytes and EOF, reports final progress and disables library re
   expect(result.blob.size).toBe(100);
   expect(retention.bytes).toBe(100);
   expect(mocks.start).toHaveBeenCalledWith(
-    expect.objectContaining({ maxRetries: 0, enabledTrackTypes: 2 }),
+    expect.objectContaining({ maxRetries: 2, enabledTrackTypes: 2 }),
   );
   expect(result.progress.download).toMatchObject({
     bytes: 100,
@@ -153,3 +153,212 @@ it("cancellation aborts the library and cleans partial bytes", async () => {
   await assertion;
   expect(retention.bytes).toBe(0);
 });
+
+it("captures a response-body failure after HTTP 200, releases partial bytes and keeps backend retry authority", async () => {
+  const { configureTrace } = await import("./trace");
+  const events: import("./trace").TraceEntry[] = [];
+  configureTrace("offscreen", (entry) => events.push(entry));
+  const bridge: import("./transport-client").TransportBridge = {
+    register: vi.fn(async () => undefined),
+    lookup: vi.fn(async () => ({
+      requestId: vi.mocked(bridge.register).mock.calls.at(-1)![0].requestId,
+      status: null,
+      networkError: "net::ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS",
+    })),
+    finish: vi.fn(async () => undefined),
+  };
+  let reads = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (reads++ === 0) controller.enqueue(new Uint8Array(40));
+      else controller.error(new TypeError("Failed to fetch"));
+    },
+  });
+  const fetchMock = vi.fn(async () => new Response(body, { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  mocks.start.mockImplementation(async () => {
+    const options = mocks.options.mock.calls[0][0] as { fetch: typeof fetch };
+    const response = await options.fetch(
+      "https://r.googlevideo.com/videoplayback?sig=private-signature",
+      { method: "POST" },
+    );
+    return { videoStream: response.body };
+  });
+  try {
+    await expect(
+      createAcquirer(retention, bridge)(
+        "job:generation-1",
+        "stream00001",
+        new AbortController().signal,
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({
+      reason: "download_network_error",
+      diagnostic: {
+        boundary: "reading_stream",
+        receivedBytes: 40,
+        latestHttpStatus: 200,
+        networkError: "net::ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS",
+      },
+    });
+    expect(retention.bytes).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bridge.finish).toHaveBeenCalledWith("job:generation-1");
+    expect(mocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({ maxRetries: 2 }),
+    );
+    expect(
+      events.find((e) => e.event === "download.failed")?.data,
+    ).toMatchObject({ diagnostic: { latestHttpStatus: 200 } });
+    expect(
+      events.filter((e) => e.event === "download.progress").at(-1)?.data,
+    ).toMatchObject({ receivedBytes: 40, terminal: true });
+    expect(JSON.stringify(events)).not.toContain("private-signature");
+    expect(mocks.container).not.toHaveBeenCalled();
+    expect(mocks.metadata).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("registers the actual method when the library supplies a Request object", async () => {
+  const bridge: import("./transport-client").TransportBridge = {
+    register: vi.fn(async () => undefined),
+    lookup: vi.fn(async () => null),
+    finish: vi.fn(async () => undefined),
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(new Uint8Array(100))),
+  );
+  mocks.start.mockImplementation(async () => {
+    const options = mocks.options.mock.calls[0][0] as { fetch: typeof fetch };
+    const response = await options.fetch(
+      new Request("https://r.googlevideo.com/videoplayback", {
+        method: "POST",
+      }),
+    );
+    return { videoStream: response.body };
+  });
+  try {
+    const result = await createAcquirer(retention, bridge)(
+      "job:1",
+      "stream00001",
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(result.blob.size).toBe(100);
+    expect(bridge.register).toHaveBeenCalledWith(
+      expect.objectContaining({ assignment: "job:1", method: "POST" }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["init", "request"] as const)(
+  "preserves the SDK abort signal supplied through %s",
+  async (source) => {
+    const sdk = new AbortController();
+    const owner = new AbortController();
+    const bridge: import("./transport-client").TransportBridge = {
+      register: async () => undefined,
+      lookup: async () => null,
+      finish: async () => undefined,
+    };
+    let actualSignal: AbortSignal | null | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input, init?: RequestInit) => {
+        actualSignal = init?.signal;
+        return new Response(new Uint8Array(100));
+      }),
+    );
+    mocks.start.mockImplementation(async () => {
+      const options = mocks.options.mock.calls[0][0] as { fetch: typeof fetch };
+      const url = "https://r.googlevideo.com/videoplayback";
+      const response = await options.fetch(
+        source === "request" ? new Request(url, { signal: sdk.signal }) : url,
+        source === "init" ? { signal: sdk.signal } : undefined,
+      );
+      expect(actualSignal?.aborted).toBe(false);
+      sdk.abort();
+      expect(actualSignal?.aborted).toBe(true);
+      expect(owner.signal.aborted).toBe(false);
+      return { videoStream: response.body };
+    });
+    try {
+      await createAcquirer(retention, bridge)(
+        "key",
+        "stream00001",
+        owner.signal,
+        vi.fn(),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("does not issue a fetch if cancellation arrives during diagnostic registration", async () => {
+  const owner = new AbortController();
+  const bridge: import("./transport-client").TransportBridge = {
+    register: async () => owner.abort(),
+    lookup: async () => null,
+    finish: async () => undefined,
+  };
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  mocks.start.mockImplementation(async () => {
+    const options = mocks.options.mock.calls[0][0] as { fetch: typeof fetch };
+    await options.fetch("https://r.googlevideo.com/videoplayback");
+  });
+  try {
+    await expect(
+      createAcquirer(retention, bridge)(
+        "key",
+        "stream00001",
+        owner.signal,
+        vi.fn(),
+      ),
+    ).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(retention.bytes).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["pending", "rejected"] as const)(
+  "starts fetch immediately when background registration is %s",
+  async (state) => {
+    const bridge: import("./transport-client").TransportBridge = {
+      register: vi.fn(() =>
+        state === "pending"
+          ? new Promise<void>(() => undefined)
+          : Promise.reject(new Error("Worker unavailable")),
+      ),
+      lookup: async () => null,
+      finish: async () => undefined,
+    };
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array(100)));
+    vi.stubGlobal("fetch", fetchMock);
+    mocks.start.mockImplementation(async () => {
+      const options = mocks.options.mock.calls[0][0] as { fetch: typeof fetch };
+      const pending = options.fetch("https://r.googlevideo.com/videoplayback");
+      // This assertion runs before any registration promise can settle.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      return { videoStream: (await pending).body };
+    });
+    try {
+      const result = await createAcquirer(retention, bridge)(
+        "key",
+        "stream00001",
+        new AbortController().signal,
+        vi.fn(),
+      );
+      expect(result.blob.size).toBe(100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

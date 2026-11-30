@@ -1,3 +1,11 @@
+import {
+  AcquisitionDiagnostics,
+  runtimeTransport,
+  type TransportBridge,
+} from "./transport-client";
+import { DownloadTrace } from "./download-trace";
+import { acquisitionFailure } from "./failure";
+import type { AcquisitionDiagnostic } from "./transport-contracts";
 import { trace } from "./trace";
 // SABR acquisition adapted from stream-download-poc. See LICENSE / NOTICE.
 import { SabrStream } from "googlevideo/sabr-stream";
@@ -14,6 +22,11 @@ import { selectVideoOnlyFormat } from "./youtube";
 import { verifyCompletion, verifyContainer, verifyMetadata } from "./integrity";
 import type { RetainedMedia } from "./retention";
 Logger.getInstance().setLogLevels(LogLevel.NONE);
+
+// Recover individual segments as in the POC; backend policy owns whole acquisitions.
+const SEGMENT_MAX_RETRIES = 2;
+const FIRST_BYTE_TIMEOUT_MS = 12_000;
+const STALL_TIMEOUT_MS = 25_000;
 
 function toSabrFormat(format: AdaptiveFormatItem) {
   return buildSabrFormat({
@@ -44,7 +57,10 @@ export type Acquire = (
   signal: AbortSignal,
   report: (progress: Progress) => void,
 ) => Promise<AcquisitionResult>;
-export function createAcquirer(retention: RetainedMedia): Acquire {
+export function createAcquirer(
+  retention: RetainedMedia,
+  transport: TransportBridge = runtimeTransport,
+): Acquire {
   return async (key, videoId, signal, report) => {
     const started = Date.now();
     const session = await resolveSession(key, videoId, signal);
@@ -72,6 +88,9 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
     });
     const controller = new AbortController();
     const bounded = AbortSignal.any([signal, controller.signal]);
+    const diagnostics = new AcquisitionDiagnostics(key, transport);
+    const downloadTrace = new DownloadTrace(key, selected.exactBytes);
+    let boundary: AcquisitionDiagnostic["boundary"] = "starting_stream";
     const stream = new SabrStream({
       fetch: async (input, init) => {
         const requestId = crypto.randomUUID();
@@ -83,19 +102,32 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
               : input.url,
         );
         const started = Date.now();
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : "GET")
+        ).toUpperCase();
+        // Tracking must never delay a video request, even while the worker wakes.
+        void diagnostics.register(requestId, address.href, method);
         trace("sabr.http.request", {
           assignment: key,
           requestId,
           host: address.hostname,
           path: address.pathname,
-          method: init?.method ?? "GET",
+          method,
         });
         try {
+          const requestSignal =
+            init?.signal ?? (input instanceof Request ? input.signal : null);
+          const fetchSignal = requestSignal
+            ? AbortSignal.any([bounded, requestSignal])
+            : bounded;
+          // SDK retries can wake after cancellation while awaiting their backoff.
+          fetchSignal.throwIfAborted();
           const response = await fetch(input, {
             ...init,
-            signal: bounded,
+            signal: fetchSignal,
             credentials: "include",
           });
+          diagnostics.response(response.status);
           trace("sabr.http.response", {
             assignment: key,
             requestId,
@@ -174,17 +206,22 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
           : null,
     });
     try {
-      reset(12000);
+      reset(FIRST_BYTE_TIMEOUT_MS);
       report(progress());
-      trace("sabr.start", { assignment: key, videoOnly: true, maxRetries: 0 });
+      trace("sabr.start", {
+        assignment: key,
+        videoOnly: true,
+        maxRetries: SEGMENT_MAX_RETRIES,
+      });
       const { videoStream } = await stream.start({
         videoFormat: toSabrFormat(selected.format),
         enabledTrackTypes: EnabledTrackTypes.VIDEO_ONLY,
-        maxRetries: 0,
+        maxRetries: SEGMENT_MAX_RETRIES,
       });
       bounded.throwIfAborted();
       trace("sabr.started", { assignment: key });
       reader = videoStream.getReader();
+      boundary = "reading_stream";
       let ended = false;
       while (true) {
         bounded.throwIfAborted();
@@ -204,13 +241,8 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
         // Hold original chunks; avoid the POC's additional Uint8Array copy.
         chunks.push(value as BlobPart);
         bytes += value.byteLength;
-        trace("download.chunk", {
-          assignment: key,
-          chunkBytes: value.byteLength,
-          receivedBytes: bytes,
-          expectedBytes: selected.exactBytes,
-        });
-        reset(25000);
+        downloadTrace.record(value.byteLength, retention.bytes);
+        reset(STALL_TIMEOUT_MS);
         const elapsed = Date.now() - lastTime;
         if (elapsed >= 500) {
           speed = ((bytes - lastBytes) * 1000) / elapsed;
@@ -220,6 +252,7 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
         }
       }
       clearTimeout(timer!);
+      boundary = "validating_media";
       trace("media.verification.started", {
         assignment: key,
         receivedBytes: bytes,
@@ -254,17 +287,31 @@ export function createAcquirer(retention: RetainedMedia): Acquire {
       final.estimated_remaining_seconds = 0;
       return { blob, progress: final };
     } catch (error) {
-      trace("download.failed", {
+      clearTimeout(timer!);
+      const diagnostic = await diagnostics.failure(
+        error,
+        boundary,
+        bytes,
+        signal,
+      );
+      const failure = acquisitionFailure(
+        stalled ? new Error("download_stalled", { cause: error }) : error,
+        "stream_acquisition",
+        diagnostic,
+      );
+      trace(signal.aborted ? "download.cancelled" : "download.failed", {
         assignment: key,
         receivedBytes: bytes,
         stalled,
-        error,
+        diagnostic,
+        error: failure,
       });
       retention.releasePartial(key);
-      if (stalled) throw new Error("download_stalled", { cause: error });
-      throw error;
+      throw failure;
     } finally {
       clearTimeout(timer!);
+      downloadTrace.flush(retention.bytes);
+      await diagnostics.finish();
       bounded.removeEventListener("abort", abort);
       stream.abort();
       if (reader) {

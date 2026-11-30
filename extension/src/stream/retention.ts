@@ -15,12 +15,6 @@ export class RetainedMedia {
       this.used + bytes > this.limitBytes
     )
       throw new Error("retention_limit");
-    trace("media.reserve", {
-      assignment: key,
-      bytes,
-      usedBefore: this.used,
-      limit: this.limitBytes,
-    });
     this.used += bytes;
     this.reservations.set(key, (this.reservations.get(key) ?? 0) + bytes);
   }

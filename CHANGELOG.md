@@ -1,5 +1,37 @@
 # Changelog
 
+### Fixed — POC request/session/error alignment (2026-11-30)
+
+- Dispatch native video fetch immediately while background tracking registers asynchronously.
+  Bound early request correlation and reject registrations arriving after acquisition cleanup.
+- Use the latest valid session until watch metadata is ready; serialize capture with resolver
+  lifecycle changes and clean up on cancellation/timeout while metadata remains pending.
+- Preserve safe SABR type/code in diagnostics and worker explanations; reject arbitrary messages
+  and prevent earlier recovered QUIC errors from describing newer requests.
+- Keep 480p/360p-only selection, existing retries, backend contracts and integrity validation.
+- Verification and limitations: [alignment report](docs/POC_ALIGNMENT_REPORT.md).
+
+### Fixed — POC segment recovery regression (2026-11-30)
+
+- Restore the POC limit of two SDK retries per failed segment with existing SDK backoff and
+  segment bookkeeping. Backend whole-download retries, leases and commands remain authoritative.
+- Compose SDK and acquisition abort signals; prevent requests after cancellation.
+- Clear stale current worker errors when automatic acquisition retries start; retain history.
+- Preserve strict completeness checks and add real-SDK synthetic UMP regression coverage.
+- Comparison, verification and live limitations: [POC recovery report](docs/POC_RECOVERY_REPORT.md).
+
+### Fixed — QUIC download diagnostic follow-up (2026-11-30)
+
+- Correlate trusted offscreen media requests with acquisition attempts and capture safe browser
+  transport diagnostics, including failures during body reads after HTTP 200.
+- Keep backend failure reasons, bounded retries and acquisition strategy unchanged; preserve
+  incomplete-download rejection, partial-media cleanup and complete-Blob upload retry.
+- Replace per-chunk/reservation trace flooding with one aggregate sample per second and terminal
+  counters. Keep lifecycle/failure evidence and existing credential redaction/storage bounds.
+- Clarify popup download errors and document a user-operated QUIC-disabled comparison; rebuild
+  extension without new permissions/dependencies or backend migration/deployment.
+- Automated results and remaining manual acceptance: [QUIC follow-up report](docs/QUIC_DOWNLOAD_REPORT.md).
+
 ### Added — Phase 9.5 (2026-11-30)
 
 - Made stream processing the primary dashboard workflow, with transactional individual/bulk queueing,

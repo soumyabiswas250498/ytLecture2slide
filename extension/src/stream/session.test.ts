@@ -175,3 +175,86 @@ it("cancels an assignment waiting for resolution without opening another iframe"
   });
   await first;
 });
+
+it("uses the latest valid capture while watch metadata is pending", async () => {
+  let finishInfo!: (value: unknown) => void;
+  const baseline = send.getMockImplementation()!;
+  send.mockImplementation((message) => {
+    if (message.action === "watchInfo")
+      return new Promise((resolve) => {
+        finishInfo = resolve;
+      });
+    return baseline(message);
+  });
+  const operation = resolveSession(
+    "latest",
+    "stream00001",
+    new AbortController().signal,
+  );
+  await vi.waitFor(() => expect(finishInfo).toBeDefined());
+  const capture = (key: string, value: string) => ({
+    key,
+    serverAbrStreamingUrl: `https://r.googlevideo.com/videoplayback?fixture=${value}`,
+    poToken: value,
+    videoPlaybackUstreamerConfig: value,
+  });
+  acceptSession(capture("latest", "second"));
+  acceptSession(capture("latest", "third"));
+  acceptSession(capture("other-worker", "unrelated"));
+  acceptSession({ ...capture("latest", "invalid"), poToken: "" });
+  finishInfo({
+    info: { clientName: 1, clientVersion: "test", adaptiveFormats: [] },
+  });
+  expect(await operation).toMatchObject({
+    poToken: "third",
+    videoPlaybackUstreamerConfig: "third",
+    serverAbrStreamingUrl:
+      "https://r.googlevideo.com/videoplayback?fixture=third",
+  });
+  acceptSession(capture("latest", "late"));
+  expect(
+    send.mock.calls.filter(([m]) => m.action === "unobserve"),
+  ).toHaveLength(1);
+});
+
+it.each(["cancel", "timeout"] as const)(
+  "cleans up on %s even after a session arrived while metadata is pending",
+  async (action) => {
+    const owner = new AbortController();
+    const timeout = new AbortController();
+    const timer = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeout.signal);
+    const baseline = send.getMockImplementation()!;
+    send.mockImplementation((message) => {
+      if (message.action === "watchInfo") return new Promise(() => undefined);
+      if (message.action === "observationStatus")
+        return Promise.resolve({ frameBound: true, requestObserved: true });
+      return baseline(message);
+    });
+    try {
+      const operation = resolveSession("cleanup", "stream00001", owner.signal);
+      const assertion = expect(operation).rejects.toMatchObject({
+        reason:
+          action === "cancel"
+            ? "download_network_error"
+            : "session_attestation_timeout",
+      });
+      await vi.waitFor(() =>
+        expect(send).toHaveBeenCalledWith(
+          expect.objectContaining({ action: "watchInfo" }),
+        ),
+      );
+      (action === "cancel" ? owner : timeout).abort();
+      await assertion;
+      expect(remove).toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith({
+        target: "stream-background",
+        action: "unobserve",
+        key: "cleanup",
+      });
+    } finally {
+      timer.mockRestore();
+    }
+  },
+);

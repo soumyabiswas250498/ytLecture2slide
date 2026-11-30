@@ -35,14 +35,24 @@ async function resolveSessionData(
   const timeout = AbortSignal.timeout(30000);
   const bounded = AbortSignal.any([signal, timeout, cleanup.signal]);
   let abort: (() => void) | undefined;
+  let latestSession: z.infer<typeof sessionSchema> | undefined;
+  let rejectAborted!: (error: Error) => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAborted = reject;
+  });
+  void aborted.catch(() => undefined);
   let phase: AcquisitionPhase = "session_registration";
   try {
     const sessionPromise = new Promise<z.infer<typeof sessionSchema>>(
-      (resolve, reject) => {
-        waiting.set(key, resolve);
+      (resolve) => {
+        // Like the POC, keep refreshing session data until metadata is ready.
+        waiting.set(key, (data) => {
+          latestSession = data;
+          resolve(data);
+        });
         abort = () => {
           if (signal.aborted || cleanup.signal.aborted) {
-            reject(new Error("cancelled"));
+            rejectAborted(new Error("cancelled"));
             return;
           }
           void chrome.runtime
@@ -65,9 +75,11 @@ async function resolveSessionData(
                   : !status.data.requestObserved
                     ? "session_request_timeout"
                     : "session_attestation_timeout";
-              reject(new Error(reason));
+              rejectAborted(new Error(reason));
             })
-            .catch(() => reject(new Error("session_attestation_timeout")));
+            .catch(() =>
+              rejectAborted(new Error("session_attestation_timeout")),
+            );
         };
         bounded.addEventListener("abort", abort, { once: true });
       },
@@ -140,9 +152,13 @@ async function resolveSessionData(
           );
         return result.info;
       });
-    const [session, info] = await Promise.all([sessionPromise, infoPromise]);
+    const [session, info] = await Promise.race([
+      Promise.all([sessionPromise, infoPromise]),
+      aborted,
+    ]);
+    bounded.throwIfAborted();
     return {
-      ...session,
+      ...(latestSession ?? session),
       videoId,
       clientName: info.clientName,
       clientVersion: info.clientVersion,

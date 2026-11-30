@@ -186,3 +186,49 @@ For Docker E2E, use a separate Compose project/volume, test-only credentials, se
 Never run mutable fixture suites against the production application-data volume. Actual results,
 data preservation evidence, extension reload steps and remaining limits are in
 [docs/PHASE9_5_REPORT.md](docs/PHASE9_5_REPORT.md).
+
+
+## Download transport diagnostics and QUIC comparison
+
+The extension now correlates media request failures with the active acquisition attempt. Copy Full
+Logs records whether failure happened while starting the stream, reading its body (including after
+HTTP 200), or validating media, together with received bytes, the latest request's HTTP status and
+an available Chrome network-error description. Unknown errors remain unknown; browser error text
+is diagnostic only and never changes backend retry policy. Signed URLs and raw upstream messages
+are not copied into diagnostic output.
+
+Per-chunk logging is replaced by aggregate byte/chunk/retention snapshots at most once per second
+per assignment, plus a terminal snapshot. HTTP failures and lifecycle events are still recorded.
+Video requests start immediately without waiting for background tracking acknowledgments.
+Backend progress and failure reports continue through existing controller polling; tracking does
+not gate network dispatch. Valid session captures refresh until watch metadata is ready.
+Safe SABR error names/codes appear in diagnostic logs and worker explanations; URLs, tokens and
+raw upstream messages stay hidden. Resolution selection remains limited to 480p/360p.
+See [POC alignment results](docs/POC_ALIGNMENT_REPORT.md).
+Incomplete downloads restart from zero under existing bounded backend retries; retained complete
+Blobs remain reusable for upload retry. The SDK retries a failed segment at most twice within
+the current acquisition, using its existing exponential backoff. Backend whole-download retry
+budgets, leases and pause/cancel remain authoritative; the 12-second first-byte and 25-second
+media-stall limits still apply. SDK and acquisition abort signals both cancel network requests.
+See [POC recovery comparison and validation](docs/POC_RECOVERY_REPORT.md).
+
+For the reported `ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS`, the approved comparison is manual:
+
+1. Keep capacity/selection at one. Pause the acquisition queue and the affected job. Allow any
+   complete Chrome-held videos to finish uploading before browser shutdown; pausing alone does
+   not make those Blobs durable. Preserve the existing extension installation and pairing.
+2. Fully quit Google Chrome yourself, then launch the same profile from Terminal:
+   `open -a "Google Chrome" --args --disable-quic`.
+3. Verify `--disable-quic` in `chrome://version`, and reload the existing unpacked `extension/dist`
+   entry in `chrome://extensions`. Do not remove the extension or Clear Connection.
+4. Resume the test job/queue through the dashboard and Start workers. If its retry budget is
+   exhausted, use confirmed Recapture rather than resetting its budget. In offscreen DevTools,
+   inspect the Network Protocol column for non-QUIC media transport (for example h2).
+5. Require complete download, verified upload and a completed PDF for the affected authorized
+   lecture. Passing its earlier 25.6% failure point alone is not sufficient. If it still fails,
+   export the new bounded logs; network/CDN investigation remains necessary.
+6. To restore normal browser behaviour, fully quit and launch Chrome normally without the switch.
+   The application does not change browser flags, policies or transport configuration.
+
+The extension build and automated checks are complete; live QUIC-disabled resolution remains
+unverified until the user performs this comparison. See [the follow-up report](docs/QUIC_DOWNLOAD_REPORT.md).

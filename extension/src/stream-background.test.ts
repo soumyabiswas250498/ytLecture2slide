@@ -127,6 +127,70 @@ it("automatically starts authenticated installations and reuses offscreen contex
   );
   expect(create).toHaveBeenCalledTimes(1);
 });
+
+it("serializes session capture with resolver cleanup and the next registration", async () => {
+  const { VideoPlaybackAbrRequest } = await import("googlevideo/protos");
+  const state: Record<string, unknown> = {};
+  let unblock!: () => void;
+  let delayWrite = false;
+  let blocked = false;
+  chrome.storage.session.get = vi.fn(async () => structuredClone(state));
+  chrome.storage.session.set = vi.fn(async (data: object) => {
+    if (delayWrite) {
+      delayWrite = false;
+      blocked = true;
+      await new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+    }
+    Object.assign(state, structuredClone(data));
+  });
+  chrome.storage.session.remove = vi.fn(async (key: string | string[]) => {
+    for (const item of typeof key === "string" ? [key] : key)
+      delete state[item];
+  });
+  const command = (action: string, key: string) =>
+    new Promise((resolve) => {
+      listener(
+        { target: "stream-background", action, key, videoId: "stream00001" },
+        { id: "extension", url: url("offscreen.html") },
+        resolve,
+      );
+    });
+  await command("observe", "old");
+  const bytes = VideoPlaybackAbrRequest.encode({
+    ...VideoPlaybackAbrRequest.decode(new Uint8Array()),
+    streamerContext: {
+      poToken: new Uint8Array(32),
+      sabrContexts: [],
+      unsentSabrContexts: [],
+    },
+    videoPlaybackUstreamerConfig: new Uint8Array(8),
+  }).finish();
+  delayWrite = true;
+  const onRequest = vi.mocked(chrome.webRequest.onBeforeRequest.addListener)
+    .mock.calls[0][0];
+  onRequest({
+    requestId: "capture",
+    type: "xmlhttprequest",
+    frameId: 1,
+    tabId: -1,
+    method: "POST",
+    url: "https://r.googlevideo.com/videoplayback?rn=1",
+    requestBody: { raw: [{ bytes: bytes.buffer as ArrayBuffer }] },
+  } as chrome.webRequest.OnBeforeRequestDetails);
+  await vi.waitFor(() => expect(blocked).toBe(true));
+  const cleanup = command("unobserve", "old");
+  const next = command("observe", "new");
+  unblock();
+  await Promise.all([cleanup, next]);
+  expect(state.streamPendingResolution).toMatchObject({ key: "new", posts: 0 });
+  expect(
+    send.mock.calls
+      .filter(([m]) => m.action === "session")
+      .map(([m]) => m.data.key),
+  ).toEqual(["old"]);
+});
 it("does not create execution context for unpaired startup", async () => {
   delete store.config;
   contexts = [];
@@ -176,4 +240,152 @@ it("registers proven offscreen sender even when MessageSender omits documentId",
   expect(chrome.storage.session.set).toHaveBeenCalledWith({
     streamPendingResolution: expect.objectContaining({ key: "nonce" }),
   });
+});
+
+async function transportMessage(
+  action: string,
+  data: unknown,
+  sender: chrome.runtime.MessageSender = {
+    id: "extension",
+    url: url("offscreen.html"),
+    documentId: "offscreen",
+  },
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  return new Promise((resolve) =>
+    listener(
+      { target: "stream-background", action, data },
+      sender,
+      (response) =>
+        resolve(response as { ok: boolean; data?: unknown; error?: string }),
+    ),
+  );
+}
+const registration = {
+  assignment: "job:generation-1",
+  requestId: "00000000-0000-4000-8000-000000000001",
+  url: "https://r.googlevideo.com/videoplayback?sig=private-signature",
+  method: "POST",
+};
+it("authenticates diagnostic messages and correlates browser failures without persisting signed URLs", async () => {
+  expect(
+    (
+      await transportMessage("transportRegister", registration, {
+        id: "extension",
+        url: url("popup.html"),
+      })
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await transportMessage("transportRegister", registration, {
+        id: "extension",
+        url: url("offscreen.html"),
+        documentId: "foreign-document",
+      })
+    ).ok,
+  ).toBe(false);
+  expect((await transportMessage("transportRegister", registration)).ok).toBe(
+    true,
+  );
+  const details = {
+    requestId: "chrome-media-1",
+    url: registration.url,
+    method: "POST",
+    documentId: "offscreen",
+    documentLifecycle: "active" as const,
+    frameType: "outermost_frame" as const,
+    frameId: 0,
+    parentFrameId: -1,
+    tabId: -1,
+    timeStamp: Date.now(),
+    type: "xmlhttprequest" as const,
+  };
+  vi.mocked(chrome.webRequest.onBeforeRequest.addListener).mock.calls[0][0](
+    details,
+  );
+  vi.mocked(chrome.webRequest.onErrorOccurred.addListener).mock.calls[0][0]({
+    ...details,
+    error: "net::ERR_QUIC_PROTOCOL_ERROR",
+    fromCache: false,
+  });
+  expect(
+    (
+      await transportMessage("transportLookup", {
+        assignment: registration.assignment,
+      })
+    ).data,
+  ).toEqual({
+    requestId: registration.requestId,
+    status: null,
+    networkError: "net::ERR_QUIC_PROTOCOL_ERROR",
+  });
+  const logs = await transportMessage(
+    "getLogs",
+    {},
+    { id: "extension", url: url("popup.html") },
+  );
+  expect(JSON.stringify(logs)).not.toContain("private-signature");
+  expect(JSON.stringify(logs)).toContain("net::ERR_QUIC_PROTOCOL_ERROR");
+  expect(
+    (
+      await transportMessage("transportFinish", {
+        assignment: registration.assignment,
+      })
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await transportMessage("transportLookup", {
+        assignment: registration.assignment,
+      })
+    ).data,
+  ).toBeNull();
+});
+it("rejects unverified diagnostic context and drops descriptors on Clear Connection", async () => {
+  contexts = [];
+  expect((await transportMessage("transportRegister", registration)).ok).toBe(
+    false,
+  );
+  contexts = [{ documentId: "offscreen", documentUrl: url("offscreen.html") }];
+  expect((await transportMessage("transportRegister", registration)).ok).toBe(
+    true,
+  );
+  expect((await message("clearConnection")).ok).toBe(true);
+  expect(
+    (
+      await transportMessage("transportLookup", {
+        assignment: registration.assignment,
+      })
+    ).data,
+  ).toBeNull();
+});
+it("retains an opaque unassociated browser error without assigning it to a download", async () => {
+  vi.mocked(chrome.webRequest.onErrorOccurred.addListener).mock.calls[0][0]({
+    requestId: "personal",
+    url: registration.url,
+    method: "POST",
+    frameId: 0,
+    parentFrameId: -1,
+    tabId: 10,
+    timeStamp: Date.now(),
+    type: "xmlhttprequest",
+    documentId: "personal",
+    documentLifecycle: "active",
+    frameType: "outermost_frame",
+    error: "net::ERR_CONNECTION_RESET",
+    fromCache: false,
+  });
+  const logs = await transportMessage(
+    "getLogs",
+    {},
+    { id: "extension", url: url("popup.html") },
+  );
+  const data = logs.data as { entries: { event: string; data: unknown }[] };
+  expect(
+    data.entries.find((entry) => entry.event === "network.failed")?.data,
+  ).toMatchObject({
+    networkError: "net::ERR_CONNECTION_RESET",
+    transport: null,
+  });
+  expect(JSON.stringify(logs)).not.toContain("private-signature");
 });

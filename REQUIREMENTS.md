@@ -32,6 +32,28 @@ live Chrome acquisition experiment, LLM/OCR or paid AI integration is authorized
   before deployment; preserve volume, credentials and pairing. No commit, push or merge. Stop at 9.5.
 
 
+Approved POC alignment (2026-11-30): dispatch video requests immediately without awaiting
+background tracking; maintain existing asynchronous backend progress/failure reporting. Use
+the latest valid session capture until metadata is ready and preserve bounded SABR names/codes
+without credentials or raw messages. Keep 480p/360p-only resolution selection, strict media
+validation, two SDK segment retries and backend whole-download authority. Serialize capture
+with resolver lifecycle changes; ensure cancellation/timeout cleans up while metadata is pending.
+No public backend API, schema, dependency, browser setting or standalone POC changes.
+
+Approved POC recovery correction (2026-11-30): restore the POC SDK limit of two retries
+per failed segment within the current acquisition, using SDK backoff and bookkeeping. This
+supersedes earlier zero-segment-retry rules. Backend whole-download retry classification,
+budget/backoff, leases and commands remain authoritative. Preserve stall limits, exact-byte/EOF/
+container/metadata validation and incomplete-download rejection. Compose SDK and acquisition
+cancellation; clear stale visible acquisition errors on automatic retry while retaining history.
+No new public API, schema, dependencies, browser flags or standalone POC modifications.
+
+Approved QUIC follow-up: correlate only proven offscreen media requests, preserve safe diagnostics
+for HTTP-200 body-read failures and unknown errors, aggregate trace floods, keep backend retry/
+acquisition/security contracts intact, and rebuild the extension. A user-operated, reversible
+QUIC-disabled comparison must establish live resolution separately; the agent must not change
+personal Chrome settings or claim that synthetic tests prove the network failure is fixed.
+
 Historical approved scope: **Phase 9.1 backend-controlled stream orchestration only**. This supersedes
 the earlier reverted stream integration plan. Preserve the legacy Canvas implementation and the
 standalone `stream-download-poc/` unchanged. No manual Chrome operation, acquisition engine,
@@ -49,7 +71,8 @@ complete-media transfer, FFmpeg/FFprobe, extraction, PDF changes or UI redesign 
   elapsed durations/ETA/resolution, failure reasons, heartbeat and command acknowledgment.
   Unknown measurements remain null; timestamps are Unix seconds, durations numeric seconds.
   Later UI will format elapsed times HH:MM:SS. Sample progress to bound SQLite writes.
-- FR-30: Backend owns retry classification, budget and exponential backoff. Keep complete media
+- FR-30: Backend owns whole-download retry classification, budget and exponential backoff;
+  SDK segment recovery is bounded to two retries within each active acquisition. Keep complete media
   for upload retry on its owning installation; restart incomplete downloads without byte resume.
   Release the worker only on trusted durable receipt, cancellation, terminal failure or lease loss.
 - FR-31: Use additive migrations and verified pre-upgrade backups; preserve all historical media,

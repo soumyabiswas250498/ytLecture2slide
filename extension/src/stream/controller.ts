@@ -1,5 +1,5 @@
 import { trace } from "./trace";
-import { acquisitionFailure } from "./failure";
+import { acquisitionFailure, failureExplanation } from "./failure";
 import { ApiError } from "../api";
 import type { Acquire } from "./acquisition";
 import type { StreamApi } from "./api";
@@ -216,6 +216,7 @@ export class StreamController {
   }
   private launch(slot: Slot): void {
     const job = slot.job!;
+    slot.error = null;
     const controller = new AbortController();
     slot.controller = controller;
     slot.startedAt = Date.now();
@@ -258,9 +259,10 @@ export class StreamController {
         if (!controller.signal.aborted) {
           const failure = acquisitionFailure(error, "stream_acquisition");
           slot.outcome = { failure: failure.reason };
+          const explanation = failureExplanation(failure);
           this.log(
             slot,
-            `Acquisition failed: ${failure.reason} [${failure.phase}; ${failure.kind}]; reported to backend`,
+            `Acquisition failed: ${failure.reason} [${failure.phase}; ${failure.kind}]; reported to backend${explanation ? ` · ${explanation}` : ""}`,
           );
           this.importantChange();
         }
