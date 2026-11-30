@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Stream Download POC",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Minimal MV3 POC for sequential YouTube 480p/360p video-only download via hidden offscreen iframe + SABR.",
   "permissions": [
     "storage",

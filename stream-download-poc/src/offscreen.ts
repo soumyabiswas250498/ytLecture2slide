@@ -60,6 +60,9 @@ function sendEvent(event: OffscreenEvent): void {
   });
 }
 
+const FIRST_BYTE_TIMEOUT_MS = 12_000;
+const STALL_TIMEOUT_MS = 25_000;
+
 async function runSabrDownload(
   itemId: string,
   session: SabrSessionData,
@@ -67,8 +70,25 @@ async function runSabrDownload(
 ): Promise<void> {
   const controller = new AbortController();
   activeControllers.set(itemId, controller);
+  let stalled = false;
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const resetStallTimer = (ms: number) => {
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      stalled = true;
+      sendEvent({
+        type: "OFFSCREEN_LOG",
+        tag: "SABR",
+        msg: "Stream stalled, aborting to stop bandwidth burn",
+        data: { itemId, timeoutMs: ms },
+      });
+      controller.abort();
+    }, ms);
+  };
 
   try {
+    resetStallTimer(FIRST_BYTE_TIMEOUT_MS);
     const sabrStream = new SabrStream({
       fetch: (input, init) =>
         fetch(input, {
@@ -121,6 +141,7 @@ async function runSabrDownload(
 
     while (true) {
       if (controller.signal.aborted) {
+        if (stalled) break;
         throw new Error("USER_CANCELED");
       }
 
@@ -128,6 +149,7 @@ async function runSabrDownload(
       if (done) break;
       if (!value || value.byteLength === 0) continue;
 
+      resetStallTimer(STALL_TIMEOUT_MS);
       chunks.push(new Uint8Array(value));
       bytesReceived += value.byteLength;
 
@@ -147,8 +169,25 @@ async function runSabrDownload(
       }
     }
 
-    if (controller.signal.aborted) {
+    if (stallTimer !== null) clearTimeout(stallTimer);
+
+    if (controller.signal.aborted && !stalled) {
       throw new Error("USER_CANCELED");
+    }
+
+    if (stalled) {
+      const ratio = selected.expectedBytes > 0 ? bytesReceived / selected.expectedBytes : 0;
+      if (ratio < 0.98) {
+        throw new Error(
+          `SABR stream stalled at ${Math.round(ratio * 100)}% (${bytesReceived}/${selected.expectedBytes} bytes)`
+        );
+      }
+      sendEvent({
+        type: "OFFSCREEN_LOG",
+        tag: "SABR",
+        msg: "Stalled at >=98%; finalizing partial stream",
+        data: { bytesReceived, expectedBytes: selected.expectedBytes },
+      });
     }
 
     if (bytesReceived <= 0) {
@@ -173,7 +212,11 @@ async function runSabrDownload(
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const isCancelled = controller.signal.aborted || msg === "USER_CANCELED";
+    const stack = err instanceof Error ? err.stack : undefined;
+    const isCancelled = (controller.signal.aborted && !stalled) || msg === "USER_CANCELED";
+    if (!isCancelled && stack) {
+      sendEvent({ type: "OFFSCREEN_LOG", tag: "SABR_ERR", msg, data: stack });
+    }
     sendEvent({
       type: "OFFSCREEN_ERROR",
       itemId,
@@ -181,6 +224,7 @@ async function runSabrDownload(
       retryable: !isCancelled,
     });
   } finally {
+    if (stallTimer !== null) clearTimeout(stallTimer);
     activeControllers.delete(itemId);
   }
 }

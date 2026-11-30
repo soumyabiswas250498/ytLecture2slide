@@ -19,6 +19,7 @@ import {
 } from "./youtube.js";
 
 const MAX_RETRIES = 2;
+const MAX_CONCURRENT_DOWNLOADS = 4;
 const RESOLVE_TIMEOUT_MS = 30_000;
 const MIN_ATTESTED_PO_TOKEN_BYTES = 32;
 const PROGRESS_ALARM_NAME = "yt_poc_progress_alarm";
@@ -80,15 +81,21 @@ function startElapsedTimer(): void {
   elapsedTimer = setInterval(() => {
     void withStateLock(async () => {
       let state = await loadQueueState();
-      if (!state.isRunning || !state.activeItemId) {
+      const activeItems = state.items.filter(
+        (i) => i.status === "resolving" || i.status === "downloading"
+      );
+      if (!state.isRunning || activeItems.length === 0) {
         stopElapsedTimer();
         return;
       }
-      const active = state.items.find((i) => i.id === state.activeItemId);
-      if (!active || !active.startedAtMs) return;
-      state = updateItemInState(state, active.id, {
-        elapsedMs: Date.now() - active.startedAtMs,
-      });
+      const now = Date.now();
+      for (const active of activeItems) {
+        if (active.startedAtMs) {
+          state = updateItemInState(state, active.id, {
+            elapsedMs: now - active.startedAtMs,
+          });
+        }
+      }
       await saveQueueState(state);
       broadcastState(state);
     });
@@ -127,11 +134,10 @@ async function handleItemFailure(
   errorMsg: string,
   retryable: boolean
 ): Promise<void> {
-  clearResolveTimer();
-  const prevVideoId = pendingResolution?.itemId === itemId ? pendingResolution.videoId : null;
-  pendingResolution = null;
-
-  if (prevVideoId) {
+  if (pendingResolution?.itemId === itemId) {
+    clearResolveTimer();
+    const prevVideoId = pendingResolution.videoId;
+    pendingResolution = null;
     sendToOffscreen({ type: "OFFSCREEN_REMOVE_IFRAME", videoId: prevVideoId }).catch(() => {});
   }
 
@@ -144,15 +150,14 @@ async function handleItemFailure(
   if (retryable && item.retries < MAX_RETRIES && state.isRunning) {
     const nextRetry = item.retries + 1;
     void appendLog("RETRY", `Retrying ${item.videoId} (${nextRetry}/${MAX_RETRIES})`, errorMsg);
-    void appendLog("FAIL", `Failed ${item.videoId}`, errorMsg);
-  state = updateItemInState(state, itemId, {
+    state = updateItemInState(state, itemId, {
       status: "queued",
       retries: nextRetry,
       error: `Retry ${nextRetry}/${MAX_RETRIES}: ${errorMsg}`,
       downloadId: null,
       speedBps: 0,
     });
-    state.activeItemId = null;
+    if (state.activeItemId === itemId) state.activeItemId = null;
     await saveQueueState(state);
     broadcastState(state);
 
@@ -171,7 +176,7 @@ async function handleItemFailure(
     elapsedMs: item.startedAtMs ? Date.now() - item.startedAtMs : item.elapsedMs,
     speedBps: 0,
   });
-  state.activeItemId = null;
+  if (state.activeItemId === itemId) state.activeItemId = null;
   await saveQueueState(state);
   broadcastState(state);
 
@@ -224,6 +229,10 @@ async function maybeStartSabrDownload(): Promise<void> {
     totalBytes: selected.expectedBytes,
     error: null,
   });
+  // Resolution slot is now free; allow next queued video to start resolving in parallel
+  if (state.activeItemId === item.id) {
+    state.activeItemId = null;
+  }
   await saveQueueState(state);
   broadcastState(state);
 
@@ -234,6 +243,8 @@ async function maybeStartSabrDownload(): Promise<void> {
       session,
       selected,
     });
+    // Start resolving the next queued item immediately up to MAX_CONCURRENT_DOWNLOADS
+    await processNextQueuedItem();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await handleItemFailure(item.id, `Offscreen SABR start failed: ${msg}`, true);
@@ -305,28 +316,32 @@ async function fetchWatchPageInfo(itemId: string, videoId: string): Promise<void
 }
 
 async function processNextQueuedItem(): Promise<void> {
-  clearResolveTimer();
-  pendingResolution = null;
-
   let state = await loadQueueState();
   if (!state.isRunning) {
     stopElapsedTimer();
     return;
   }
 
-  if (state.activeItemId) {
-    const existing = state.items.find((i) => i.id === state.activeItemId);
-    if (existing && (existing.status === "resolving" || existing.status === "downloading")) {
-      return;
-    }
+  // Only 1 item resolves at a time (~1.4s) so PO token capture has zero cross-talk
+  if (pendingResolution) {
+    return;
+  }
+
+  const inFlightCount = state.items.filter(
+    (i) => i.status === "resolving" || i.status === "downloading"
+  ).length;
+  if (inFlightCount >= MAX_CONCURRENT_DOWNLOADS) {
+    return;
   }
 
   const nextItem = state.items.find((i) => i.status === "queued");
   if (!nextItem) {
-    state = { ...state, isRunning: false, activeItemId: null, activeTabId: null };
-    await saveQueueState(state);
-    broadcastState(state);
-    stopElapsedTimer();
+    if (inFlightCount === 0) {
+      state = { ...state, isRunning: false, activeItemId: null, activeTabId: null };
+      await saveQueueState(state);
+      broadcastState(state);
+      stopElapsedTimer();
+    }
     return;
   }
 
@@ -397,6 +412,9 @@ async function processNextQueuedItem(): Promise<void> {
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (!pendingResolution) return;
+    // Ignore SabrStream's own fetch() calls from offscreen.html (frameId === 0);
+    // only capture from the hidden YouTube <iframe> (frameId > 0).
+    if (details.frameId <= 0) return;
     const urlObj = new URL(details.url);
     const sabrParam = urlObj.searchParams.get("sabr");
     const umpParam = urlObj.searchParams.get("ump");
@@ -651,15 +669,11 @@ chrome.runtime.onMessage.addListener(
           sendToOffscreen({ type: "OFFSCREEN_REMOVE_IFRAME", videoId: prevVideoId }).catch(() => {});
         }
 
-        if (state.activeItemId) {
-          const active = state.items.find((i) => i.id === state.activeItemId);
-          if (active) {
-            sendToOffscreen({ type: "OFFSCREEN_REMOVE_IFRAME", videoId: active.videoId }).catch(() => {});
-          }
-          sendToOffscreen({ type: "OFFSCREEN_CANCEL", itemId: state.activeItemId }).catch(() => {});
-        }
-
         for (const item of state.items) {
+          if (item.status === "resolving" || item.status === "downloading") {
+            sendToOffscreen({ type: "OFFSCREEN_REMOVE_IFRAME", videoId: item.videoId }).catch(() => {});
+            sendToOffscreen({ type: "OFFSCREEN_CANCEL", itemId: item.id }).catch(() => {});
+          }
           if (item.status === "downloading" && item.downloadId !== null) {
             try {
               await chrome.downloads.cancel(item.downloadId);
