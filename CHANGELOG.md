@@ -1,5 +1,24 @@
 # Changelog
 
+### Fixed — Phase 9.3 popup follow-up (2026-11-30)
+
+- Confirmed one user-operated live upload against the backend SHA-256 receipt: 116,724,688 bytes,
+  uploaded state, released worker and 0 B retained memory.
+- Corrected stale upload-pending footer and finished card stage; rebuilt extension with 214 tests,
+  lint, format, types and builds passing. Broader manual recovery/control tests remain pending.
+
+### Added — Phase 9.3 (2026-11-30)
+
+- Added complete-video streaming upload with installation/assignment validation, size/SHA-256
+  verification, configurable disk quotas, atomic publication and durable idempotent receipts.
+- Integrated direct retained-Blob upload, independent transfer metrics, backend-controlled
+  pause/retry without reacquisition, response-loss recovery and prompt memory/worker release.
+- Added restart cleanup/reconciliation, receipt verification API/CLI and unbuffered Nginx transfer.
+- Preserved existing volumes, database, pairing, Canvas and backend capacity during deployment.
+  No schema migration/dependency added. Verified videos stop at `uploaded` and remain preserved.
+- Added offline regression coverage and [manual test instructions/report](docs/PHASE9_3_REPORT.md).
+  Native Chrome/live YouTube testing remains user-assisted; Phase 9.4 is deferred.
+
 ### Added — Phase 9.2 (2026-11-30)
 
 - Restored tested POC single-resolver iframe/SABR path and original framing/mute assets after user

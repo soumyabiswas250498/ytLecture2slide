@@ -1,12 +1,10 @@
 # ytLecture2slide
 
-Phase 9.1 adds backend-controlled stream orchestration on
-`experiment/stream-download-capture`. REST contracts, queue/job controls, shared worker leases,
-separate download/upload progress and bounded backend retries are implemented. The stream queue
-starts paused; capacity defaults to 1 (configurable 1–4). Download/media transfer integration and
-all downstream stream executors remain deferred. Legacy Canvas capture stays available.
-See [Phase 9.1 contracts and verification](docs/PHASE9_1_REPORT.md). No deployment or live Chrome
-validation is implied; older checkpoints below remain historical evidence.
+Phase 9.3 transfers complete retained videos to the backend using one authenticated streaming
+request per attempt, with size/SHA-256 verification, durable receipts and backend-owned controls.
+Verified jobs stop at `uploaded`; videos remain in the application-data volume for Phase 9.4.
+Capacity remains backend-controlled (1–4; current setting preserved). Legacy Canvas stays available.
+See [implementation, verification and manual testing](docs/PHASE9_3_REPORT.md).
 
 A self-hosted workspace for discovering educational YouTube lectures, capturing authorized
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
@@ -281,14 +279,17 @@ preserve retained tabs/configuration for review. Selected workers (1–4) persis
 of pairing; actual slots respect backend capacity. Invalid/revoked credentials require approval
 again after connection. See the bug-fix report for the current live startup limitation.
 
-## Phase 9.2 stream worker testing
+## Stream worker testing (Phase 9.3)
 
 Integrated extension build: `cd extension && npm ci && npm run build`; load `extension/dist`
 in Chrome 120+. Backend is available at `http://127.0.0.1:8080`. Existing dashboard approval/pairing
 is reused. Backend controls queue, commands and capacity; popup provides connection/status only.
 Use `python3 scripts/stream_control.py --help` for authenticated job/queue controls.
-Downloads remain bounded in-memory native MP4/WebM media, awaiting Phase 9.3; no upload/PDF
-is performed by this stream integration. See [report and manual steps](docs/PHASE9_2_REPORT.md).
+Complete native MP4/WebM Blobs share the existing 512 MiB logical budget with active downloads.
+After backend authorization, the original Blob uploads directly; it stays retained until durable
+receipt, then releases memory and the worker slot. Pause/Resume restarts the whole HTTP upload
+from the retained Blob. No byte-level upload resumption is claimed. No PDF processing runs.
+See [Phase 9.3 report and manual steps](docs/PHASE9_3_REPORT.md).
 Live Chrome acceptance remains pending; standalone POC and legacy Canvas source are preserved.
 
 The stream popup reuses the standalone POC's progress cards and Copy Logs panel. Watch-page
@@ -309,4 +310,16 @@ original framing/mute assets, followed by parallel SABR acquisition under backen
 Detailed trace events persist in Chrome (5,000 events / approximately 2 MiB); **Copy Full Logs**
 exports all retained history, including removed-event counts, while the popup shows its latest
 200 events. **Clear Logs** clears diagnostics. Credentials, signed URLs and media bytes are redacted.
-Reload `extension/dist` before retesting. Live acquisition is still unverified.
+Reload `extension/dist` before retesting. One user-operated live acquisition/upload is now
+verified; see the Phase 9.3 report follow-up.
+
+
+Stream upload configuration: `STREAM_MAX_UPLOAD_BYTES` (536870912), `STREAM_STORAGE_MAX_BYTES`
+(10737418240), `STREAM_MIN_FREE_DISK_MB` (500), `STREAM_UPLOAD_IDLE_SECONDS` (30).
+Temporary uploads use `/data/stream-videos/temporary`; verified `.video` files and durable JSON
+receipts use `/data/stream-videos` in Docker's existing application-data volume. Nothing in the
+verified video directory is automatically deleted. Keep that directory with database backups.
+Nginx streams `/api/v1/stream/` bodies without request buffering; backend settings enforce limits.
+`python3 scripts/stream_control.py receipt JOB_UUID` rehashes the stored video and shows its receipt.
+Reloading the extension loses ephemeral Blobs; the backend schedules any required reacquisition
+within its existing retry budget. One live acquisition/upload is verified; broader manual control/recovery tests remain user-assisted.

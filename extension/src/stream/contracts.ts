@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+const transferSchema = z.object({
+  bytes: z.number().nonnegative(),
+  total_bytes: z.number().positive().nullable(),
+  percent: z.number().min(0).max(100).nullable(),
+  bytes_per_second: z.number().nonnegative().nullable(),
+});
 export const progressSchema = z.object({
   stage: z.enum(["preparing", "downloading", "downloaded", "uploading"]),
   download: z.object({
@@ -8,6 +14,7 @@ export const progressSchema = z.object({
     percent: z.number().min(0).max(100).nullable(),
     bytes_per_second: z.number().nonnegative().nullable(),
   }),
+  upload: transferSchema.optional(),
   stage_elapsed_seconds: z.number().nonnegative().nullable(),
   overall_elapsed_seconds: z.number().nonnegative().nullable(),
   estimated_remaining_seconds: z.number().nonnegative().nullable(),
@@ -30,6 +37,7 @@ export const jobSchema = z.object({
   lease_expires_at: z.number().nullable(),
   retained_media_id: z.string().nullable(),
   progress: progressSchema.nullable(),
+  receipt_id: z.string().nullable().optional(),
   failure_reason: z.string().nullable(),
   command: z
     .object({

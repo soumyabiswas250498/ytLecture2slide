@@ -290,8 +290,8 @@ or acquisition retry scheduler exists. Active chunks and retained media share a 
 budget; accepted media is never evicted implicitly. Media is ephemeral across browser/offscreen
 restart, reported missing and reacquired only through backend instructions. EOF, exact bytes
 when known, container structure and native metadata guard completion. Downloaded workers keep
-heartbeats and retained media while Phase 9.3 upload remains absent. Backend Resume no longer
-implies upload execution. [Evidence/limitations](docs/PHASE9_2_REPORT.md).
+heartbeats and retained media. Phase 9.3 now supplies the upload boundary below; upload
+execution still requires authoritative backend instructions. [Evidence/limitations](docs/PHASE9_2_REPORT.md).
 
 ## Current POC acquisition and tracing follow-up
 
@@ -308,3 +308,25 @@ correlated by request/assignment identifiers and bounded to 5,000 events / appro
 Writes batch at 250 ms. Introspection avoids recursive writes. Display is the latest 200 records;
 copy exports full retained history with explicit older-event removal counts. Details and current
 acceptance status are in the Phase 9.2 report.
+
+
+## Phase 9.3 complete-video transfer
+
+`StreamUploadService` receives the raw request iterator through an installation-authenticated
+route, writes temporary files incrementally and validates assignment/generation, size and SHA-256.
+Per-job filesystem locks prevent duplicate concurrent transfers; a short storage lock serializes
+reservations/publication accounting. Declared sizes reserve quota/free space across four streams.
+The Nginx stream location disables request buffering. Stream writes, verification and publication run outside the ASGI loop.
+
+Verified files are fsynced and atomically published as UUID-named `.video` files. An atomic,
+fsynced JSON manifest records the durable receipt before `acknowledge_media_receipt` commits
+`uploaded` and releases the worker in SQLite. The manifest bridges the filesystem/database crash
+window without another schema/table. Restart cleans partials and reconciles eligible receipts;
+verified files always remain, including files awaiting reconciliation after control/lease changes.
+The existing application-data volume owns both temporary and verified storage.
+
+Offscreen workers retain the complete Blob, hash bounded slices and send the original Blob via
+XHR for native progress. Polling/heartbeats continue independently. Pause/cancel aborts the HTTP
+request; resume/retry restarts it from byte zero using retained media. Polling can recover a lost
+HTTP acknowledgment. Both receipt paths release memory; no extension queue/retry policy or
+Downloads-directory copy is added. The logical 512 MiB download/retention budget is unchanged.

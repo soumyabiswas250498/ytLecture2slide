@@ -18,6 +18,7 @@ from app.domain.stream import (
     TransferProgress,
     validate_transition,
 )
+from app.infrastructure.capture_models import CaptureInstallationRecord
 from app.repositories.stream import StreamRepository, StreamTransaction
 from app.services.capture_recovery import retry_delay
 
@@ -343,6 +344,10 @@ class StreamService:
                 save = True
                 if job.desired_state == "paused":
                     self._transition(job, "paused", now)
+                    if job.progress and job.retained_media_id:
+                        job.progress = job.progress.model_copy(
+                            update={"stage": "downloaded", "upload": TransferProgress()}
+                        )
                 elif job.status == "paused":
                     self._transition(
                         job, "downloaded" if job.retained_media_id else "preparing", now
@@ -456,12 +461,39 @@ class StreamService:
             if job.status in {"failed", "awaiting_user_action"}:
                 self._release(tx, job, now)
 
+    def validate_upload(
+        self, job_id: str, installation: str, worker_id: str, generation: int
+    ) -> StreamJob:
+        """Check live authority on every streamed write and before publication."""
+        with self.repository.stream_transaction() as tx:
+            record = tx.session.get(CaptureInstallationRecord, installation)
+            if record is None or record.status != "connected":
+                raise CaptureError("Extension connection has been revoked", 401)
+            job = tx.stream_job(job_id)
+            self._identity(job, installation, worker_id)
+            if job.assignment_generation != generation or job.desired_state != "running":
+                raise CaptureError("Upload assignment paused, cancelled or superseded")
+            if job.receipt_id:
+                return job
+            self._assignment(tx, job, installation, worker_id, generation, time.time())
+            if job.status != "uploading" or not job.retained_media_id:
+                raise CaptureError("Backend has not authorized this upload")
+            if job.command and not job.command.acknowledged_at and not job.command.invalidated_at:
+                raise CaptureError("Command acknowledgment required before upload")
+            return job
+
     def acknowledge_media_receipt(
-        self, job_id: str, installation: str, worker_id: str, generation: int, receipt_id: str
+        self,
+        job_id: str,
+        installation: str,
+        worker_id: str,
+        generation: int,
+        receipt_id: str,
+        verified_size: int | None = None,
     ) -> StreamJob:
         """Internal transfer integration boundary, called only AFTER durable verified publication.
 
-        No REST route exposes this authority. The future transfer service must verify the
+        No REST route exposes this authority. The transfer service must verify the
         full artifact, fsync/atomically publish it and persist an idempotent receipt first.
         """
         if not receipt_id:
@@ -472,11 +504,18 @@ class StreamService:
             self._identity(job, installation, worker_id)
             if job.receipt_id == receipt_id and job.assignment_generation == generation:
                 return job
+            record = tx.session.get(CaptureInstallationRecord, installation)
+            if record is None or record.status != "connected":
+                raise CaptureError("Extension connection has been revoked", 401)
             self._assignment(tx, job, installation, worker_id, generation, now)
             if job.status != "uploading" or job.desired_state != "running":
                 raise CaptureError("Media receipt requires an active upload")
             self._transition(job, "uploaded", now)
             job.receipt_id = receipt_id
+            if job.progress and verified_size is not None:
+                job.progress.upload = TransferProgress(
+                    bytes=verified_size, total_bytes=verified_size
+                )
             self._release(tx, job, now)
             tx.save_stream(job)
             return job

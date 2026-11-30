@@ -11,6 +11,7 @@ import type {
   StreamView,
   WorkerView,
 } from "./contracts";
+import { uploadVideo, type Upload } from "./upload";
 import { RetainedMedia } from "./retention";
 
 interface Slot {
@@ -25,6 +26,8 @@ interface Slot {
   key: string;
   startedAt?: number;
   stageStartedAt?: number;
+  uploadFailure?: string;
+  received?: Job;
   leaseTimer?: ReturnType<typeof setTimeout>;
 }
 const stoppedStates = new Set([
@@ -60,6 +63,7 @@ export class StreamController {
     readonly retention: RetainedMedia,
     private owner: string,
     private importantChange: () => void = () => undefined,
+    private upload: Upload = uploadVideo,
   ) {}
   snapshot(): StreamView {
     return {
@@ -73,7 +77,10 @@ export class StreamController {
         videoId: (slot.job ?? slot.lastJob)?.request.youtube_video_id ?? null,
         title: (slot.job ?? slot.lastJob)?.request.title ?? "",
         status: (slot.job ?? slot.lastJob)?.status ?? "idle",
-        progress: this.currentProgress(slot) ?? slot.job?.progress ?? null,
+        progress:
+          this.currentProgress(slot) ??
+          (slot.job ?? slot.lastJob)?.progress ??
+          null,
         error:
           slot.error ??
           (["retrying", "failed", "awaiting_user_action"].includes(
@@ -145,6 +152,8 @@ export class StreamController {
       this.retention.discard(slot.outcome.id);
     if (discardOutcome) slot.outcome = undefined;
     slot.progress = null;
+    slot.uploadFailure = undefined;
+    slot.received = undefined;
     trace("worker.cleanup.finished", {
       workerId: slot.id,
       jobId: slot.job?.id,
@@ -257,8 +266,60 @@ export class StreamController {
         }
       });
   }
+  private launchUpload(slot: Slot, blob: Blob): void {
+    const job = slot.job!;
+    const controller = new AbortController();
+    slot.controller = controller;
+    slot.stageStartedAt = Date.now();
+    slot.startedAt ??=
+      Date.now() - (job.progress?.overall_elapsed_seconds ?? 0) * 1000;
+    this.watchLease(slot);
+    slot.task = this.upload(slot.id, job, blob, controller.signal, (bytes) => {
+      if (controller.signal.aborted || !slot.progress) return;
+      const elapsed = (Date.now() - slot.stageStartedAt!) / 1000;
+      const speed = elapsed > 0 ? bytes / elapsed : null;
+      slot.progress = {
+        ...slot.progress,
+        upload: {
+          bytes,
+          total_bytes: blob.size,
+          percent: (bytes * 100) / blob.size,
+          bytes_per_second: speed,
+        },
+        estimated_remaining_seconds: speed ? (blob.size - bytes) / speed : null,
+      };
+    })
+      .then((received) => {
+        slot.received = received;
+        this.importantChange();
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          slot.uploadFailure =
+            error instanceof ApiError && error.status
+              ? `upload_http_${error.status}`
+              : "upload_interrupted";
+          trace("upload.failed", { workerId: slot.id, jobId: job.id, error });
+          this.log(
+            slot,
+            `Upload failed (${slot.uploadFailure}); retained video available for backend retry`,
+          );
+          this.importantChange();
+        }
+      });
+  }
   private async tickSlot(slot: Slot, eligible: boolean): Promise<void> {
     try {
+      // A validated HTTP receipt releases memory even if the next polling request fails.
+      if (slot.received) {
+        const received = slot.received;
+        const mediaId = slot.job?.retained_media_id;
+        await this.stop(slot);
+        if (mediaId) this.retention.discard(mediaId);
+        slot.lastJob = received;
+        slot.job = null;
+        return;
+      }
       let instructions: Instructions;
       if (!slot.job) {
         if (!eligible) return;
@@ -356,6 +417,15 @@ export class StreamController {
         });
       }
       if (!slot.job) return;
+      if (slot.job.receipt_id) {
+        const received = slot.job;
+        const mediaId = slot.job.retained_media_id;
+        await this.stop(slot);
+        if (mediaId) this.retention.discard(mediaId);
+        slot.lastJob = received;
+        slot.job = null;
+        return;
+      }
       if (stoppedStates.has(slot.job.status)) {
         await this.stop(slot);
         slot.lastJob = slot.job;
@@ -368,6 +438,15 @@ export class StreamController {
       }
       if (slot.job.retained_media_id) {
         if (
+          slot.outcome &&
+          "id" in slot.outcome &&
+          slot.outcome.id === slot.job.retained_media_id
+        ) {
+          // Download completion may have committed while its HTTP response was lost.
+          await this.stop(slot, false);
+          slot.outcome = undefined;
+        }
+        if (
           !this.retention.lookup(
             slot.job.retained_media_id,
             this.owner,
@@ -376,8 +455,42 @@ export class StreamController {
         ) {
           await this.send(slot, { result: "media_missing" });
         } else {
-          // Phase 9.2 ends here. Retain and heartbeat; never enter upload or reacquire.
-          await this.send(slot, {});
+          if (slot.uploadFailure) {
+            await this.send(slot, {
+              result: "failure",
+              failure_reason: slot.uploadFailure,
+            });
+            await this.stop(slot);
+          } else if (slot.task) {
+            await this.send(
+              slot,
+              this.currentProgress(slot)
+                ? { progress: this.currentProgress(slot)! }
+                : {},
+            );
+          } else if (instructions.next_stage === "uploading") {
+            const blob = this.retention.lookup(
+              slot.job.retained_media_id,
+              this.owner,
+              slot.job.id,
+            )!;
+            const progress: Progress = {
+              ...(slot.job.progress ?? preparing()),
+              stage: "uploading",
+              upload: {
+                bytes: 0,
+                total_bytes: blob.size,
+                percent: 0,
+                bytes_per_second: null,
+              },
+              stage_elapsed_seconds: 0,
+              estimated_remaining_seconds: null,
+            };
+            // Backend validates transition/deadline before starting the HTTP request.
+            await this.send(slot, { progress });
+            slot.progress = progress;
+            this.launchUpload(slot, blob);
+          } else await this.send(slot, {});
         }
         return;
       }

@@ -4,8 +4,10 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from starlette.requests import ClientDisconnect
 
 from app.api.capture import Admin, Owner, Service
+from app.domain.capture import CaptureError
 from app.domain.stream import (
     StreamAction,
     StreamControl,
@@ -16,6 +18,7 @@ from app.domain.stream import (
     StreamReport,
 )
 from app.services.stream import StreamService
+from app.services.stream_upload import MediaReceipt, StreamUploadService, UploadMetadata
 
 router = APIRouter(prefix="/api/v1/stream", tags=["Stream orchestration"])
 
@@ -91,3 +94,26 @@ def report(
     worker_id: str, job_id: UUID, request: StreamReport, controller: Controller, installation: Owner
 ) -> StreamInstructions:
     return controller.report(installation, worker_id, str(job_id), request)
+
+
+@router.put("/workers/{worker_id}/jobs/{job_id}/media")
+async def upload(
+    worker_id: str,
+    job_id: UUID,
+    request: Request,
+    installation: Owner,
+    metadata: Annotated[UploadMetadata, Query()],
+) -> StreamJob:
+    transfer: StreamUploadService = request.app.state.stream_upload_service
+    try:
+        return await transfer.receive(
+            installation, worker_id, str(job_id), metadata, request.stream()
+        )
+    except ClientDisconnect as exc:
+        raise CaptureError("Upload interrupted: client disconnected", 408) from exc
+
+
+@router.get("/jobs/{job_id}/media")
+def receipt(job_id: UUID, request: Request, _admin: Admin) -> MediaReceipt:
+    transfer: StreamUploadService = request.app.state.stream_upload_service
+    return transfer.receipt(str(job_id))

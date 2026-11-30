@@ -1,4 +1,4 @@
-"""Minimal authenticated Phase 9.2 operator CLI; never stores administrator credentials."""
+"""Minimal authenticated stream operator CLI; never stores administrator credentials."""
 
 import argparse
 import getpass
@@ -51,6 +51,8 @@ def main() -> None:
         "action", choices=["start", "pause", "resume", "cancel", "retry"]
     )
     commands.add_parser("jobs")
+    receipt = commands.add_parser("receipt", help="Verify durable backend video and show receipt")
+    receipt.add_argument("job_id", type=UUID)
     capacity = commands.add_parser("capacity")
     capacity.add_argument("workers", type=int, choices=range(1, 5))
     args = parser.parse_args()
@@ -121,6 +123,8 @@ def main() -> None:
             )
         elif args.command == "control":
             result = request("POST", f"/stream/jobs/{args.job_id}/{args.action}")
+        elif args.command == "receipt":
+            result = request("GET", f"/stream/jobs/{args.job_id}/media")
         elif args.command == "capacity":
             current = request("GET", "/capture/admin/settings")
             if not isinstance(current, dict):

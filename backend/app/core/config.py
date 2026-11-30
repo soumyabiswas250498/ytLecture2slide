@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     capture_enabled: bool = False
     capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
     stream_progress_persist_seconds: float = Field(default=2.0, ge=0.1, le=60)
+    stream_max_upload_bytes: int = Field(default=512 * 1024 * 1024, ge=1)
+    stream_storage_max_bytes: int = Field(default=10 * 1024 * 1024 * 1024, ge=1)
+    stream_min_free_disk_mb: int = Field(default=500, ge=0)
+    stream_upload_idle_seconds: float = Field(default=30, ge=1, le=300)
     capture_max_workers: int = Field(default=4, ge=1, le=4)
     capture_admin_token: SecretStr | None = Field(default=None, min_length=32)
     capture_pairing_ttl_seconds: int = Field(default=300, ge=30, le=900)

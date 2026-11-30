@@ -1,17 +1,19 @@
 # Development plan — ytLecture2slide
 
-## Current phase — 9.2 (2026-11-30)
+## Current phase — 9.3 (2026-11-30)
 
-Integrated backend-controlled hidden offscreen SABR download workers, scoped bounded media
-retention, honest completion checks, status-only popup and operator CLI. Backend deployed on
-existing port 8080 with verified database backup and preserved data/pairing. Automated checks
-and limitations: [Phase 9.2 report](docs/PHASE9_2_REPORT.md). User performs live Chrome testing.
-Live attempts have not acquired media successfully. User requested exact tested POC path:
-restored one hidden iframe resolver, original framing/mute assets and POC SABR observation,
-with parallel resolved downloads under backend authority. Added persistent detailed tracing and
-full-log export (191 extension tests pass). Earlier document-handshake gates are superseded.
-Manual reload/retest and full trace feedback remain pending; successful acquisition is unverified.
-Stop for feedback; no Phase 9.3 upload, extraction, stream dashboard or Canvas removal approved.
+Complete-video transfer implemented: authenticated streaming upload, bounded storage, SHA-256,
+atomic durable publication/receipts, four-worker support, upload metrics, original-Blob retention,
+backend Pause/Resume/Cancel/Retry and response-loss/restart recovery. Jobs stop at `uploaded`.
+Backend/proxy deployment preserves existing application data and pairing; extension built in
+`extension/dist`. See [Phase 9.3 report](docs/PHASE9_3_REPORT.md) for actual verification and
+manual steps. One user-operated live acquisition/upload now has matching backend SHA-256,
+durable receipt, released slot and 0 B retained memory. Fixed stale popup footer/finished-stage
+text; 214 extension tests pass. Broader live controls/recovery/concurrency acceptance is pending.
+Stop at this phase. Phase 9.4 processing, full dashboard and Canvas removal await explicit approval.
+
+Phase 9.2 acquisition history: [report](docs/PHASE9_2_REPORT.md). Its exact POC acquisition path
+and bounded detailed tracing remain; previous descriptions saying upload is absent are historical.
 
 Phase 9.1 is accepted. Its contracts remain documented in [Phase 9.1 report](docs/PHASE9_1_REPORT.md).
 

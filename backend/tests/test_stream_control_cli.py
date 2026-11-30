@@ -61,3 +61,19 @@ def test_unstructured_server_errors_do_not_expose_response() -> None:
     formatter = cast(Callable[[int, bytes], str], runpy.run_path(str(SCRIPT))["backend_error"])
     assert "secret" not in formatter(500, b"private server traceback secret")
     assert "secret" not in formatter(500, b'{"error":{"code":"internal_error","message":"secret"}}')
+
+
+def test_receipt_uses_authenticated_read_only_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = MagicMock()
+    response = connection.getresponse.return_value.__enter__.return_value
+    response.status = 200
+    response.read.return_value = b'{"id":"durable","size":123}'
+    monkeypatch.setattr("http.client.HTTPConnection", lambda *args, **kwargs: connection)
+    monkeypatch.setenv("CAPTURE_ADMIN_TOKEN", "test-admin-token")
+    job = "b0804a37-114e-4d21-bd69-b7dc053426bf"
+    monkeypatch.setattr("sys.argv", [str(SCRIPT), "receipt", job])
+    main = cast(Callable[[], None], runpy.run_path(str(SCRIPT))["main"])
+    main()
+    call = connection.request.call_args
+    assert call.args == ("GET", f"/api/v1/stream/jobs/{job}/media")
+    assert call.kwargs["headers"]["Authorization"] == "Bearer test-admin-token"

@@ -32,6 +32,7 @@ from app.services.capture import CaptureService
 from app.services.exclusion import VideoExclusionService
 from app.services.pdfs import PdfService
 from app.services.stream import StreamService
+from app.services.stream_upload import StreamUploadService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -80,11 +81,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 exclusion=app.state.exclusion_service,
             )
             app.state.stream_service = StreamService(StreamRepository(sessions), config)
+            app.state.stream_upload_service = StreamUploadService(app.state.stream_service)
             if inspect(engine).has_table("app_settings"):
                 app.state.capture_service.load_dashboard_settings()
             if inspect(engine).has_table("capture_jobs") and inspect(engine).has_table(
                 "capture_workers"
             ):
+                app.state.stream_upload_service.recover()
                 app.state.stream_service.recover()
                 app.state.capture_service.recover_on_startup()
             logging.getLogger("app").info("Application started")

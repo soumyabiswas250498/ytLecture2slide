@@ -77,20 +77,28 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
   track.className = "progress-track";
   const fill = document.createElement("div");
   fill.className = "progress-fill";
-  const percent = progress?.download.percent ?? null;
+  const transfer =
+    progress?.stage === "uploading" ? progress.upload : progress?.download;
+  const percent = transfer?.percent ?? null;
   fill.style.width = `${percent ?? 0}%`;
   track.appendChild(fill);
   track.setAttribute("role", "progressbar");
-  track.setAttribute("aria-label", `${worker.workerId} download`);
+  track.setAttribute(
+    "aria-label",
+    `${worker.workerId} ${worker.status === "uploaded" ? "uploaded" : (progress?.stage ?? "download")}`,
+  );
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
   if (percent !== null) track.setAttribute("aria-valuenow", String(percent));
   li.appendChild(track);
   const meta = document.createElement("div");
   meta.className = "item-meta";
-  meta.textContent = progress
-    ? `${progress.height ? `${progress.height}p` : "Preparing"} | ${size(progress.download.bytes)} / ${progress.download.total_bytes ? size(progress.download.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | ${size(progress.download.bytes_per_second ?? 0)}/s | elapsed ${formatTime(progress.overall_elapsed_seconds)} | ETA ${formatTime(progress.estimated_remaining_seconds)}`
-    : (worker.videoId ?? "No assigned video");
+  meta.textContent =
+    progress && worker.status === "uploaded"
+      ? `uploaded | ${progress.height ? `${progress.height}p | ` : ""}${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | elapsed ${formatTime(progress.overall_elapsed_seconds)}`
+      : progress
+        ? `${progress.stage} | ${progress.height ? `${progress.height}p` : "Preparing"} | ${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | ${size(transfer?.bytes_per_second ?? 0)}/s | stage ${formatTime(progress.stage_elapsed_seconds)} | elapsed ${formatTime(progress.overall_elapsed_seconds)} | ETA ${formatTime(progress.estimated_remaining_seconds)}`
+        : (worker.videoId ?? "No assigned video");
   li.appendChild(meta);
   if (worker.error) {
     const error = document.createElement("div");

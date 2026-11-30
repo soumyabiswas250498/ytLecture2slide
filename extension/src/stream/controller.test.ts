@@ -3,6 +3,7 @@ import { ApiError } from "../api";
 import { StreamController } from "./controller";
 import { RetainedMedia } from "./retention";
 import type { StreamApi } from "./api";
+import type { Upload } from "./upload";
 import type { Acquire } from "./acquisition";
 import type { Instructions, Job, Progress, Report } from "./contracts";
 const owner = "35262052-eef7-4a73-b47d-d3913b38a633";
@@ -19,6 +20,7 @@ let jobs: Map<string, Job>;
 let reports: Array<{ worker: string; body: Report }>;
 let api: StreamApi;
 let acquire: ReturnType<typeof vi.fn<Acquire>>;
+let upload: ReturnType<typeof vi.fn<Upload>>;
 let retention: RetainedMedia;
 let controller: StreamController;
 function job(worker: string): Job {
@@ -95,7 +97,22 @@ beforeEach(() => {
     report(progress);
     return { blob: new Blob(["test"]), progress };
   });
-  controller = new StreamController(api, acquire, retention, owner);
+  upload = vi.fn(
+    (_worker, _job, _blob, signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+      }),
+  );
+  controller = new StreamController(
+    api,
+    acquire,
+    retention,
+    owner,
+    () => undefined,
+    upload,
+  );
 });
 it("registers and claims only backend capacity, with four isolated downloads", async () => {
   for (let i = 1; i <= 4; i++) jobs.set(`worker-${i}`, job(`worker-${i}`));
@@ -121,12 +138,16 @@ it("backend capacity overrides local preference and changes limit new claims", a
   await controller.tick(1);
   expect(vi.mocked(api.claim).mock.calls.at(-1)?.[0]).toBe("worker-1");
 });
-it("retains downloaded media, heartbeats and never reacquires or reports upload", async () => {
+it("waits for backend upload authorization while retaining complete media", async () => {
   jobs.set("worker-1", job("worker-1"));
   await controller.tick(1);
   await controller.tick(1);
   const current = jobs.get("worker-1")!;
   const id = current.retained_media_id!;
+  vi.mocked(api.poll).mockImplementation(async () => ({
+    ...instructions(current),
+    next_stage: null,
+  }));
   for (let i = 0; i < 4; i++) await controller.tick(1);
   expect(acquire).toHaveBeenCalledTimes(1);
   expect(retention.lookup(id, owner, current.id)?.size).toBe(4);
@@ -312,4 +333,121 @@ it("does not display a previous backend failure as a current preparing error", a
   jobs.set("worker-1", current);
   await controller.tick(1);
   expect(controller.snapshot().workers[0].error).toBeNull();
+});
+
+it("uploads four original Blobs and releases memory only after durable receipt", async () => {
+  for (let i = 1; i <= 4; i++) jobs.set(`worker-${i}`, job(`worker-${i}`));
+  await controller.tick(4);
+  await controller.tick(4);
+  await controller.tick(4);
+  expect(upload).toHaveBeenCalledTimes(4);
+  expect(retention.bytes).toBe(16);
+  for (const [worker, current, blob, , onProgress] of upload.mock.calls) {
+    expect(blob).toBe(
+      retention.lookup(current.retained_media_id!, owner, current.id),
+    );
+    onProgress(2);
+    expect(
+      controller.snapshot().workers.find((w) => w.workerId === worker)?.progress
+        ?.upload?.bytes,
+    ).toBe(2);
+    const backend = jobs.get(worker)!;
+    backend.status = "uploaded";
+    backend.receipt_id = crypto.randomUUID();
+    backend.lease_expires_at = null;
+  }
+  // Acknowledgment arrived through polling even though HTTP responses were lost.
+  await controller.tick(4);
+  expect(retention.bytes).toBe(0);
+  expect(acquire).toHaveBeenCalledTimes(4);
+  jobs.set("worker-1", job("worker-1"));
+  await controller.tick(1);
+  expect(acquire).toHaveBeenCalledTimes(5);
+  await controller.close();
+});
+it("aborts upload on Pause, resumes original Blob and cancels safely", async () => {
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  const originalBlob = upload.mock.calls[0][2];
+  command(current, "pause");
+  await controller.tick(1);
+  expect(upload.mock.calls[0][3].aborted).toBe(true);
+  expect(retention.bytes).toBe(4);
+  command(current, "resume");
+  await controller.tick(1);
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[1][2]).toBe(originalBlob);
+  expect(acquire).toHaveBeenCalledTimes(1);
+  command(current, "cancel");
+  current.status = "cancelled";
+  current.assignment_generation = 2;
+  await controller.tick(1);
+  expect(upload.mock.calls[1][3].aborted).toBe(true);
+  expect(retention.bytes).toBe(0);
+});
+it("reports upload failure once and waits for backend retry without acquisition", async () => {
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  upload.mockRejectedValueOnce(new Error("network"));
+  const original = api.report;
+  api.report = vi.fn(async (worker, id, body) => {
+    const retainedId = jobs.get(worker)!.retained_media_id;
+    const result = await original(worker, id, body);
+    if (body.result === "failure") {
+      jobs.get(worker)!.retained_media_id = retainedId;
+      return instructions(jobs.get(worker)!);
+    }
+    return result;
+  });
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(retention.bytes).toBe(4);
+  expect(acquire).toHaveBeenCalledTimes(1);
+  current.status = "downloaded";
+  await controller.tick(1);
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(acquire).toHaveBeenCalledTimes(1);
+  await controller.close();
+});
+
+it("releases acknowledged Blob even if subsequent polling is offline", async () => {
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  upload.mockImplementation(async (_worker, assigned) => ({
+    ...assigned,
+    status: "uploaded",
+    receipt_id: "durable",
+  }));
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  vi.mocked(api.poll).mockRejectedValue(new TypeError("offline"));
+  await controller.tick(1);
+  expect(retention.bytes).toBe(0);
+  expect(controller.snapshot().workers[0].status).toBe("uploaded");
+});
+it("recovers lost download completion response and uploads retained Blob", async () => {
+  const current = job("worker-1");
+  jobs.set("worker-1", current);
+  const original = api.report;
+  api.report = vi.fn(async (worker, id, body) => {
+    const result = await original(worker, id, body);
+    if (body.result === "download_complete")
+      throw new TypeError("response lost");
+    return result;
+  });
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  expect(upload).toHaveBeenCalledOnce();
+  expect(acquire).toHaveBeenCalledOnce();
+  expect(retention.bytes).toBe(4);
+  await controller.close();
 });

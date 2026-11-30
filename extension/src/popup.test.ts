@@ -217,3 +217,61 @@ it("copies the full persistent trace rather than only the visible tail", async (
     "3 older events",
   );
 });
+
+it("shows durable uploaded status instead of an active uploading stage", async () => {
+  sent.mockImplementation(async ({ action }: { action: string }) => ({
+    ok: true,
+    data:
+      action === "status"
+        ? {
+            capacity: 1,
+            retainedBytes: 0,
+            memoryLimitBytes: 536870912,
+            logs: [],
+            workers: [
+              {
+                workerId: "worker-1",
+                jobId: "job",
+                videoId: "KJ0OdCpIcZ4",
+                title: "Lecture",
+                status: "uploaded",
+                error: null,
+                progress: {
+                  stage: "uploading",
+                  download: {
+                    bytes: 1024,
+                    total_bytes: 1024,
+                    percent: 100,
+                    bytes_per_second: 0,
+                  },
+                  upload: {
+                    bytes: 1024,
+                    total_bytes: 1024,
+                    percent: 100,
+                    bytes_per_second: null,
+                  },
+                  width: 854,
+                  height: 480,
+                  overall_elapsed_seconds: 124,
+                  stage_elapsed_seconds: 0,
+                  estimated_remaining_seconds: null,
+                },
+              },
+            ],
+          }
+        : state,
+  }));
+  changed({ streamStatus: {} });
+  await vi.waitFor(() =>
+    expect(elements.get("workers")?.children).toHaveLength(1),
+  );
+  const card = elements.get("workers")!.children[0];
+  expect(card.children[0].children[1].textContent).toBe("uploaded");
+  expect(card.children[1].attributes["aria-label"]).toBe("worker-1 uploaded");
+  expect(card.children[2].textContent).toBe(
+    "uploaded | 480p | 1.00 KB / 1.00 KB (100.0%) | elapsed 00:02:04",
+  );
+  expect(elements.get("active-workers")?.textContent).toContain(
+    "Active workers: 0",
+  );
+});

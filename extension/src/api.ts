@@ -44,7 +44,7 @@ export class ApiError extends Error {
   }
 }
 
-async function parseResponse(
+export async function parseResponse(
   response: Response,
   context: object = {},
 ): Promise<unknown> {
@@ -121,15 +121,7 @@ export async function api(
   init: RequestInit = {},
   scope: "capture" | "stream" = "capture",
 ): Promise<unknown> {
-  const context =
-    offscreenContext ??
-    (await (async () => {
-      const [stored, backendOrigin] = await Promise.all([
-        chrome.storage.local.get("config"),
-        getBackendOrigin(),
-      ]);
-      return { config: configSchema.parse(stored.config), backendOrigin };
-    })());
+  const context = await getApiContext();
   const {
     backendOrigin,
     config: { token },
@@ -314,5 +306,18 @@ export async function completeJob(
       `/workers/${encodeURIComponent(workerId)}/jobs/${jobId}/complete?${query}`,
       json("POST", {}),
     ),
+  );
+}
+
+export async function getApiContext(): Promise<ApiContext> {
+  return (
+    offscreenContext ??
+    (await (async () => {
+      const [stored, backendOrigin] = await Promise.all([
+        chrome.storage.local.get("config"),
+        getBackendOrigin(),
+      ]);
+      return { config: configSchema.parse(stored.config), backendOrigin };
+    })())
   );
 }
