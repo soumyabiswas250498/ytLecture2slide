@@ -47,7 +47,7 @@ class StreamUploadService:
         self.partial.mkdir(parents=True, exist_ok=True)
 
     @contextmanager
-    def lock(self, name: str, *, blocking: bool = False) -> Iterator[None]:
+    def lock(self, name: str, *, blocking: bool = False) -> Iterator[int]:
         # Lock files persist: unlinking them could allow two locks on different inodes.
         with (self.partial / f"{name}.lock").open("a+b") as handle:
             try:
@@ -55,7 +55,7 @@ class StreamUploadService:
             except BlockingIOError as exc:
                 raise CaptureError("Video transfer already active", 409) from exc
             try:
-                yield
+                yield handle.fileno()
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
@@ -218,7 +218,7 @@ class StreamUploadService:
         receipt = MediaReceipt.model_validate_json(path.read_bytes())
         if receipt.id != job.receipt_id:
             raise CaptureError("Stored video awaiting controller reconciliation")
-        if not self._verify(self.root / f"{job_id}.video", receipt):
+        if not job.video_cleaned and not self._verify(self.root / f"{job_id}.video", receipt):
             raise CaptureError("Stored video integrity check failed; file preserved")
         return receipt
 
@@ -229,6 +229,9 @@ class StreamUploadService:
                     path.unlink()
         for path in self.root.glob("*.json"):
             receipt = MediaReceipt.model_validate_json(path.read_bytes())
+            current = self.controller.get(receipt.job_id)
+            if current.video_cleaned or current.status == "completed":
+                continue
             if not self._verify(self.root / f"{receipt.job_id}.video", receipt):
                 logger.error("Stored video integrity failure", extra={"job_id": receipt.job_id})
                 continue

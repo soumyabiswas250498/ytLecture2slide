@@ -37,6 +37,10 @@ class Settings(BaseSettings):
 
     capture_enabled: bool = False
     capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
+    stream_processing_limit: int = Field(default=1, ge=1, le=4)
+    stream_ffmpeg_path: str = "ffmpeg"
+    stream_ffprobe_path: str = "ffprobe"
+    stream_processing_timeout_seconds: int = Field(default=21600, ge=60)
     stream_progress_persist_seconds: float = Field(default=2.0, ge=0.1, le=60)
     stream_max_upload_bytes: int = Field(default=512 * 1024 * 1024, ge=1)
     stream_storage_max_bytes: int = Field(default=10 * 1024 * 1024 * 1024, ge=1)

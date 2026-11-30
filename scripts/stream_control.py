@@ -32,6 +32,30 @@ def backend_error(status: int, raw: bytes) -> str:
     return f"Backend HTTP {status}: {message}"
 
 
+def display_durations(value: object) -> object:
+    """Render known duration measurements while leaving API timestamps intact."""
+    duration_keys = {
+        "stage_elapsed_seconds",
+        "overall_elapsed_seconds",
+        "estimated_remaining_seconds",
+        "duration",
+    }
+    if isinstance(value, list):
+        return [display_durations(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        if key in duration_keys and isinstance(item, (int, float)):
+            seconds = max(0, int(item))
+            result[str(key)] = (
+                f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+            )
+        else:
+            result[str(key)] = display_durations(item)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -47,10 +71,12 @@ def main() -> None:
     queue.add_argument("state", choices=["running", "paused", "status"])
     control = commands.add_parser("control")
     control.add_argument("job_id", type=UUID)
-    control.add_argument(
-        "action", choices=["start", "pause", "resume", "cancel", "retry"]
-    )
+    control.add_argument("action", choices=["start", "pause", "resume", "cancel", "retry"])
     commands.add_parser("jobs")
+    status = commands.add_parser("status", help="Show persisted processing progress and errors")
+    status.add_argument("job_id", type=UUID)
+    regenerate = commands.add_parser("regenerate", help="Regenerate PDF from stored screenshots")
+    regenerate.add_argument("job_id", type=UUID)
     receipt = commands.add_parser("receipt", help="Verify durable backend video and show receipt")
     receipt.add_argument("job_id", type=UUID)
     capacity = commands.add_parser("capacity")
@@ -70,20 +96,14 @@ def main() -> None:
         )
     ):
         parser.error("Backend must be an HTTPS or loopback HTTP origin")
-    token = os.getenv("CAPTURE_ADMIN_TOKEN") or getpass.getpass(
-        "Backend administrator token: "
-    )
+    token = os.getenv("CAPTURE_ADMIN_TOKEN") or getpass.getpass("Backend administrator token: ")
     if not token:
         parser.error("Administrator token required")
 
     def request(method: str, path: str, payload: object = None) -> object:
         data = json.dumps(payload).encode() if payload is not None else None
-        connection_type = (
-            HTTPSConnection if parsed.scheme == "https" else HTTPConnection
-        )
-        with closing(
-            connection_type(parsed.hostname or "", parsed.port, timeout=20)
-        ) as connection:
+        connection_type = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
+        with closing(connection_type(parsed.hostname or "", parsed.port, timeout=20)) as connection:
             connection.request(
                 method,
                 "/api/v1" + path,
@@ -95,9 +115,7 @@ def main() -> None:
             )
             with connection.getresponse() as response:
                 if not 200 <= response.status < 300:
-                    raise ValueError(
-                        backend_error(response.status, response.read(8192))
-                    )
+                    raise ValueError(backend_error(response.status, response.read(8192)))
                 result: object = json.load(response)
                 return result
 
@@ -117,12 +135,14 @@ def main() -> None:
             result = (
                 request("GET", "/stream/queue")
                 if args.state == "status"
-                else request(
-                    "PUT", "/stream/queue", {"running": args.state == "running"}
-                )
+                else request("PUT", "/stream/queue", {"running": args.state == "running"})
             )
         elif args.command == "control":
             result = request("POST", f"/stream/jobs/{args.job_id}/{args.action}")
+        elif args.command == "status":
+            result = request("GET", f"/stream/jobs/{args.job_id}")
+        elif args.command == "regenerate":
+            result = request("POST", f"/capture/jobs/{args.job_id}/pdf")
         elif args.command == "receipt":
             result = request("GET", f"/stream/jobs/{args.job_id}/media")
         elif args.command == "capacity":
@@ -133,7 +153,7 @@ def main() -> None:
             result = request("PUT", "/capture/admin/settings", current)
         else:
             result = request("GET", "/stream/jobs?limit=200")
-        print(json.dumps(result, indent=2))
+        print(json.dumps(display_durations(result), indent=2))
     except (OSError, HTTPException, ValueError) as error:
         print(f"Request failed: {error}", file=sys.stderr)
         sys.exit(1)

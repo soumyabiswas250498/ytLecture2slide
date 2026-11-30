@@ -497,3 +497,12 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - Diagnose rejected Start while an existing capture awaited user action with 66/81 screenshots saved after a stale-frame check.
 - Show validated backend capture errors, recover unfinished job status/progress before creating a new job, preserve active tab/generation and screenshots, and guide explicit Resume/Cancel. Clear superseded new-job request metadata when resuming/recovering; retain the IndexedDB screenshot outbox.
 - Add regression tests for actionable errors, safe fallback errors, recovery without automatic capture, running-job identity and completed/cancelled/failed jobs.
+
+## Phase 9.4 — 2026-11-30
+
+- Automatically process durable stream uploads with native FFprobe/full FFmpeg decoding, SHA-256
+  validation, interval screenshots, exact JPEG quality 85 and the existing lossless PDF pipeline.
+- Separate backend capacity; preserve frames on controls/restart; expose processing metrics and CLI
+  status/regeneration. Publish stream PDFs through existing library/preview routes.
+- Verify exact screenshot/PDF correspondence before durable completion and recoverable video cleanup;
+  retain receipts, failed sources, historical screenshots and PDFs. Add synthetic native regressions.

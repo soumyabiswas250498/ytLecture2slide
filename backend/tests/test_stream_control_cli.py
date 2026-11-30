@@ -77,3 +77,18 @@ def test_receipt_uses_authenticated_read_only_verification(monkeypatch: pytest.M
     call = connection.request.call_args
     assert call.args == ("GET", f"/api/v1/stream/jobs/{job}/media")
     assert call.kwargs["headers"]["Authorization"] == "Bearer test-admin-token"
+
+
+def test_processing_durations_are_hhmmss() -> None:
+    formatter = cast(Callable[[object], object], runpy.run_path(str(SCRIPT))["display_durations"])
+    assert formatter(
+        {
+            "processing": {"duration": 3661.5},
+            "progress": {"overall_elapsed_seconds": 65, "estimated_remaining_seconds": None},
+            "created_at": 99,
+        }
+    ) == {
+        "processing": {"duration": "01:01:01"},
+        "progress": {"overall_elapsed_seconds": "00:01:05", "estimated_remaining_seconds": None},
+        "created_at": 99,
+    }

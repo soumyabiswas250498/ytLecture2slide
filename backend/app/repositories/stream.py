@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text
 
 from app.domain.capture import CaptureError
 from app.domain.stream import StreamJob
@@ -22,7 +22,11 @@ class StreamTransaction(CaptureTransaction):
         return StreamJob.model_validate_json(row.payload)
 
     def stream_jobs(
-        self, *, leased_only: bool = False, eligible_only: bool = False
+        self,
+        *,
+        leased_only: bool = False,
+        eligible_only: bool = False,
+        processing_only: bool = False,
     ) -> Iterator[StreamJob]:
         statement = (
             select(CaptureJobRecord.payload)
@@ -30,6 +34,21 @@ class StreamTransaction(CaptureTransaction):
             .order_by(CaptureJobRecord.created_at, CaptureJobRecord.id)
             .execution_options(yield_per=20)
         )
+        if processing_only:
+            statement = statement.where(
+                or_(
+                    CaptureJobRecord.status.in_(
+                        {"uploaded", "validating", "extracting", "generating_pdf", "retrying"}
+                    ),
+                    (CaptureJobRecord.status == "completed")
+                    & (
+                        func.coalesce(
+                            func.json_extract(CaptureJobRecord.payload, "$.video_cleaned"), 0
+                        )
+                        == 0
+                    ),
+                )
+            )
         if leased_only:
             statement = statement.where(CaptureJobRecord.lease_expires_at.is_not(None))
         if eligible_only:

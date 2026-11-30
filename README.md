@@ -1,10 +1,10 @@
 # ytLecture2slide
 
-Phase 9.3 transfers complete retained videos to the backend using one authenticated streaming
-request per attempt, with size/SHA-256 verification, durable receipts and backend-owned controls.
-Verified jobs stop at `uploaded`; videos remain in the application-data volume for Phase 9.4.
-Capacity remains backend-controlled (1–4; current setting preserved). Legacy Canvas stays available.
-See [implementation, verification and manual testing](docs/PHASE9_3_REPORT.md).
+Phase 9.4 automatically validates uploaded videos with native FFprobe/FFmpeg, extracts interval
+screenshots and publishes verified PDFs to the existing library. Backend processing capacity defaults
+to one independently of extension download slots. Interrupted work reuses verified screenshots;
+source videos are removed only after durable, verified PDF completion. Legacy Canvas stays available.
+See [implementation, verification and manual testing](docs/PHASE9_4_REPORT.md).
 
 A self-hosted workspace for discovering educational YouTube lectures, capturing authorized
 frames with a regular Chrome extension, and producing timestamped image PDFs locally.
@@ -323,3 +323,22 @@ Nginx streams `/api/v1/stream/` bodies without request buffering; backend settin
 `python3 scripts/stream_control.py receipt JOB_UUID` rehashes the stored video and shows its receipt.
 Reloading the extension loses ephemeral Blobs; the backend schedules any required reacquisition
 within its existing retry budget. One live acquisition/upload is verified; broader manual control/recovery tests remain user-assisted.
+
+### Phase 9.4: backend video processing
+
+A durable stream upload automatically enters native FFprobe/FFmpeg validation, screenshot
+extraction and the existing PDF generator/library. Install `ffmpeg` (including `ffprobe`) for local
+backend development; Docker installs it. No Python dependencies were added.
+`STREAM_PROCESSING_LIMIT=1` controls backend capacity independently of extension slots (1–4).
+`STREAM_PROCESSING_TIMEOUT_SECONDS=21600` bounds each stage; binary paths can be overridden with
+`STREAM_FFMPEG_PATH` / `STREAM_FFPROBE_PATH` locally. Extraction uses the existing dashboard screenshot
+interval (default 60 seconds), native resolution, and JPEG quality 85. Existing committed frames are
+verified and reused after interruption. Full decode validation can take time before extraction starts.
+
+Use `python3 scripts/stream_control.py status JOB_UUID` for separate persisted processing metrics
+and HH:MM:SS durations; `control JOB_UUID pause|resume|cancel|retry` controls the backend after upload.
+`regenerate JOB_UUID` reuses screenshots, including after the temporary video has been cleaned.
+PDF Library supports preview, download, screenshots, regeneration and deletion through the existing
+capture routes. Videos are removed only after verified PDF publication and durable completion;
+receipt manifests remain. Failed/cancelled videos remain available for investigation/retry.
+Manual steps and actual verification results: [Phase 9.4 report](docs/PHASE9_4_REPORT.md).

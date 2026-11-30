@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from app.core.config import Settings
@@ -59,6 +60,9 @@ from app.services.capture_recovery import (
 from app.services.capture_storage import restore_frames, restore_timestamp, verify_archive
 from app.services.exclusion import VideoExclusionService
 
+if TYPE_CHECKING:
+    from app.services.stream_processing import StreamProcessingService
+
 logger = logging.getLogger("app.capture")
 
 
@@ -73,6 +77,7 @@ class CaptureService:
         pdfs: PdfRepository | None = None,
         exclusion: VideoExclusionService | None = None,
     ) -> None:
+        self.stream_processing: StreamProcessingService | None = None
         self.repository = repository
         self.settings = settings
         self.root = (settings.storage_dir / "chrome-capture-poc").resolve()
@@ -1101,6 +1106,8 @@ class CaptureService:
         return result_job
 
     def generate_pdf(self, owner: str | None, job_id: str, *, wait: bool = False) -> CaptureJob:
+        if self.stream_processing and self.stream_processing.owns(job_id):
+            return self.stream_processing.regenerate(job_id)
         with self.repository.transaction() as tx:
             job = tx.job(owner, job_id)
             if job.status not in {"completed", "generating_pdf", "failed"}:
@@ -1237,6 +1244,17 @@ class CaptureService:
                 self._pdf_cancellations.pop(job_id, None)
 
     def screenshot_page(self, job_id: str, page: int, page_size: int) -> ScreenshotPage:
+        if self.stream_processing and self.stream_processing.owns(job_id):
+            stream_job = self.stream_processing.controller.get(job_id)
+            timestamps = stream_job.timestamps[(page - 1) * page_size : page * page_size]
+            with self.repository.transaction() as tx:
+                frames = {f.timestamp: f for f in tx.frames(job_id, timestamps)}
+            return ScreenshotPage(
+                items=[ScreenshotItem(timestamp=t, frame=frames.get(t)) for t in timestamps],
+                total=len(stream_job.timestamps),
+                page=page,
+                page_size=page_size,
+            )
         with self.repository.transaction() as tx:
             job = tx.job(None, job_id)
             timestamps = job.timestamps[(page - 1) * page_size : page * page_size]
@@ -1252,6 +1270,16 @@ class CaptureService:
             )
 
     def screenshot_bytes(self, job_id: str, timestamp: int) -> bytes:
+        if self.stream_processing and self.stream_processing.owns(job_id):
+            stream_job = self.stream_processing.controller.get(job_id)
+            if timestamp not in stream_job.captured:
+                raise CaptureError("Screenshot not found", 404)
+            path = self._frame_path(job_id, timestamp)
+            with self.repository.transaction() as tx:
+                frames = tx.frames(job_id, [timestamp])
+            if not frames or not verify_jpeg_file(path, frames[0].sha256):
+                raise CaptureError("Screenshot integrity check failed", 409)
+            return path.read_bytes()
         with self.repository.transaction() as tx:
             job = tx.job(None, job_id)
             if timestamp not in job.captured:
@@ -1270,6 +1298,9 @@ class CaptureService:
             return path.read_bytes()
 
     def delete_pdf(self, job_id: str) -> None:
+        if self.stream_processing and self.stream_processing.owns(job_id):
+            self.stream_processing.delete_pdf(job_id)
+            return
         with self.repository.transaction() as tx:
             job = tx.job(None, job_id)
             if job.status == "generating_pdf":
@@ -1284,6 +1315,12 @@ class CaptureService:
             tx.save(None, job)
 
     def pdf_path(self, owner: str | None, job_id: str) -> Path:
+        if self.stream_processing and self.stream_processing.owns(job_id):
+            stream_job = self.stream_processing.controller.get(job_id)
+            path = self._pdf_file_path(job_id)
+            if not stream_job.pdf_size or path.is_symlink() or not path.is_file():
+                raise CaptureError("Generate the PDF first", 404)
+            return path
         job = self.get(owner, job_id)
         path = self._pdf_file_path(job.id)
         if not job.pdf_size or path.is_symlink() or not path.is_file():

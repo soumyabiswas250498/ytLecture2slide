@@ -32,6 +32,7 @@ from app.services.capture import CaptureService
 from app.services.exclusion import VideoExclusionService
 from app.services.pdfs import PdfService
 from app.services.stream import StreamService
+from app.services.stream_processing import StreamProcessingService
 from app.services.stream_upload import StreamUploadService
 
 
@@ -82,6 +83,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             app.state.stream_service = StreamService(StreamRepository(sessions), config)
             app.state.stream_upload_service = StreamUploadService(app.state.stream_service)
+            app.state.stream_processing_service = StreamProcessingService(
+                app.state.stream_upload_service, app.state.capture_service
+            )
+            app.state.capture_service.stream_processing = app.state.stream_processing_service
             if inspect(engine).has_table("app_settings"):
                 app.state.capture_service.load_dashboard_settings()
             if inspect(engine).has_table("capture_jobs") and inspect(engine).has_table(
@@ -90,9 +95,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.stream_upload_service.recover()
                 app.state.stream_service.recover()
                 app.state.capture_service.recover_on_startup()
+                app.state.stream_processing_service.start()
             logging.getLogger("app").info("Application started")
             yield
         finally:
+            if hasattr(app.state, "stream_processing_service"):
+                app.state.stream_processing_service.shutdown()
             if hasattr(app.state, "capture_service"):
                 app.state.capture_service.shutdown()
             if getattr(app.state, "youtube_client", None) is not None:

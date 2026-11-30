@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
@@ -28,6 +28,14 @@ from app.services.stream_upload import StreamUploadService, UploadMetadata
 
 __all__ = ["stream_client"]
 DATA = b"complete authorized local test media" * 1000
+
+
+@pytest.fixture(autouse=True)
+def isolate_transfer_contract() -> Iterator[None]:
+    # These transfer tests intentionally upload non-video bytes and assert receipt states.
+    # Native execution/automatic startup is covered with real media in test_stream_processing.
+    with patch("app.services.stream_processing.StreamProcessingService.start"):
+        yield
 
 
 def transfer(client: TestClient) -> StreamUploadService:

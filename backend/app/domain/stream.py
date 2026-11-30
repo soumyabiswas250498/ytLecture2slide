@@ -138,6 +138,23 @@ class StreamCommand(CaptureInput):
     invalidated_at: float | None = None
 
 
+class ProcessingProgress(CaptureInput):
+    validation: Literal["pending", "validating", "valid", "failed"] = "pending"
+    total_frames: int = 0
+    extracted_frames: int = 0
+    extraction_percent: float = 0
+    pdf_percent: float = 0
+    frames_per_second: float | None = None
+    stage_started_at: float | None = None
+    started_at: float | None = None
+    stage_elapsed: str = "00:00:00"
+    overall_elapsed: str = "00:00:00"
+    eta: str | None = None
+    duration: float | None = None
+    width: int | None = None
+    height: int | None = None
+
+
 class StreamJob(CaptureInput):
     id: str
     request: StreamCreate
@@ -160,6 +177,11 @@ class StreamJob(CaptureInput):
     created_at: float
     updated_at: float
     progress_saved_at: float = 0
+    processing: ProcessingProgress = Field(default_factory=ProcessingProgress)
+    timestamps: list[int] = Field(default_factory=list)
+    captured: list[int] = Field(default_factory=list)
+    pdf_size: int = 0
+    video_cleaned: bool = False
 
 
 class AssignmentRef(CaptureInput):

@@ -210,3 +210,10 @@ Phase statuses: Not started / In progress / Blocked / Implemented (verification 
 - Phase 8.1A resolution follow-up (2026-11-29): accept 360p/480p/720p with shared start/resume/seek validation and no upscaling. Lower-resolution live tests remain pending; previous 720p evidence is unchanged.
 
 - Phase 8.1A conflict fix: preserve unfinished job state on Start, require explicit Resume/Cancel, and surface validated backend conflict details. Interrupted 66/81-frame live job remains recoverable; full acceptance is still pending.
+
+## Phase 9.4 — Backend video processing
+
+Implemented native validation/extraction, independent backend capacity, resumable frame storage,
+verified PDF/library publication, persisted progress and recoverable source cleanup. Automated and
+Docker verification are recorded in `docs/PHASE9_4_REPORT.md`. User-assisted authorized-video testing
+remains manual. Stop at Phase 9.4; subsequent work requires explicit approval.

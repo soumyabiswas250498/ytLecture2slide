@@ -156,7 +156,7 @@ class PdfRepository:
             .outerjoin(ChannelRecord, ChannelRecord.id == VideoRecord.channel_id)
             .where(
                 func.json_extract(payload, "$.pdf_size") > 0,
-                CaptureJobRecord.processing_mode == "canvas",
+                CaptureJobRecord.processing_mode.in_({"canvas", "stream"}),
             )
         )
         library = union_all(historical, captures).subquery()

@@ -330,3 +330,16 @@ XHR for native progress. Polling/heartbeats continue independently. Pause/cancel
 request; resume/retry restarts it from byte zero using retained media. Polling can recover a lost
 HTTP acknowledgment. Both receipt paths release memory; no extension queue/retry policy or
 Downloads-directory copy is added. The logical 512 MiB download/retention budget is unchanged.
+
+### Stream backend processing (Phase 9.4)
+
+`StreamProcessingService` schedules durable receipts independently of extension assignments, using
+persistent slot/job `flock` locks and serialized SQLite state updates. `NativeVideo` isolates native
+FFprobe inspection, complete FFmpeg decoding and cancellable extraction. Children inherit job locks
+so a killed parent cannot permit overlapping execution while its child still runs. Existing
+`CaptureFrameRecord` and capture directories hold chronological JPEGs; the existing PyMuPDF generator
+and exact JPEG archive verifier publish PDFs before completion commits. Capture preview/library
+adapters support stream artifacts without placing stream jobs in the legacy Canvas queue. Additive
+JSON payload fields retain compatibility; no SQL schema migration or new Python dependency is needed.
+Completion commits before source deletion; directory fsync and a cleanup marker make deletion
+idempotent/recoverable. Receipt manifests remain after source removal.

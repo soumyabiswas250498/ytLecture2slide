@@ -18,7 +18,7 @@ CaptureStatus = Literal[
     "failed",
     "cancelled",
 ]
-CaptureStrategy = Literal["canvas", "tab", "visible"]
+CaptureStrategy = Literal["canvas", "tab", "visible", "ffmpeg"]
 WorkerStatus = Literal["idle", "assigned", "capturing", "offline", "error"]
 FailureCategory = Literal["transient", "intervention_required", "permanent"]
 
