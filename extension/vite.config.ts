@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 
 const backendOrigin = new URL(
-  process.env.CAPTURE_BACKEND_ORIGIN ?? "http://127.0.0.1:8000",
+  process.env.CAPTURE_BACKEND_ORIGIN ?? "http://127.0.0.1:8080",
 );
 const dashboardOrigin = new URL(
   process.env.CAPTURE_DASHBOARD_ORIGIN ?? backendOrigin.origin,
@@ -36,17 +36,44 @@ export default defineConfig({
           source: JSON.stringify(
             {
               manifest_version: 3,
-              name: "Lecture frame capture",
-              version: "0.2.0",
-              minimum_chrome_version: "116",
-              permissions: ["scripting", "storage", "tabs", "tabGroups"],
+              name: "Lecture stream workers",
+              version: "0.3.0",
+              minimum_chrome_version: "120",
+              permissions: [
+                "scripting",
+                "storage",
+                "tabs",
+                "tabGroups",
+                "offscreen",
+                "webRequest",
+                "declarativeNetRequest",
+                "alarms",
+              ],
               host_permissions: [
                 "http://127.0.0.1/*",
                 "http://localhost/*",
                 "https://www.youtube.com/*",
+                "https://*.googlevideo.com/*",
               ],
               optional_host_permissions: ["https://*/*"],
+              declarative_net_request: {
+                rule_resources: [
+                  {
+                    id: "strip_youtube_frame_headers",
+                    enabled: true,
+                    path: "rules/strip-youtube-frame-headers.json",
+                  },
+                ],
+              },
               background: { service_worker: "worker.js", type: "module" },
+              content_scripts: [
+                {
+                  matches: ["https://www.youtube.com/watch*"],
+                  js: ["mute-iframe.js"],
+                  all_frames: true,
+                  run_at: "document_start",
+                },
+              ],
               action: { default_popup: "popup.html" },
               content_security_policy: {
                 extension_pages:
@@ -68,7 +95,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: "popup.html",
-        worker: "src/worker.ts",
+        worker: "src/stream-background.ts",
+        offscreen: "offscreen.html",
       },
       output: {
         entryFileNames: "[name].js",

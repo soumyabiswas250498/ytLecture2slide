@@ -1,0 +1,458 @@
+import { trace } from "./trace";
+import { acquisitionFailure } from "./failure";
+import { ApiError } from "../api";
+import type { Acquire } from "./acquisition";
+import type { StreamApi } from "./api";
+import type {
+  Instructions,
+  Job,
+  Progress,
+  Report,
+  StreamView,
+  WorkerView,
+} from "./contracts";
+import { RetainedMedia } from "./retention";
+
+interface Slot {
+  id: string;
+  job: Job | null;
+  lastJob?: Job;
+  controller?: AbortController;
+  task?: Promise<void>;
+  progress: Progress | null;
+  outcome?: { id: string; progress: Progress } | { failure: string };
+  error: string | null;
+  key: string;
+  startedAt?: number;
+  stageStartedAt?: number;
+  leaseTimer?: ReturnType<typeof setTimeout>;
+}
+const stoppedStates = new Set([
+  "cancelled",
+  "failed",
+  "awaiting_user_action",
+  "completed",
+]);
+function preparing(): Progress {
+  return {
+    stage: "preparing",
+    download: {
+      bytes: 0,
+      total_bytes: null,
+      percent: null,
+      bytes_per_second: null,
+    },
+    width: null,
+    height: null,
+    stage_elapsed_seconds: 0,
+    overall_elapsed_seconds: 0,
+    estimated_remaining_seconds: null,
+  };
+}
+export class StreamController {
+  private slots = new Map<string, Slot>();
+  private capacity = 0;
+  private logs: string[] = [];
+  private busy = false;
+  constructor(
+    private api: StreamApi,
+    private acquire: Acquire,
+    readonly retention: RetainedMedia,
+    private owner: string,
+    private importantChange: () => void = () => undefined,
+  ) {}
+  snapshot(): StreamView {
+    return {
+      capacity: this.capacity,
+      retainedBytes: this.retention.bytes,
+      memoryLimitBytes: this.retention.limitBytes,
+      logs: [...this.logs],
+      workers: [...this.slots.values()].map((slot): WorkerView => ({
+        workerId: slot.id,
+        jobId: slot.job?.id ?? slot.lastJob?.id ?? null,
+        videoId: (slot.job ?? slot.lastJob)?.request.youtube_video_id ?? null,
+        title: (slot.job ?? slot.lastJob)?.request.title ?? "",
+        status: (slot.job ?? slot.lastJob)?.status ?? "idle",
+        progress: this.currentProgress(slot) ?? slot.job?.progress ?? null,
+        error:
+          slot.error ??
+          (["retrying", "failed", "awaiting_user_action"].includes(
+            (slot.job ?? slot.lastJob)?.status ?? "",
+          )
+            ? ((slot.job ?? slot.lastJob)?.failure_reason ?? null)
+            : null),
+      })),
+    };
+  }
+  private log(slot: Slot, reason: string): void {
+    slot.error = reason;
+    trace("worker.diagnostic", {
+      workerId: slot.id,
+      jobId: slot.job?.id,
+      generation: slot.job?.assignment_generation,
+      reason,
+    });
+    this.logs.push(
+      `${new Date().toISOString().slice(11, 19)} ${slot.id} ${slot.job?.id ?? "idle"}: ${reason}`,
+    );
+    this.logs = this.logs.slice(-30);
+  }
+  async tick(capacity: number): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      this.capacity = Math.max(0, Math.min(4, capacity));
+      for (let index = 1; index <= this.capacity; index++) {
+        const id = `worker-${index}`;
+        if (!this.slots.has(id))
+          this.slots.set(id, {
+            id,
+            job: null,
+            progress: null,
+            error: null,
+            key: "",
+          });
+      }
+      // Existing leased workers keep heartbeats on capacity decrease. Backend caps new claims.
+      await Promise.all(
+        [...this.slots.values()].map((slot) =>
+          this.tickSlot(slot, Number(slot.id.split("-")[1]) <= this.capacity),
+        ),
+      );
+    } finally {
+      this.busy = false;
+    }
+  }
+  private async stop(slot: Slot, discardOutcome = true): Promise<void> {
+    trace("worker.cleanup.started", {
+      workerId: slot.id,
+      jobId: slot.job?.id,
+      assignment: slot.key,
+      discardOutcome,
+    });
+    clearTimeout(slot.leaseTimer);
+    slot.controller?.abort();
+    await slot.task;
+    slot.task = undefined;
+    slot.controller = undefined;
+    this.retention.releasePartial(slot.key);
+    if (
+      discardOutcome &&
+      slot.outcome &&
+      "id" in slot.outcome &&
+      slot.outcome.id !== slot.job?.retained_media_id
+    )
+      this.retention.discard(slot.outcome.id);
+    if (discardOutcome) slot.outcome = undefined;
+    slot.progress = null;
+    trace("worker.cleanup.finished", {
+      workerId: slot.id,
+      jobId: slot.job?.id,
+      mediaBytes: this.retention.bytes,
+    });
+  }
+  async close(): Promise<void> {
+    await Promise.all([...this.slots.values()].map((slot) => this.stop(slot)));
+    this.retention.clear();
+    this.slots.clear();
+  }
+  private async send(
+    slot: Slot,
+    body: Omit<Report, "assignment_generation">,
+  ): Promise<Instructions> {
+    const job = slot.job!;
+    const result = await this.api.report(slot.id, job.id, {
+      assignment_generation: job.assignment_generation,
+      ...body,
+    });
+    trace("worker.backend_state", {
+      workerId: slot.id,
+      jobId: job.id,
+      generation: job.assignment_generation,
+      previous: job.status,
+      current: result.job?.status,
+      desired: result.job?.desired_state,
+      nextStage: result.next_stage,
+      retryAt: result.retry_at,
+    });
+    slot.job = result.job;
+    this.watchLease(slot);
+    return result;
+  }
+  private watchLease(slot: Slot): void {
+    clearTimeout(slot.leaseTimer);
+    if (!slot.controller || slot.job?.lease_expires_at == null) return;
+    slot.leaseTimer = setTimeout(
+      () => {
+        trace("worker.lease.expired", {
+          workerId: slot.id,
+          jobId: slot.job?.id,
+        });
+        slot.controller?.abort();
+      },
+      Math.max(0, slot.job.lease_expires_at * 1000 - Date.now()),
+    );
+    // Node test runner must not wait for Chrome's lease watchdog.
+    if (typeof slot.leaseTimer === "object" && "unref" in slot.leaseTimer)
+      slot.leaseTimer.unref();
+  }
+  private currentProgress(slot: Slot): Progress | null {
+    if (!slot.progress || !slot.startedAt || slot.outcome) return slot.progress;
+    return {
+      ...slot.progress,
+      overall_elapsed_seconds: (Date.now() - slot.startedAt) / 1000,
+      stage_elapsed_seconds:
+        (Date.now() - (slot.stageStartedAt ?? slot.startedAt)) / 1000,
+    };
+  }
+  private launch(slot: Slot): void {
+    const job = slot.job!;
+    const controller = new AbortController();
+    slot.controller = controller;
+    slot.startedAt = Date.now();
+    slot.stageStartedAt = Date.now();
+    this.watchLease(slot);
+    slot.key = `${job.id}:${job.assignment_generation}:${crypto.randomUUID()}`;
+    slot.progress = preparing();
+    trace("worker.acquisition.started", {
+      workerId: slot.id,
+      jobId: job.id,
+      generation: job.assignment_generation,
+      assignment: slot.key,
+      videoId: job.request.youtube_video_id,
+    });
+    slot.task = this.acquire(
+      slot.key,
+      job.request.youtube_video_id,
+      controller.signal,
+      (progress) => {
+        if (!controller.signal.aborted) {
+          const changed = slot.progress?.stage !== progress.stage;
+          if (changed) slot.stageStartedAt = Date.now();
+          slot.progress = progress;
+          if (changed) this.importantChange();
+        }
+      },
+    )
+      .then(({ blob, progress }) => {
+        if (controller.signal.aborted) {
+          this.retention.releasePartial(slot.key);
+          return;
+        }
+        const id = this.retention.retain(slot.key, this.owner, job.id, blob);
+        slot.outcome = { id, progress };
+        slot.progress = progress;
+        this.importantChange();
+      })
+      .catch((error: unknown) => {
+        this.retention.releasePartial(slot.key);
+        if (!controller.signal.aborted) {
+          const failure = acquisitionFailure(error, "stream_acquisition");
+          slot.outcome = { failure: failure.reason };
+          this.log(
+            slot,
+            `Acquisition failed: ${failure.reason} [${failure.phase}; ${failure.kind}]; reported to backend`,
+          );
+          this.importantChange();
+        }
+      });
+  }
+  private async tickSlot(slot: Slot, eligible: boolean): Promise<void> {
+    try {
+      let instructions: Instructions;
+      if (!slot.job) {
+        if (!eligible) return;
+        await this.api.register(slot.id);
+        instructions = await this.api.claim(slot.id);
+      } else {
+        if (
+          slot.job.lease_expires_at !== null &&
+          slot.job.lease_expires_at * 1000 <= Date.now()
+        )
+          await this.stop(slot);
+        try {
+          instructions = await this.api.poll(
+            slot.id,
+            slot.job.id,
+            slot.job.assignment_generation,
+          );
+        } catch (error) {
+          if (
+            error instanceof ApiError &&
+            [401, 403, 404, 409].includes(error.status ?? 0)
+          ) {
+            await this.stop(slot);
+            slot.job = null;
+          }
+          throw error;
+        }
+      }
+      const previous = slot.job;
+      const job = instructions.job;
+      if (!job) {
+        slot.job = null;
+        return;
+      }
+      const cancel =
+        job.command?.action === "cancel" &&
+        job.command.assignment_generation === previous?.assignment_generation;
+      if (
+        job.assigned_installation_id !== this.owner ||
+        job.assigned_worker_id !== slot.id ||
+        (previous &&
+          previous.assignment_generation !== job.assignment_generation &&
+          !cancel)
+      ) {
+        await this.stop(slot);
+        slot.job = null;
+        throw new Error("Obsolete assignment rejected");
+      }
+      if (!previous) {
+        slot.error = null;
+        slot.lastJob = undefined;
+      }
+      trace("worker.instructions", {
+        workerId: slot.id,
+        jobId: job.id,
+        generation: job.assignment_generation,
+        status: job.status,
+        desired: job.desired_state,
+        command: job.command,
+        nextStage: instructions.next_stage,
+        retryAt: instructions.retry_at,
+      });
+      slot.job = job;
+      this.watchLease(slot);
+      if (slot.controller?.signal.aborted) await this.stop(slot);
+      const command = job.command;
+      if (
+        command &&
+        command.acknowledged_at === null &&
+        command.invalidated_at === null
+      ) {
+        trace("worker.command.execute", {
+          workerId: slot.id,
+          jobId: job.id,
+          command,
+        });
+        if (command.action === "pause" || command.action === "cancel") {
+          await this.stop(slot);
+          if (command.action === "cancel" && job.retained_media_id)
+            this.retention.discard(job.retained_media_id);
+        } else {
+          // Execute reset/readiness locally, then acknowledge. Acquisition reports follow ack.
+          await this.stop(slot);
+          slot.error = null;
+        }
+        instructions = await this.api.report(slot.id, job.id, {
+          assignment_generation: command.assignment_generation,
+          command_id: command.id,
+        });
+        slot.job = instructions.job;
+        trace("worker.command.acknowledged", {
+          workerId: slot.id,
+          jobId: job.id,
+          commandId: command.id,
+        });
+      }
+      if (!slot.job) return;
+      if (stoppedStates.has(slot.job.status)) {
+        await this.stop(slot);
+        slot.lastJob = slot.job;
+        slot.job = null;
+        return;
+      }
+      if (slot.job.desired_state !== "running") {
+        await this.send(slot, {});
+        return;
+      }
+      if (slot.job.retained_media_id) {
+        if (
+          !this.retention.lookup(
+            slot.job.retained_media_id,
+            this.owner,
+            slot.job.id,
+          )
+        ) {
+          await this.send(slot, { result: "media_missing" });
+        } else {
+          // Phase 9.2 ends here. Retain and heartbeat; never enter upload or reacquire.
+          await this.send(slot, {});
+        }
+        return;
+      }
+      if (slot.outcome) {
+        const outcome = slot.outcome;
+        if ("failure" in outcome) {
+          await this.send(slot, {
+            result: "failure",
+            failure_reason: outcome.failure,
+          });
+        } else {
+          if (slot.job.status !== "downloading")
+            await this.send(slot, { progress: outcome.progress });
+          await this.send(slot, {
+            result: "download_complete",
+            retained_media_id: outcome.id,
+            progress: outcome.progress,
+          });
+          await this.send(slot, {
+            progress: { ...outcome.progress, stage: "downloaded" },
+          });
+        }
+        clearTimeout(slot.leaseTimer);
+        slot.outcome = undefined;
+        slot.task = undefined;
+        slot.controller = undefined;
+        slot.progress = null;
+        return;
+      }
+      if (
+        instructions.retry_at !== null &&
+        instructions.retry_at * 1000 > Date.now()
+      ) {
+        await this.send(slot, {});
+        return;
+      }
+      if (slot.task) {
+        await this.send(
+          slot,
+          this.currentProgress(slot)
+            ? { progress: this.currentProgress(slot)! }
+            : {},
+        );
+        return;
+      }
+      if (
+        instructions.next_stage === "preparing" ||
+        instructions.next_stage === "downloading"
+      ) {
+        if (slot.job.status === "downloading") {
+          // Offscreen loss cannot resume partial bytes. Backend schedules restart from zero.
+          await this.send(slot, {
+            result: "failure",
+            failure_reason: "worker_disconnected",
+          });
+          return;
+        }
+        await this.send(slot, { progress: preparing() });
+        this.launch(slot);
+      } else await this.send(slot, {});
+    } catch (error) {
+      // Even during backend outage, stop work at lease expiry; no autonomous retries.
+      if (
+        slot.job?.lease_expires_at &&
+        slot.job.lease_expires_at * 1000 <= Date.now()
+      )
+        await this.stop(slot);
+      if (error instanceof ApiError && [401, 403].includes(error.status ?? 0))
+        await this.stop(slot);
+      this.log(
+        slot,
+        error instanceof ApiError
+          ? `Backend HTTP ${error.status ?? "unavailable"}`
+          : "Worker synchronization failed",
+      );
+    }
+  }
+}

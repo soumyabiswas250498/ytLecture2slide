@@ -1,0 +1,140 @@
+import { configureTrace, trace } from "./trace";
+import { z } from "zod";
+import { api, configureApiContext } from "../api";
+import { configSchema } from "../contracts";
+import { streamApi } from "./api";
+import { createAcquirer } from "./acquisition";
+import { StreamController } from "./controller";
+import { RetainedMedia } from "./retention";
+import { acceptSession } from "./session";
+
+configureTrace("offscreen", (entry) => {
+  void chrome.runtime
+    .sendMessage({ target: "stream-background", action: "trace", data: entry })
+    .catch(() => console.error("Diagnostic forwarding failed"));
+});
+trace("offscreen.started", { resolverLimit: 1 });
+let controller: StreamController | null = null;
+let identity = "";
+let enabled = true;
+let cycling: Promise<void> | null = null;
+let immediate = false;
+function importantChange(): void {
+  if (cycling) immediate = true;
+  else schedule();
+}
+async function cycle(): Promise<void> {
+  if (!enabled) return;
+  trace("controller.cycle.started");
+  const stored = z
+    .object({ config: z.unknown(), backendOrigin: z.url() })
+    .parse(
+      await chrome.runtime.sendMessage({
+        target: "stream-background",
+        action: "context",
+      }),
+    );
+  const config = configSchema.safeParse(stored.config);
+  const next = config.success
+    ? `${stored.backendOrigin}:${config.data.installationId}:${config.data.token}`
+    : "";
+  if (next !== identity) {
+    await controller?.close();
+    controller = null;
+    identity = next;
+  }
+  if (!config.success) {
+    configureApiContext(null);
+    return;
+  }
+  configureApiContext({
+    backendOrigin: stored.backendOrigin,
+    config: config.data,
+  });
+  if (!controller) {
+    const retention = new RetainedMedia();
+    controller = new StreamController(
+      streamApi,
+      createAcquirer(retention),
+      retention,
+      config.data.installationId,
+      importantChange,
+    );
+  }
+  let capacity: number;
+  try {
+    capacity = z
+      .object({ concurrent_limit: z.number().int().min(1).max(4) })
+      .parse(await api("/health")).concurrent_limit;
+  } catch (error) {
+    trace("controller.capacity.failed", { error });
+    // Still poll occupied assignments so leases/commands remain authoritative during health errors.
+    capacity = controller.snapshot().capacity;
+  }
+  trace("controller.capacity", { capacity });
+  await controller.tick(capacity);
+  await chrome.runtime.sendMessage({
+    target: "stream-background",
+    action: "publish",
+    data: controller.snapshot(),
+  });
+  trace("controller.cycle.finished");
+}
+function schedule(): void {
+  if (cycling) return;
+  cycling = cycle()
+    .catch((error: unknown) => {
+      trace("controller.cycle.failed", { error });
+      console.error(
+        "Stream synchronization unavailable; retrying controller polling",
+      );
+    })
+    .finally(() => {
+      cycling = null;
+      if (immediate && enabled) {
+        immediate = false;
+        queueMicrotask(schedule);
+      }
+    });
+}
+chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
+  if (
+    sender.id !== chrome.runtime.id ||
+    sender.url !== chrome.runtime.getURL("worker.js")
+  ) {
+    // Service worker messages carry no document URL on some Chrome versions.
+    if (sender.id !== chrome.runtime.id || sender.url) return;
+  }
+  const message = z
+    .object({
+      target: z.literal("stream-offscreen"),
+      action: z.string(),
+      data: z.unknown().optional(),
+    })
+    .safeParse(raw);
+  if (!message.success) return;
+  trace("offscreen.command", { action: message.data.action });
+  if (message.data.action === "session") {
+    acceptSession(message.data.data);
+    respond(true);
+    return;
+  }
+  if (message.data.action === "stop") {
+    enabled = false;
+    void (async () => {
+      await cycling;
+      await controller?.close();
+      controller = null;
+      identity = "";
+      respond(true);
+    })();
+    return true;
+  }
+  if (message.data.action === "wake") {
+    enabled = true;
+    schedule();
+    respond(true);
+  }
+});
+setInterval(schedule, 2000);
+schedule();

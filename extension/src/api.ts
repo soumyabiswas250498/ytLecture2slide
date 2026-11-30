@@ -1,3 +1,4 @@
+import { trace } from "./stream/trace";
 import { z } from "zod";
 import {
   captureInstructionsResponseSchema,
@@ -14,6 +15,16 @@ import {
   type WorkerClaimResponse,
   type WorkerState,
 } from "./contracts";
+
+interface ApiContext {
+  backendOrigin: string;
+  config: z.infer<typeof configSchema>;
+}
+let offscreenContext: ApiContext | null = null;
+/** Offscreen pages can access only chrome.runtime; background supplies validated config. */
+export function configureApiContext(context: ApiContext | null): void {
+  offscreenContext = context;
+}
 
 export async function getBackendOrigin(): Promise<string> {
   const stored = await chrome.storage.local.get("backendUrl");
@@ -33,7 +44,17 @@ export class ApiError extends Error {
   }
 }
 
-async function parseResponse(response: Response): Promise<unknown> {
+async function parseResponse(
+  response: Response,
+  context: object = {},
+): Promise<unknown> {
+  const payload: unknown = await response.json().catch(() => null);
+  trace("backend.response", {
+    ...context,
+    status: response.status,
+    ok: response.ok,
+    payload,
+  });
   if (!response.ok) {
     const detail = z
       .object({
@@ -42,7 +63,7 @@ async function parseResponse(response: Response): Promise<unknown> {
           message: z.string().min(1).max(1000),
         }),
       })
-      .safeParse(await response.json().catch(() => null));
+      .safeParse(payload);
     const message = detail.success
       ? detail.data.error.message
       : `Backend request failed (${response.status}). Check connection, job state and credentials.`;
@@ -52,26 +73,78 @@ async function parseResponse(response: Response): Promise<unknown> {
       response.status,
     );
   }
-  return response.json();
+  return payload;
+}
+
+async function backendRequest(
+  url: string,
+  init: RequestInit,
+  operation: string,
+): Promise<unknown> {
+  const requestId = crypto.randomUUID();
+  const started = Date.now();
+  let payload: unknown;
+  if (typeof init.body === "string") {
+    try {
+      payload = JSON.parse(init.body);
+    } catch {
+      payload = "[non-JSON request]";
+    }
+  } else if (init.body instanceof Blob)
+    payload = { binaryBytes: init.body.size, mime: init.body.type };
+  trace("backend.request", {
+    requestId,
+    operation,
+    method: init.method ?? "GET",
+    payload,
+  });
+  try {
+    const response = await fetch(url, init);
+    return await parseResponse(response, {
+      requestId,
+      operation,
+      elapsedMs: Date.now() - started,
+    });
+  } catch (error) {
+    trace("backend.request.failed", {
+      requestId,
+      operation,
+      elapsedMs: Date.now() - started,
+      error,
+    });
+    throw error;
+  }
 }
 
 export async function api(
   path: string,
   init: RequestInit = {},
+  scope: "capture" | "stream" = "capture",
 ): Promise<unknown> {
-  const [stored, backendOrigin] = await Promise.all([
-    chrome.storage.local.get("config"),
-    getBackendOrigin(),
-  ]);
-  const token = configSchema.parse(stored.config).token;
-  const response = await fetch(`${backendOrigin}/api/v1/capture${path}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${token}` },
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(120000),
-  });
-  return parseResponse(response);
+  const context =
+    offscreenContext ??
+    (await (async () => {
+      const [stored, backendOrigin] = await Promise.all([
+        chrome.storage.local.get("config"),
+        getBackendOrigin(),
+      ]);
+      return { config: configSchema.parse(stored.config), backendOrigin };
+    })());
+  const {
+    backendOrigin,
+    config: { token },
+  } = context;
+  return backendRequest(
+    `${backendOrigin}/api/v1/${scope}${path}`,
+    {
+      ...init,
+      headers: { ...init.headers, Authorization: `Bearer ${token}` },
+      credentials: "omit",
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15000),
+    },
+    `${scope}${path}`,
+  );
 }
 
 export async function createPairingRequest(
@@ -80,7 +153,7 @@ export async function createPairingRequest(
   label = "Chrome Extension",
 ): Promise<z.infer<typeof createPairingResponseSchema>> {
   const backendOrigin = await getBackendOrigin();
-  const response = await fetch(
+  const response = await backendRequest(
     `${backendOrigin}/api/v1/capture/pairing/requests`,
     {
       ...json("POST", { installation_id: installationId, secret, label }),
@@ -88,8 +161,9 @@ export async function createPairingRequest(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     },
+    "capture/pairing/create",
   );
-  return createPairingResponseSchema.parse(await parseResponse(response));
+  return createPairingResponseSchema.parse(response);
 }
 
 export async function pollPairingRequest(
@@ -97,7 +171,7 @@ export async function pollPairingRequest(
   secret: string,
 ): Promise<z.infer<typeof pollPairingResponseSchema>> {
   const backendOrigin = await getBackendOrigin();
-  const response = await fetch(
+  const response = await backendRequest(
     `${backendOrigin}/api/v1/capture/pairing/requests/${encodeURIComponent(requestId)}/poll`,
     {
       ...json("POST", { secret }),
@@ -105,8 +179,9 @@ export async function pollPairingRequest(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     },
+    "capture/pairing/poll",
   );
-  return pollPairingResponseSchema.parse(await parseResponse(response));
+  return pollPairingResponseSchema.parse(response);
 }
 
 export function json(method: string, body: unknown): RequestInit {

@@ -280,3 +280,33 @@ backend jobs or screenshots; it preserves the selected worker preference. Owners
 preserve retained tabs/configuration for review. Selected workers (1–4) persist independently
 of pairing; actual slots respect backend capacity. Invalid/revoked credentials require approval
 again after connection. See the bug-fix report for the current live startup limitation.
+
+## Phase 9.2 stream worker testing
+
+Integrated extension build: `cd extension && npm ci && npm run build`; load `extension/dist`
+in Chrome 120+. Backend is available at `http://127.0.0.1:8080`. Existing dashboard approval/pairing
+is reused. Backend controls queue, commands and capacity; popup provides connection/status only.
+Use `python3 scripts/stream_control.py --help` for authenticated job/queue controls.
+Downloads remain bounded in-memory native MP4/WebM media, awaiting Phase 9.3; no upload/PDF
+is performed by this stream integration. See [report and manual steps](docs/PHASE9_2_REPORT.md).
+Live Chrome acceptance remains pending; standalone POC and legacy Canvas source are preserved.
+
+The stream popup reuses the standalone POC's progress cards and Copy Logs panel. Watch-page
+metadata uses the POC service-worker fetch path. Failed live acquisition remains under manual
+verification; see the report's follow-up. Reload `extension/dist` after rebuilding.
+
+Generic session timeouts now report frame/request/attestation timeout reasons, without assuming
+an actual security challenge. Released assignments retain backend status in the popup. Resume
+an `awaiting_user_action` job through the CLI after reloading a corrected build.
+
+CLI create no longer requires `--authorized`: `python3 scripts/stream_control.py create VIDEO_ID "Title"`.
+Administrator authentication remains separate. HTTP 409 with "Video already has an unfinished
+stream job" means Resume the existing record (`control JOB_UUID resume`) or explicitly cancel it
+before replacement; inspect records with `jobs`. The CLI now shows the backend conflict detail.
+
+The current integrated download path restores the tested POC's single hidden-iframe resolver and
+original framing/mute assets, followed by parallel SABR acquisition under backend capacity.
+Detailed trace events persist in Chrome (5,000 events / approximately 2 MiB); **Copy Full Logs**
+exports all retained history, including removed-event counts, while the popup shows its latest
+200 events. **Clear Logs** clears diagnostics. Credentials, signed URLs and media bytes are redacted.
+Reload `extension/dist` before retesting. Live acquisition is still unverified.

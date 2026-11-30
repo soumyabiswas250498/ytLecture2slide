@@ -1,5 +1,35 @@
 # Changelog
 
+### Added — Phase 9.2 (2026-11-30)
+
+- Restored tested POC single-resolver iframe/SABR path and original framing/mute assets after user
+  feedback; removed experimental identity gates. Backend control/completeness/retention remain.
+- Added persistent, bounded detailed action/response tracing with correlation, safe redaction,
+  Copy Full Logs and Clear Logs; 191 extension tests pass. Live acquisition is still unverified.
+
+
+- Removed mandatory CLI `--authorized` flag (legacy compatible); exposed structured backend
+  conflict reasons. Administrator authentication remains; 27 relevant CLI/stream tests pass.
+
+
+- Session-timeout follow-up: bound player requests through proven offscreen navigation/frame
+  metadata without mandatory content-script handshake; distinguished timeout reasons from
+  security challenges and preserved released job cards. 182 extension tests pass; live retest pending.
+
+
+- Manual-test follow-up: reused POC service-worker watch metadata fetch and popup progress-card/
+  copyable-log UI; added safe acquisition phase diagnostics and context-based session registration.
+  174 extension tests pass; successful live acquisition remains unverified.
+
+
+- Integrated existing POC video-only SABR acquisition into backend-controlled extension workers;
+  hidden offscreen execution, 480p/360p selection, scoped bounded retention and integrity checks.
+- Replaced popup processing controls with connection/status/progress/logs; shared existing pairing.
+- Added authenticated stream operator CLI, focused lifecycle/media tests and Phase 9.2 report.
+- Corrected retained-media Resume acknowledgment to remain downloaded until upload starts.
+- Deployed backend on existing port 8080 after verified database backup; live Chrome acceptance
+  awaits user testing. Upload, extraction, stream dashboard and Canvas removal remain deferred.
+
 ### Added — Phase 9.1 (2026-11-30)
 
 - Backend-controlled stream lifecycle, durable queue start/pause and atomic individual/bulk controls.

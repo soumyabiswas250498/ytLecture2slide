@@ -345,7 +345,7 @@ class StreamService:
                     self._transition(job, "paused", now)
                 elif job.status == "paused":
                     self._transition(
-                        job, "uploading" if job.retained_media_id else "preparing", now
+                        job, "downloaded" if job.retained_media_id else "preparing", now
                     )
             if report.progress or report.result:
                 if (

@@ -4,11 +4,26 @@ class Element {
   disabled = false;
   value = "1";
   textContent = "";
+  className = "";
+  style = { width: "" };
+  children: Element[] = [];
+  attributes: Record<string, string> = {};
+  append(...items: Element[]) {
+    this.children.push(...items);
+  }
+  appendChild(item: Element) {
+    this.children.push(item);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
   listeners = new Map<string, () => void>();
   addEventListener(event: string, callback: () => void) {
     this.listeners.set(event, callback);
   }
-  replaceChildren() {}
+  replaceChildren(...items: Element[]) {
+    this.children = items;
+  }
   click() {
     this.listeners.get("click")?.();
   }
@@ -31,6 +46,9 @@ beforeEach(async () => {
     },
     createElement: () => new Element(),
   });
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
   vi.stubGlobal("chrome", {
     storage: {
       local: {
@@ -50,16 +68,26 @@ beforeEach(async () => {
     if (action === "connection") data = state;
     if (action === "getBackendUrl") data = "http://127.0.0.1:8080";
     if (action === "status")
-      data = { running: true, concurrency: 1, workers: [] };
+      data = {
+        capacity: 1,
+        workers: [],
+        logs: [],
+        retainedBytes: 0,
+        memoryLimitBytes: 100,
+      };
     if (action === "clearConnection")
       state = { state: "configuration", url: "", error: "" };
     return { ok: true, data };
   });
   await import("./popup");
-  await vi.waitFor(() => expect(elements.get("concurrency")?.value).toBe("4"));
+  await vi.waitFor(() =>
+    expect(elements.get("connection")?.textContent).toBe(
+      "Save your backend URL",
+    ),
+  );
 });
 it("renders explicit configuration and saved states without starting pairing on save", async () => {
-  expect(elements.get("start")?.disabled).toBe(true);
+  expect(elements.has("start")).toBe(false);
   expect(elements.get("saved-backend")?.hidden).toBe(true);
   elements.get("backend-url")!.value = "http://127.0.0.1:8080";
   state = { state: "saved", url: "http://127.0.0.1:8080", error: "" };
@@ -68,7 +96,7 @@ it("renders explicit configuration and saved states without starting pairing on 
     expect(elements.get("saved-backend")?.hidden).toBe(false),
   );
   expect(sent.mock.calls.some(([msg]) => msg.action === "connect")).toBe(false);
-  expect(elements.get("start")?.disabled).toBe(true);
+  expect(elements.has("start")).toBe(false);
 });
 it("restores pending and verified connected state, and clears without losing worker preference", async () => {
   state = {
@@ -83,15 +111,109 @@ it("restores pending and verified connected state, and clears without losing wor
   );
   state = { state: "connected", url: "http://127.0.0.1:8080", error: "" };
   changed({ config: {} });
-  await vi.waitFor(() => expect(elements.get("start")?.disabled).toBe(false));
+  await vi.waitFor(() =>
+    expect(elements.get("connect-dashboard")?.hidden).toBe(true),
+  );
   expect(elements.get("connect-dashboard")?.hidden).toBe(true);
   elements.get("clear-connection")!.click();
   await vi.waitFor(() =>
     expect(elements.get("saved-backend")?.hidden).toBe(true),
   );
   expect(store.selectedWorkers).toBe(4);
-  expect(elements.get("start")?.disabled).toBe(true);
+  expect(elements.has("start")).toBe(false);
   expect(elements.get("active-workers")?.textContent).toContain(
-    "Pool slots: 1",
+    "Backend capacity: 1",
+  );
+});
+
+it("has no extension processing controls and renders only status messages", () => {
+  for (const id of ["start", "stop", "concurrency"])
+    expect(elements.has(id)).toBe(false);
+  expect(
+    sent.mock.calls.every(([msg]) => !["start", "stop"].includes(msg.action)),
+  ).toBe(true);
+});
+
+it("copies POC-style diagnostic panel without a processing command", async () => {
+  elements.get("logs")!.textContent = "safe diagnostic";
+  elements.get("copy-logs")!.click();
+  await vi.waitFor(() =>
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      "safe diagnostic",
+    ),
+  );
+});
+
+it("renders POC cards with backend progress, failure details and honest downloaded status", async () => {
+  sent.mockImplementation(async ({ action }: { action: string }) => ({
+    ok: true,
+    data:
+      action === "status"
+        ? {
+            capacity: 1,
+            retainedBytes: 1024,
+            memoryLimitBytes: 2048,
+            logs: ["safe diagnostic"],
+            workers: [
+              {
+                workerId: "worker-1",
+                jobId: "job",
+                videoId: "KJ0OdCpIcZ4",
+                title: "Lecture",
+                status: "downloaded",
+                error: "diagnostic reason",
+                progress: {
+                  stage: "downloaded",
+                  download: {
+                    bytes: 1024,
+                    total_bytes: 1024,
+                    percent: 100,
+                    bytes_per_second: 0,
+                  },
+                  width: 854,
+                  height: 480,
+                  overall_elapsed_seconds: 3661,
+                  stage_elapsed_seconds: 1,
+                  estimated_remaining_seconds: 0,
+                },
+              },
+            ],
+          }
+        : state,
+  }));
+  changed({ streamStatus: {} });
+  await vi.waitFor(() =>
+    expect(elements.get("workers")?.children.length).toBe(1),
+  );
+  const card = elements.get("workers")!.children[0];
+  expect(card.className).toBe("item");
+  expect(card.children[0].children[1].textContent).toBe("downloaded");
+  expect(card.children[1].attributes["aria-valuenow"]).toBe("100");
+  expect(card.children[2].textContent).toContain("480p | 1.00 KB / 1.00 KB");
+  expect(card.children[2].textContent).toContain("01:01:01");
+  expect(card.children[3].textContent).toBe("diagnostic reason");
+});
+
+it("copies the full persistent trace rather than only the visible tail", async () => {
+  const entries = Array.from({ length: 201 }, (_, index) => ({
+    at: "2026-11-30T09:00:00.000Z",
+    source: "background",
+    event: index === 0 ? "first-marker" : `event-${index}`,
+    data: { requestId: index },
+  }));
+  sent.mockImplementation(async ({ action }: { action: string }) => ({
+    ok: true,
+    data: action === "getLogs" ? { entries, dropped: 3 } : null,
+  }));
+  elements.get("copy-logs")!.click();
+  await vi.waitFor(() =>
+    expect(navigator.clipboard.writeText).toHaveBeenCalled(),
+  );
+  expect(elements.get("logs")!.textContent).not.toContain("first-marker");
+  expect(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0]).toContain(
+    "first-marker",
+  );
+  expect(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0]).toContain(
+    "3 older events",
   );
 });

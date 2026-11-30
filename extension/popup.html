@@ -2,13 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Lecture capture workers</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lecture stream workers</title>
   </head>
   <body>
-    <main>
-      <h1>Lecture capture workers</h1>
+    <main class="container">
+      <header class="header"><h1>Lecture stream workers</h1></header>
       <p id="connection" role="status">Checking backend…</p>
-      <section id="backend-config">
+      <section id="backend-config" class="input-section">
         <label
           >Backend URL
           <input
@@ -17,39 +18,64 @@
             placeholder="http://localhost:8080"
             autocomplete="off"
         /></label>
-        <div class="buttons">
-          <button id="save-backend-url" type="button">Save URL</button>
+        <div class="actions">
+          <button id="save-backend-url" type="button" class="btn primary">
+            Save URL
+          </button>
         </div>
       </section>
       <section id="saved-backend" hidden>
         <p id="saved-url"></p>
-        <div class="buttons">
-          <button id="clear-connection" type="button">Clear Connection</button>
-          <button id="connect-dashboard" type="button">
+        <div class="actions">
+          <button id="clear-connection" type="button" class="btn">
+            Clear Connection
+          </button>
+          <button id="connect-dashboard" type="button" class="btn primary">
             Connect to Backend
           </button>
         </div>
       </section>
-      <label
-        >Selected workers (1–4)
-        <select id="concurrency">
-          <option value="1" selected>1 worker</option>
-          <option value="2">2 workers</option>
-          <option value="3">3 workers</option>
-          <option value="4">4 workers</option>
-        </select></label
-      >
-      <div class="buttons">
-        <button id="start" disabled>Start workers</button>
-        <button id="stop">Stop workers</button>
-      </div>
-      <p id="active-workers" role="status"></p>
-      <ul id="workers" aria-live="polite"></ul>
+      <p id="active-workers" class="summary" role="status"></p>
+      <section class="queue-section">
+        <div id="empty-state" class="empty">
+          Waiting for backend assignments.
+        </div>
+        <ul id="workers" class="queue-list" aria-live="polite"></ul>
+      </section>
       <p id="error" role="alert"></p>
-      <p>
-        Workers automatically mute videos and select 480p (or 360p fallback).
-        Backend controls all job queues, timestamps, retries and PDF generation.
+      <p id="retention"></p>
+      <section class="logs-section">
+        <div class="logs-header">
+          <span>Diagnostic logs</span>
+          <div class="logs-actions">
+            <button id="copy-logs" type="button" class="btn small">
+              Copy Full Logs</button
+            ><button id="clear-logs" type="button" class="btn small">
+              Clear Logs
+            </button>
+          </div>
+        </div>
+        <pre id="logs" class="logs-box" role="log"></pre>
+      </section>
+      <p class="notice">
+        Backend controls processing. Downloaded media stays in Chrome until
+        browser restart or Clear Connection. Upload is pending Phase 9.3.
       </p>
+      <details>
+        <summary>Third-party notices</summary>
+        <p>
+          This product includes software developed by Avi (avi12). Copyright (c)
+          2021–2026 Avi.
+          <a
+            href="https://github.com/avi12/youtube-downloader"
+            target="_blank"
+            rel="noreferrer"
+            >YouTube Downloader</a
+          >
+          · <a href="NOTICE">NOTICE</a> · <a href="LICENSE">Apache 2.0</a> ·
+          googlevideo by LuanRT (<a href="googlevideo-LICENSE">MIT</a>).
+        </p>
+      </details>
     </main>
     <script type="module" src="/src/popup.ts"></script>
   </body>

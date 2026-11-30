@@ -279,3 +279,32 @@ in-tolerance decoded media timestamp and stable paused video remain mandatory be
 No extension retry scheduler or weak currentTime-only fallback was introduced. Fresh background
 startup and missing-marker/non-normal-window grouping remain unaccepted; see
 `docs/MANUAL_TESTING_BUGFIX_REPORT.md`. Workers are stopped at this checkpoint.
+
+## Phase 9.2 acquisition boundary
+
+`extension/src/stream` adapts the existing standalone POC SABR engine. The service worker owns
+Chrome APIs/pairing, frame document identities and trusted runtime configuration/status messages;
+the offscreen document uses only chrome.runtime and owns backend polling, downloads and retained
+Blobs. Backend leases/generations/commands/backoff remain authoritative. No extension job queue
+or acquisition retry scheduler exists. Active chunks and retained media share a 512 MiB logical
+budget; accepted media is never evicted implicitly. Media is ephemeral across browser/offscreen
+restart, reported missing and reacquired only through backend instructions. EOF, exact bytes
+when known, container structure and native metadata guard completion. Downloaded workers keep
+heartbeats and retained media while Phase 9.3 upload remains absent. Backend Resume no longer
+implies upload execution. [Evidence/limitations](docs/PHASE9_2_REPORT.md).
+
+## Current POC acquisition and tracing follow-up
+
+The user-requested tested path supersedes earlier experimental document/nonce gates: one assigned
+worker resolves through the original POC hidden iframe and service-worker SABR observer at a time;
+resolved streams run concurrently under backend capacity. A persisted single pending resolution,
+frame-zero/native-tab exclusion and cancellation cleanup isolate sessions. The original POC framing
+rule/mute helper are reused. There is no independent job or retry scheduler. Phase 9.2 completeness,
+retention and backend authority remain required adaptations.
+
+A shared structured trace has injected sinks: runtime transport in offscreen/popup, serialized
+trusted local storage in background. Records are redacted before transport and before storage,
+correlated by request/assignment identifiers and bounded to 5,000 events / approximately 2 MiB.
+Writes batch at 250 ms. Introspection avoids recursive writes. Display is the latest 200 records;
+copy exports full retained history with explicit older-event removal counts. Details and current
+acceptance status are in the Phase 9.2 report.

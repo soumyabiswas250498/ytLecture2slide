@@ -248,7 +248,7 @@ def test_pause_resume_cancel_commands_and_stale_ack(stream_client: TestClient) -
     assert report(client, auth, job, command_id=paused.command.id).status_code == 409
     assert (
         report(client, auth, job, command_id=resumed.command.id).json()["job"]["status"]
-        == "uploading"
+        == "downloaded"
     )
     cancelled = control(client, job, "cancel")
     assert cancelled.assignment_generation > job.assignment_generation
@@ -609,3 +609,39 @@ def test_pending_resume_expiry_does_not_block_reassignment(stream_client: TestCl
         progress = report(client, auth, renewed, progress={"stage": "downloading"})
         assert progress.status_code == 200, progress.text
         assert progress.json()["next_stage"] == "downloading"
+
+
+def test_downloaded_heartbeat_waits_without_upload_or_reacquisition(
+    stream_client: TestClient,
+) -> None:
+    client = stream_client
+    create(client)
+    auth = worker(client)
+    job = claim(client, auth)
+    download(client, auth, job)
+    for _ in range(3):
+        response = report(client, auth, job)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["job"]["status"] == "downloaded"
+        assert payload["job"]["retained_media_id"] == "local-media"
+        assert payload["job"]["receipt_id"] is None
+        assert payload["next_stage"] == "uploading"
+        assert client.post(f"{API}/workers/w1/claim", headers=auth).json()["job"]["id"] == job.id
+    assert report(client, auth, job, progress={"stage": "preparing"}).status_code == 409
+
+
+def test_missing_media_after_restart_uses_backend_backoff(stream_client: TestClient) -> None:
+    client = stream_client
+    create(client)
+    auth = worker(client)
+    job = claim(client, auth)
+    download(client, auth, job)
+    response = report(client, auth, job, result="media_missing")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["job"]["status"] == "retrying"
+    assert payload["job"]["retained_media_id"] is None
+    assert payload["retry_at"] is not None
+    assert payload["next_stage"] is None
+    assert report(client, auth, job, progress={"stage": "preparing"}).status_code == 409

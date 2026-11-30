@@ -86,3 +86,72 @@ describe("actionable backend conflicts", () => {
     await expect(api("/jobs")).rejects.not.toThrow("private server details");
   });
 });
+
+it("uses the same installation authentication on stream startup without cookies", async () => {
+  fetchMock.mockResolvedValue(new Response(JSON.stringify({ job: null })));
+  await api("/workers/worker-1/claim", { method: "POST" }, "stream");
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining("/api/v1/stream/workers/worker-1/claim"),
+    expect.objectContaining({
+      headers: { Authorization: `Bearer ${"a".repeat(43)}` },
+      credentials: "omit",
+      redirect: "error",
+    }),
+  );
+});
+
+it("supports offscreen authenticated fetches with only the runtime-provided context", async () => {
+  const { configureApiContext } = await import("./api");
+  vi.stubGlobal("chrome", { runtime: {} });
+  configureApiContext({
+    backendOrigin: "http://127.0.0.1:8080",
+    config: {
+      token: "a".repeat(43),
+      installationId: "35262052-eef7-4a73-b47d-d3913b38a633",
+    },
+  });
+  fetchMock.mockResolvedValue(new Response(JSON.stringify({ job: null })));
+  try {
+    await api("/workers/worker-1/claim", { method: "POST" }, "stream");
+  } finally {
+    configureApiContext(null);
+  }
+  expect(fetchMock).toHaveBeenCalledWith(
+    "http://127.0.0.1:8080/api/v1/stream/workers/worker-1/claim",
+    expect.objectContaining({ credentials: "omit" }),
+  );
+});
+
+it("traces backend requests and responses with correlation IDs and redacted credentials", async () => {
+  const { configureTrace } = await import("./stream/trace");
+  const sink = vi.fn();
+  configureTrace("offscreen", sink);
+  fetchMock.mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        job: null,
+        reason: "queue_paused",
+        token: "private-response-token",
+      }),
+    ),
+  );
+  await api(
+    "/workers/worker-1/claim",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        secret: "private-request-secret",
+        assignment_generation: 1,
+      }),
+    },
+    "stream",
+  );
+  const events = sink.mock.calls.map(([entry]) => entry);
+  expect(events.map((entry) => entry.event)).toEqual([
+    "backend.request",
+    "backend.response",
+  ]);
+  expect(events[0].data.requestId).toBe(events[1].data.requestId);
+  expect(events[1].data.payload.reason).toBe("queue_paused");
+  expect(JSON.stringify(events)).not.toContain("private-");
+});
