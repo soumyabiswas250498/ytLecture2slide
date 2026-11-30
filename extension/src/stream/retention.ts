@@ -4,7 +4,7 @@ export class RetainedMedia {
   private used = 0;
   private reservations = new Map<string, number>();
   private media = new Map<string, { blob: Blob; owner: string; job: string }>();
-  constructor(readonly limitBytes = 512 * 1024 * 1024) {}
+  constructor(readonly limitBytes = 1024 * 1024 * 1024) {}
   get bytes(): number {
     return this.used;
   }

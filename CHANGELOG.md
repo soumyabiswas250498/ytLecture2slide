@@ -1,5 +1,53 @@
 # Changelog
 
+### Changed — browser media retention limit (2026-11-30)
+
+- Increase the shared active-download and retained-media budget from 512 MiB to 1 GiB
+  (1,073,741,824 bytes), preserving overflow rejection and existing cleanup behavior.
+
+### Changed — three-column popup header (2026-11-30)
+
+- Place the title, backend connection and worker status/Start–Stop controls in one top row.
+- Move active-worker counts, dashboard capacity and the worker-count settings hint to the footer.
+- Preserve the four-worker grid and existing behavior.
+
+### Changed — all four workers visible (2026-11-30)
+
+- Widen the extension popup to 760px and arrange worker cards in a two-by-two grid.
+- Remove the worker list height cap and scrollbar, compact card spacing and place connection
+  settings alongside the header and diagnostics alongside browser storage.
+- Preserve full lecture titles, transfer metrics, error messages and status dots.
+
+## Worker status indicator — 2026-11-30
+
+Added a green dot for running workers (active or idle), red for stopped, amber while
+starting/stopping and gray for disconnected/stale status. Status text remains available.
+No worker lifecycle changes or new dependencies.
+
+### Changed — minimal extension popup (2026-11-30)
+
+- Introduce a compact neutral layout, clear connection indicator and one primary worker action.
+- Collapse connection settings after connecting and tuck diagnostics into details.
+- Remove the popup About & notices section for personal use.
+- Separate worker identifiers, lecture titles, status and readable transfer metrics; preserve
+  full titles, errors, unknown progress, keyboard focus and reduced-motion support.
+- Keep dashboard-only worker counts and all existing acquisition/backend behavior.
+
+### Fixed — dashboard owns download worker count (2026-11-30)
+
+- Remove the extension popup worker-count selector and redundant capacity summaries.
+- Follow dashboard capacity directly, ignoring legacy extension counts; preserve Start/Stop,
+  safe draining, connection controls, progress and diagnostic logs.
+- Add dashboard settings guidance and improve popup spacing. No new dependencies or API changes.
+
+### Fixed — missing stream duration and recording readiness (2026-11-30)
+
+- Validate player video identity and detect active, upcoming and processing recordings.
+- Resolve missing stream duration from another format or fresh video-level duration.
+- Add persisted 12-hour readiness checks with bounded backoff and worker release, separate
+  from normal retry budgets; display waiting reasons, next check and deadline.
+- Keep integrity checks; provide manual retry after expiry and environment/Docker settings.
+
 ### Fixed — POC request/session/error alignment (2026-11-30)
 
 - Dispatch native video fetch immediately while background tracking registers asynchronously.
@@ -559,3 +607,15 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
   status/regeneration. Publish stream PDFs through existing library/preview routes.
 - Verify exact screenshot/PDF correspondence before durable completion and recoverable video cleanup;
   retain receipts, failed sources, historical screenshots and PDFs. Add synthetic native regressions.
+
+
+## 2026-11-30 — Phase 9.5 manual-testing corrections
+
+- Added transactionally persisted, paginated per-video stream execution history and Copy Logs.
+- Scoped active errors and progress to the current execution stage.
+- Added observed contextual worker controls and stopped-worker availability heartbeats.
+- Derived dashboard waiting reasons from backend queue, retries and expiring availability.
+- Added an additive migration with existing verified pre-migration backup protection.
+- Investigated four-worker orchestration; live verification remains user-only. Acquisition, QUIC
+  diagnostics, retry policy and 512 MiB memory limit are unchanged.
+- See `docs/PHASE9_5_CORRECTIONS_REPORT.md` for actual checks and manual verification.

@@ -3,101 +3,109 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lecture stream workers</title>
+    <title>Lecture downloads</title>
   </head>
   <body>
     <main class="container">
-      <header class="header"><h1>Lecture stream workers</h1></header>
-      <p id="connection" role="status">Checking backend…</p>
-      <section id="backend-config" class="input-section">
-        <label
-          >Backend URL
-          <input
-            id="backend-url"
-            type="url"
-            placeholder="http://localhost:8080"
-            autocomplete="off"
-        /></label>
-        <div class="actions">
-          <button id="save-backend-url" type="button" class="btn primary">
-            Save URL
-          </button>
+      <header class="header">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M5 5h14v14H5zM9 9l6 3-6 3V9Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+          </svg>
         </div>
-      </section>
-      <section id="saved-backend" hidden>
-        <p id="saved-url"></p>
-        <div class="actions">
-          <button id="clear-connection" type="button" class="btn">
-            Clear Connection
-          </button>
-          <button id="connect-dashboard" type="button" class="btn primary">
-            Connect to Backend
-          </button>
+        <div>
+          <h1>Lecture downloads</h1>
+          <p class="subtitle">Browser extension</p>
         </div>
+      </header>
+
+      <section class="connection-panel" aria-label="Backend connection">
+        <p id="connection" class="connection-status" role="status">
+          Checking backend…
+        </p>
+        <details id="connection-settings">
+          <summary>Connection settings</summary>
+          <section id="backend-config" class="input-section">
+            <label for="backend-url">Backend URL</label>
+            <input
+              id="backend-url"
+              type="url"
+              placeholder="http://localhost:8080"
+              autocomplete="off"
+            />
+            <button id="save-backend-url" type="button" class="btn">
+              Save URL
+            </button>
+          </section>
+          <section id="saved-backend" hidden>
+            <p id="saved-url"></p>
+            <div class="actions">
+              <button id="connect-dashboard" type="button" class="btn primary">
+                Connect to backend
+              </button>
+              <button id="clear-connection" type="button" class="btn">
+                Clear connection
+              </button>
+            </div>
+            <p class="notice">
+              Clearing disconnects this browser and releases locally retained
+              media.
+            </p>
+          </section>
+        </details>
       </section>
-      <section class="actions" aria-label="Download worker controls">
-        <label
-          >Download workers
-          <select id="worker-count" aria-label="Selected download worker count">
-            <option value="1">1</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-          </select></label
-        >
-        <button id="start-workers" type="button" class="btn primary">
+
+      <section class="worker-controls" aria-labelledby="downloads-heading">
+        <div class="worker-control-heading">
+          <h2 id="downloads-heading">Workers</h2>
+          <p id="worker-status" role="status">Checking workers…</p>
+        </div>
+        <button id="toggle-workers" type="button" class="btn primary" disabled>
           Start workers
         </button>
-        <button id="stop-workers" type="button" class="btn">
-          Stop workers
-        </button>
       </section>
-      <p class="notice">
-        Stop prevents new assignments; current downloads/uploads finish safely.
-      </p>
-      <p id="active-workers" class="summary" role="status"></p>
-      <section class="queue-section">
-        <div id="empty-state" class="empty">
-          Waiting for backend assignments.
-        </div>
-        <ul id="workers" class="queue-list" aria-live="polite"></ul>
+
+      <section class="worker-section" aria-labelledby="downloads-heading">
+        <section class="queue-section" aria-label="Worker activity">
+          <div id="empty-state" class="empty">
+            <span class="empty-symbol" aria-hidden="true">↓</span
+            ><strong>No assignments yet</strong
+            ><span>Queued lectures will appear here.</span>
+          </div>
+          <ul id="workers" class="queue-list" aria-live="polite"></ul>
+        </section>
+        <p class="notice stop-note">
+          Current transfers finish safely when stopped.
+        </p>
       </section>
+
       <p id="error" role="alert"></p>
-      <p id="retention"></p>
-      <section class="logs-section">
-        <div class="logs-header">
-          <span>Diagnostic logs</span>
+      <footer class="footer">
+        <div class="worker-summary">
+          <p id="active-workers" class="summary" role="status"></p>
+          <p class="notice" title="Maximum download workers">
+            Worker count: Dashboard → Settings.
+          </p>
+        </div>
+        <p id="retention"></p>
+        <details class="logs-section">
+          <summary>Diagnostics</summary>
           <div class="logs-actions">
             <button id="copy-logs" type="button" class="btn small">
-              Copy Full Logs</button
-            ><button id="clear-logs" type="button" class="btn small">
-              Clear Logs
+              Copy full logs
+            </button>
+            <button id="clear-logs" type="button" class="btn small">
+              Clear logs
             </button>
           </div>
-        </div>
-        <pre id="logs" class="logs-box" role="log"></pre>
-      </section>
-      <p class="notice">
-        Backend controls processing. Complete videos stay in Chrome until the
-        backend confirms durable storage, then Chrome releases the retained
-        media. The backend validates videos, extracts screenshots and generates
-        verified PDFs automatically.
-      </p>
-      <details>
-        <summary>Third-party notices</summary>
-        <p>
-          This product includes software developed by Avi (avi12). Copyright (c)
-          2021–2026 Avi.
-          <a
-            href="https://github.com/avi12/youtube-downloader"
-            target="_blank"
-            rel="noreferrer"
-            >YouTube Downloader</a
-          >
-          · <a href="NOTICE">NOTICE</a> · <a href="LICENSE">Apache 2.0</a> ·
-          googlevideo by LuanRT (<a href="googlevideo-LICENSE">MIT</a>).
-        </p>
-      </details>
+          <pre id="logs" class="logs-box" role="log"></pre>
+        </details>
+      </footer>
     </main>
     <script type="module" src="/src/popup.ts"></script>
   </body>

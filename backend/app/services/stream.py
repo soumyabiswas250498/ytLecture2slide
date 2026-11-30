@@ -18,7 +18,9 @@ from app.domain.stream import (
     TransferProgress,
     validate_transition,
 )
-from app.infrastructure.capture_models import CaptureInstallationRecord
+from app.domain.stream_history import Availability
+from app.domain.stream_readiness import READINESS_EXPIRED, READINESS_REASONS
+from app.infrastructure.capture_models import CaptureInstallationRecord, StreamAvailabilityRecord
 from app.repositories.stream import StreamRepository, StreamTransaction
 from app.services.capture_recovery import retry_delay
 
@@ -29,6 +31,26 @@ class StreamService:
     def __init__(self, repository: StreamRepository, settings: Settings) -> None:
         self.repository = repository
         self.settings = settings
+
+    def availability(self, installation: str, payload: Availability) -> None:
+        with self.repository.stream_transaction() as tx:
+            row = tx.session.get(StreamAvailabilityRecord, installation)
+            if row is None:
+                row = StreamAvailabilityRecord(installation_id=installation)
+                tx.session.add(row)
+            row.heartbeat_at = time.time()
+            row.enabled = payload.enabled
+            row.selected_workers = payload.selected_workers
+            row.effective_capacity = (
+                min(
+                    payload.effective_capacity,
+                    payload.selected_workers,
+                    self.settings.capture_concurrent_limit,
+                )
+                if payload.enabled
+                else 0
+            )
+            row.active_workers = payload.active_workers
 
     @staticmethod
     def _transition(job: StreamJob, status: StreamStatus, now: float) -> None:
@@ -106,10 +128,44 @@ class StreamService:
             self._transition(job, "retrying", now)
             job.next_retry_at = self._retry_deadline(job.retry_count, now)
 
+    def _defer_readiness(self, job: StreamJob, reason: str, now: float) -> None:
+        if job.readiness_wait_started_at is None:
+            job.readiness_wait_started_at = now
+            job.readiness_deadline_at = now + self.settings.stream_readiness_window_seconds
+        assert job.readiness_deadline_at is not None
+        job.readiness_check_count += 1
+        if self._expire_readiness(job, now):
+            return
+        job.failure_reason = reason
+        delay = retry_delay(
+            job.readiness_check_count,
+            self.settings.stream_readiness_base_delay_seconds,
+            self.settings.stream_readiness_max_delay_seconds,
+        )
+        job.next_retry_at = min(now + delay, job.readiness_deadline_at)
+        self._transition(job, "retrying", now)
+
+    def _expire_readiness(self, job: StreamJob, now: float) -> bool:
+        if job.readiness_deadline_at is None or now < job.readiness_deadline_at:
+            return False
+        job.failure_reason = READINESS_EXPIRED
+        job.next_retry_at = None
+        self._transition(job, "failed", now)
+        return True
+
     def recover(self) -> None:
         """Keep live leases on restart; reconcile expired/orphaned assignments on polls."""
         now = time.time()
         with self.repository.stream_transaction() as tx:
+            for job in tx.stream_jobs(eligible_only=True):
+                if (
+                    job.status == "retrying"
+                    and job.failure_reason in READINESS_REASONS
+                    and job.desired_state == "running"
+                    and job.lease_expires_at is None
+                    and self._expire_readiness(job, now)
+                ):
+                    tx.save_stream(job)
             for job in tx.stream_jobs(leased_only=True):
                 assert job.lease_expires_at is not None
                 worker = (
@@ -175,7 +231,9 @@ class StreamService:
             job.desired_state = "running"
             if job.lease_expires_at is None:
                 target: StreamStatus = (
-                    job.suspended_stage or "uploaded" if job.receipt_id else "queued"
+                    (job.suspended_stage or "uploaded")
+                    if job.receipt_id
+                    else ("retrying" if job.readiness_wait_started_at is not None else "queued")
                 )
                 self._transition(job, target, now)
             if not job.retained_media_id:
@@ -187,6 +245,9 @@ class StreamService:
             if job.retry_count > self.settings.capture_max_retries:
                 raise CaptureError("Retry budget exhausted; create a new job after review")
             job.desired_state = "running"
+            job.readiness_wait_started_at = None
+            job.readiness_deadline_at = None
+            job.readiness_check_count = 0
             # Explicit user retry can revisit a permanent failure, within the same budget.
             # Scheduling does not count as another failure or reset prior attempts.
             self._transition(job, "retrying", now)
@@ -438,6 +499,11 @@ class StreamService:
             if job.status != "downloading":
                 raise CaptureError("Download result requires downloading stage")
             self._transition(job, "downloaded", now)
+            job.readiness_wait_started_at = None
+            job.readiness_deadline_at = None
+            job.readiness_check_count = 0
+            job.next_retry_at = None
+            job.failure_reason = None
             job.retained_media_id = report.retained_media_id
             job.media_installation_id = job.assigned_installation_id
         elif report.result == "upload_complete":
@@ -446,7 +512,12 @@ class StreamService:
             if report.result == "media_missing":
                 job.retained_media_id = None
                 job.media_installation_id = None
-            self._retry(job, report.failure_reason or "media_missing", now)
+            reason = report.failure_reason or "media_missing"
+            if reason in READINESS_REASONS and not job.retained_media_id and not job.receipt_id:
+                self._defer_readiness(job, reason, now)
+                self._release(tx, job, now)
+            else:
+                self._retry(job, reason, now)
             if job.progress and job.retained_media_id:
                 job.progress = job.progress.model_copy(
                     update={

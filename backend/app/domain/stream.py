@@ -176,6 +176,9 @@ class StreamJob(CaptureInput):
     media_installation_id: str | None = None
     receipt_id: str | None = None
     suspended_stage: StreamStatus | None = None
+    readiness_wait_started_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    readiness_deadline_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    readiness_check_count: int = Field(default=0, ge=0)
     retry_count: int = 0
     next_retry_at: float | None = None
     failure_reason: str | None = None

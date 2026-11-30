@@ -1,6 +1,6 @@
 import { configureTrace, trace } from "./trace";
 import { z } from "zod";
-import { api, configureApiContext } from "../api";
+import { api, json, configureApiContext } from "../api";
 import { configSchema } from "../contracts";
 import { streamApi } from "./api";
 import { createAcquirer } from "./acquisition";
@@ -30,7 +30,6 @@ async function cycle(): Promise<void> {
     .object({
       config: z.unknown(),
       backendOrigin: z.url(),
-      selectedWorkers: z.number().int().min(1).max(4).default(1),
       acquisitionEnabled: z.boolean().default(false),
     })
     .parse(
@@ -77,14 +76,35 @@ async function cycle(): Promise<void> {
     capacity = controller.snapshot().capacity;
   }
   trace("controller.capacity", { capacity });
-  await controller.tick(
-    stored.acquisitionEnabled ? Math.min(capacity, stored.selectedWorkers) : 0,
+  await controller.tick(stored.acquisitionEnabled ? capacity : 0);
+  const snapshot = controller.snapshot();
+  const activeWorkers = snapshot.workers.filter((w) =>
+    [
+      "preparing",
+      "downloading",
+      "downloaded",
+      "uploading",
+      "paused",
+      "retrying",
+    ].includes(w.status),
+  ).length;
+  await api(
+    "/availability",
+    json("PUT", {
+      // Health failures can leave zero observed capacity; availability requires a positive limit.
+      selected_workers: Math.max(1, capacity),
+      effective_capacity: snapshot.capacity,
+      active_workers: activeWorkers,
+      enabled: stored.acquisitionEnabled,
+    }),
+    "stream",
   );
   await chrome.runtime.sendMessage({
     target: "stream-background",
     action: "publish",
     data: {
-      ...controller.snapshot(),
+      ...snapshot,
+      observedAt: Date.now(),
       backendCapacity: capacity,
       acquisitionEnabled: stored.acquisitionEnabled,
     },

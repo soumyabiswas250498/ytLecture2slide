@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     capture_enabled: bool = False
     capture_concurrent_limit: int = Field(default=1, ge=1, le=4)
+    stream_readiness_window_seconds: float = Field(default=43200, gt=0, allow_inf_nan=False)
+    stream_readiness_base_delay_seconds: float = Field(default=300, gt=0, allow_inf_nan=False)
+    stream_readiness_max_delay_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
     stream_processing_limit: int = Field(default=1, ge=1, le=4)
     stream_ffmpeg_path: str = "ffmpeg"
     stream_ffprobe_path: str = "ffprobe"
@@ -67,6 +70,8 @@ class Settings(BaseSettings):
     def validate_capture(self) -> "Settings":
         from urllib.parse import urlsplit
 
+        if self.stream_readiness_max_delay_seconds < self.stream_readiness_base_delay_seconds:
+            raise ValueError("Readiness maximum delay must be at least the initial delay")
         if self.capture_heartbeat_interval_seconds >= self.capture_lease_timeout_seconds:
             raise ValueError("Capture heartbeat interval must be shorter than the lease timeout")
         if self.capture_enabled and self.capture_admin_token is None:

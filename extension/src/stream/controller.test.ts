@@ -507,3 +507,29 @@ it("recovers lost download completion response and uploads retained Blob", async
   expect(retention.bytes).toBe(4);
   await controller.close();
 });
+
+it("releases a readiness-deferred assignment locally and claims another job", async () => {
+  const waiting = job("worker-1");
+  jobs.set("worker-1", waiting);
+  acquire.mockRejectedValueOnce(new Error("duration_unavailable"));
+  vi.mocked(api.report).mockImplementation(async (_worker, _id, body) => {
+    reports.push({ worker: "worker-1", body });
+    if (body.result === "failure") {
+      waiting.status = "retrying";
+      waiting.failure_reason = "duration_unavailable";
+      waiting.lease_expires_at = null;
+    }
+    return instructions(waiting);
+  });
+  await controller.tick(1);
+  await controller.tick(1);
+  await controller.tick(1);
+  const next = job("worker-1");
+  jobs.set("worker-1", next);
+  await controller.tick(1);
+  expect(api.claim).toHaveBeenCalledTimes(2);
+  expect(acquire).toHaveBeenCalledTimes(2);
+  expect(reports.filter(({ body }) => body.result === "failure")).toHaveLength(
+    1,
+  );
+});

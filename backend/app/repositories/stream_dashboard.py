@@ -3,12 +3,19 @@
 import time
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.domain.capture import WorkerState
 from app.domain.stream import StreamJob
 from app.domain.stream_dashboard import DashboardJob, JobPage, Overview
-from app.infrastructure.capture_models import CaptureJobRecord, CaptureWorkerRecord
+from app.domain.stream_readiness import READINESS_LABELS
+from app.infrastructure.capture_models import (
+    CaptureInstallationRecord,
+    CaptureJobRecord,
+    CaptureWorkerRecord,
+    StreamAvailabilityRecord,
+)
 from app.infrastructure.models import VideoRecord
 from app.repositories.stream import StreamRepository
 
@@ -90,6 +97,22 @@ class StreamDashboardRepository:
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
+            now = time.time()
+            available = list(
+                session.scalars(
+                    select(StreamAvailabilityRecord)
+                    .join(
+                        CaptureInstallationRecord,
+                        StreamAvailabilityRecord.installation_id == CaptureInstallationRecord.id,
+                    )
+                    .where(
+                        CaptureInstallationRecord.status == "connected",
+                        StreamAvailabilityRecord.heartbeat_at
+                        > now - self.settings.capture_lease_timeout_seconds,
+                    )
+                )
+            )
+            queue_running = self._queue_running(session)
             items = []
             for payload, video_id, excluded in rows:
                 job = DashboardJob.model_validate_json(payload)
@@ -110,6 +133,32 @@ class StreamDashboardRepository:
                     max(0, job.next_retry_at - now) if job.next_retry_at else None
                 )
                 job.can_retry = job.retry_count <= self.settings.capture_max_retries
+                if job.status in {"retrying", "failed", "awaiting_user_action"}:
+                    job.active_error = job.failure_reason
+                if job.status == "retrying":
+                    job.waiting_reason = READINESS_LABELS.get(job.failure_reason or "") or (
+                        "Waiting for worker recovery"
+                        if job.failure_reason == "worker_disconnected"
+                        and job.lease_expires_at is None
+                        and not job.receipt_id
+                        and not job.retry_remaining_seconds
+                        else "Waiting for retry"
+                    )
+                elif job.status == "queued":
+                    candidates = [
+                        a
+                        for a in available
+                        if not job.retained_media_id
+                        or a.installation_id == job.media_installation_id
+                    ]
+                    if not queue_running:
+                        job.waiting_reason = "Queue paused"
+                    elif not candidates:
+                        job.waiting_reason = "Waiting for extension connection"
+                    elif not any(a.enabled and a.effective_capacity > 0 for a in candidates):
+                        job.waiting_reason = "Waiting for workers to start"
+                    else:
+                        job.waiting_reason = "Waiting for available worker"
                 items.append(job)
             return JobPage(
                 items=items,
@@ -117,6 +166,14 @@ class StreamDashboardRepository:
                 page=page,
                 total_pages=max(1, (total + page_size - 1) // page_size),
             )
+
+    @staticmethod
+    def _queue_running(session: "Session") -> bool:
+        from app.infrastructure.models import AppSettingRecord
+        from app.repositories.stream import QUEUE_KEY
+
+        row = session.get(AppSettingRecord, QUEUE_KEY)
+        return row is not None and row.value_json == "true"
 
     def overview(self) -> Overview:
         with self.repository.stream_transaction() as tx:

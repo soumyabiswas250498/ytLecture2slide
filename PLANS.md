@@ -1,5 +1,51 @@
 # Development plan — ytLecture2slide
 
+## Browser media retention limit — 2026-11-30
+
+Raised the default shared browser media budget to 1 GiB as requested. Active downloads and
+retained videos continue to share the limit; runtime memory overhead is additional.
+No storage architecture or concurrency changes are included in this follow-up.
+
+## UI follow-up — header and footer organization (2026-11-30)
+
+Implemented the requested three-column top row and moved worker counts/settings guidance into
+the footer. All four worker cards remain visible without list scrolling in browser fixtures.
+See [validation report](docs/POPUP_REDESIGN_REPORT.md). No subsequent phase work.
+
+## UI follow-up — four workers without list scrolling (2026-11-30)
+
+Implemented a 760px popup with two-by-two worker cards, compact header/footer and no worker
+list height cap or scrolling. Browser verification covers four long lecture titles and mixed
+states including an actionable error. Details: [popup report](docs/POPUP_REDESIGN_REPORT.md).
+No processing changes or next-phase work.
+
+## Worker status indicator — 2026-11-30
+
+Added a green dot for running workers (active or idle), red for stopped, amber while
+starting/stopping and gray for disconnected/stale status. Status text remains available.
+No worker lifecycle changes or new dependencies.
+
+## UI follow-up — minimal popup redesign (2026-11-30)
+
+Implemented compact connection/setup panels, worker cards with grouped metrics, restrained
+styling and collapsible diagnostics. Removed the popup About & notices section as requested. Dashboard remains the sole worker-count control.
+Verification and manual limitations: [popup report](docs/POPUP_REDESIGN_REPORT.md).
+No acquisition changes, deployment or next-phase development.
+
+## UI follow-up — dashboard worker-count control (2026-11-30)
+
+Remove popup worker selection and use dashboard download capacity directly, including for
+installations with older saved counts. Keep popup Start/Stop and monitoring; simplify its
+summary and explain where to change capacity. No next-phase work or deployment included.
+
+## Approved follow-up — missing duration and recording readiness (2026-11-30)
+
+Implement fresh duration fallback, explicit broadcast readiness detection, and persisted readiness
+checks for up to 12 hours. Release waiting assignments without consuming download retries, preserve
+pause/cancel controls and all media checks, and display actionable waiting/expiry status.
+Deployment and verification against the two original YouTube recordings remain operator steps;
+no live-video availability is inferred from automated fixtures. Stop after this follow-up.
+
 ## Approved follow-up — immediate requests and POC session/error alignment (2026-11-30)
 
 Implemented immediate native fetch with asynchronous background tracking, latest valid session
@@ -259,3 +305,12 @@ Implemented native validation/extraction, independent backend capacity, resumabl
 verified PDF/library publication, persisted progress and recoverable source cleanup. Automated and
 Docker verification are recorded in `docs/PHASE9_4_REPORT.md`. User-assisted authorized-video testing
 remains manual. Stop at Phase 9.4; subsequent work requires explicit approval.
+
+
+## Phase 9.5 corrections — review gate
+
+Corrections implemented: active-error scoping, durable per-video lifecycle history, stage metrics,
+observed Start/Stop worker controls, and backend-derived waiting reasons with expiring availability.
+Four-worker source/test investigation found capacity one in the deployment; no acquisition or memory
+change made. Pending user extension reload and manual acceptance, including the four-download test
+in `docs/PHASE9_5_CORRECTIONS_REPORT.md`. Do not begin Phase 9.6 without explicit approval.

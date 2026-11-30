@@ -1,3 +1,4 @@
+import { ExecutionLogs } from "@/features/capture/execution-logs";
 import { formatDuration, formatISTDateTime as formatIST } from "@/lib/utils";
 import { PdfPreviewModal } from "@/features/library/pdf-preview-modal";
 import { PdfActions } from "@/features/capture/artifact-actions";
@@ -644,20 +645,23 @@ export function VideosPage() {
                             }
                           />
                         ) : (
-                          <ActionButton
-                            size="icon"
-                            tooltip="Queue stream processing"
-                            disabled={
-                              video.is_excluded ||
-                              !session.data?.authenticated ||
-                              video.pdf_available ||
-                              Boolean(video.pdf_job_id) ||
-                              queue.isPending
-                            }
-                            onClick={() => queue.mutate(video.id)}
-                          >
-                            <Play size={14} />
-                          </ActionButton>
+                          <>
+                            <ExecutionLogs />
+                            <ActionButton
+                              size="icon"
+                              tooltip="Queue stream processing"
+                              disabled={
+                                video.is_excluded ||
+                                !session.data?.authenticated ||
+                                video.pdf_available ||
+                                Boolean(video.pdf_job_id) ||
+                                queue.isPending
+                              }
+                              onClick={() => queue.mutate(video.id)}
+                            >
+                              <Play size={14} />
+                            </ActionButton>
+                          </>
                         )}
                         <DetailsPopover
                           title="Video metadata"

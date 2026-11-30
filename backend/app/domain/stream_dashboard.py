@@ -7,6 +7,8 @@ from app.domain.stream import StreamJob
 
 
 class DashboardJob(StreamJob):
+    waiting_reason: str | None = None
+    active_error: str | None = None
     is_excluded: bool = False
     elapsed_seconds: float = 0
     retry_remaining_seconds: float | None = None

@@ -1,3 +1,4 @@
+import { playbackMetadataSchema } from "./readiness";
 import { trace } from "./trace";
 import { acquisitionFailure, type AcquisitionPhase } from "./failure";
 import { z } from "zod";
@@ -118,6 +119,7 @@ async function resolveSessionData(
             phase: z.enum(["watch_page_fetch", "watch_page_parse"]).optional(),
             info: z
               .object({
+                ...playbackMetadataSchema.shape,
                 clientName: z.number(),
                 clientVersion: z.string(),
                 adaptiveFormats: z.array(
@@ -163,6 +165,7 @@ async function resolveSessionData(
       clientName: info.clientName,
       clientVersion: info.clientVersion,
       formats: info.adaptiveFormats,
+      durationSeconds: info.durationSeconds,
     };
   } catch (error) {
     throw acquisitionFailure(error, phase);

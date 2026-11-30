@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../api", () => ({
   api: mocks.health,
   configureApiContext: mocks.configure,
+  json: (method: string, payload: unknown) => ({
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }),
 }));
 vi.mock("./api", () => ({ streamApi: {} }));
 vi.mock("./acquisition", () => ({ createAcquirer: vi.fn() }));
@@ -109,8 +114,8 @@ it("keeps existing downloads across service worker wake and releases media on di
   await vi.advanceTimersByTimeAsync(5000);
   expect(mocks.tick).toHaveBeenCalledTimes(count);
 });
-it("caps selected workers by backend capacity and drains existing work on stop", async () => {
-  let selectedWorkers = 1;
+it("follows dashboard capacity despite legacy preferences and drains existing work on stop", async () => {
+  const selectedWorkers = 1;
   let acquisitionEnabled = true;
   send.mockImplementation(async (message) =>
     message.action === "context"
@@ -127,12 +132,44 @@ it("caps selected workers by backend capacity and drains existing work on stop",
   );
   await import("./offscreen");
   await vi.advanceTimersByTimeAsync(1);
-  expect(mocks.tick).toHaveBeenLastCalledWith(1);
-  selectedWorkers = 4;
-  await vi.advanceTimersByTimeAsync(2000);
   expect(mocks.tick).toHaveBeenLastCalledWith(2);
+  expect(mocks.health).toHaveBeenCalledWith(
+    "/availability",
+    expect.objectContaining({
+      body: JSON.stringify({
+        selected_workers: 2,
+        effective_capacity: 1,
+        active_workers: 0,
+        enabled: true,
+      }),
+    }),
+    "stream",
+  );
+  mocks.health.mockImplementation(async (path: string) =>
+    path === "/health" ? { concurrent_limit: 4 } : undefined,
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.tick).toHaveBeenLastCalledWith(4);
+  mocks.health.mockImplementation(async (path: string) =>
+    path === "/health" ? { concurrent_limit: 1 } : undefined,
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.tick).toHaveBeenLastCalledWith(1);
   acquisitionEnabled = false;
   await vi.advanceTimersByTimeAsync(2000);
   expect(mocks.tick).toHaveBeenLastCalledWith(0);
   expect(mocks.close).not.toHaveBeenCalled();
+  expect(mocks.health).toHaveBeenLastCalledWith(
+    "/availability",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({
+        selected_workers: 1,
+        effective_capacity: 1,
+        active_workers: 0,
+        enabled: false,
+      }),
+    }),
+    "stream",
+  );
 });

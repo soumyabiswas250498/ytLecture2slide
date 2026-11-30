@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import popupHtml from "../popup.html?raw";
 class Element {
   hidden = false;
+  open = false;
   disabled = false;
   value = "1";
   textContent = "";
@@ -13,6 +15,9 @@ class Element {
   }
   appendChild(item: Element) {
     this.children.push(item);
+  }
+  getAttribute(name: string) {
+    return this.attributes[name] ?? null;
   }
   setAttribute(name: string, value: string) {
     this.attributes[name] = value;
@@ -122,7 +127,7 @@ it("restores pending and verified connected state, and clears without losing wor
   expect(store.selectedWorkers).toBe(4);
   expect(elements.has("start")).toBe(false);
   expect(elements.get("active-workers")?.textContent).toContain(
-    "Backend capacity: 1",
+    "Dashboard limit: 1",
   );
 });
 
@@ -189,9 +194,9 @@ it("renders POC cards with backend progress, failure details and honest download
   expect(card.className).toBe("item");
   expect(card.children[0].children[1].textContent).toBe("downloaded");
   expect(card.children[1].attributes["aria-valuenow"]).toBe("100");
-  expect(card.children[2].textContent).toContain("480p | 1.00 KB / 1.00 KB");
+  expect(card.children[2].textContent).toContain("480p · 1.00 KB / 1.00 KB");
   expect(card.children[2].textContent).toContain("01:01:01");
-  expect(card.children[3].textContent).toBe("diagnostic reason");
+  expect(card.children).toHaveLength(3); // Successful download hides stale failure.
 });
 
 it("copies the full persistent trace rather than only the visible tail", async () => {
@@ -269,27 +274,92 @@ it("shows durable uploaded status instead of an active uploading stage", async (
   expect(card.children[0].children[1].textContent).toBe("uploaded");
   expect(card.children[1].attributes["aria-label"]).toBe("worker-1 uploaded");
   expect(card.children[2].textContent).toBe(
-    "uploaded | 480p | 1.00 KB / 1.00 KB (100.0%) | elapsed 00:02:04",
+    "480p · 1.00 KB / 1.00 KB · 100.0%\nElapsed 00:02:04",
   );
   expect(elements.get("active-workers")?.textContent).toContain(
     "Active workers: 0",
   );
 });
-it("persists worker selection and provides safe start/stop commands", async () => {
-  await vi.waitFor(() => expect(elements.get("worker-count")?.value).toBe("4"));
-  elements.get("worker-count")!.value = "2";
-  elements.get("worker-count")!.listeners.get("change")?.();
-  await vi.waitFor(() => expect(store.selectedWorkers).toBe(2));
-  elements.get("start-workers")!.click();
+it("keeps worker count in the dashboard and provides safe start/stop commands", async () => {
+  expect(popupHtml).not.toContain("<select");
+  expect(popupHtml).not.toContain('id="worker-count"');
+  expect(popupHtml.replace(/\s+/g, " ")).toContain("Maximum download workers");
+  expect(elements.has("worker-count")).toBe(false);
+  expect(elements.get("active-workers")?.textContent).not.toContain(
+    "Selected workers",
+  );
+  state = { state: "connected", url: "http://127.0.0.1:8080", error: "" };
+  let running = false;
+  sent.mockImplementation(async ({ action }: { action: string }) => {
+    if (action === "startWorkers") running = true;
+    if (action === "stopWorkers") running = false;
+    return {
+      ok: true,
+      data:
+        action === "connection"
+          ? state
+          : action === "status"
+            ? {
+                capacity: running ? 1 : 0,
+                backendCapacity: 1,
+                workers: [],
+                logs: [],
+                retainedBytes: 0,
+                memoryLimitBytes: 536870912,
+                requestedEnabled: running,
+                acquisitionEnabled: running,
+                observedAt: Date.now(),
+              }
+            : null,
+    };
+  });
+  changed({ config: {}, streamStatus: {} });
   await vi.waitFor(() =>
-    expect(sent.mock.calls.some(([msg]) => msg.action === "startWorkers")).toBe(
-      true,
+    expect(elements.get("toggle-workers")?.disabled).toBe(false),
+  );
+  elements.get("toggle-workers")!.click();
+  await vi.waitFor(() =>
+    expect(elements.get("worker-status")?.textContent).toBe(
+      "Workers running — idle",
     ),
   );
-  elements.get("stop-workers")!.click();
-  await vi.waitFor(() =>
-    expect(sent.mock.calls.some(([msg]) => msg.action === "stopWorkers")).toBe(
-      true,
-    ),
+  expect(elements.get("worker-status")?.attributes["data-state"]).toBe(
+    "running",
   );
+  expect(elements.get("toggle-workers")?.textContent).toBe("Stop workers");
+  elements.get("toggle-workers")!.click();
+  await vi.waitFor(() =>
+    expect(elements.get("worker-status")?.textContent).toBe("Workers stopped"),
+  );
+  expect(elements.get("worker-status")?.attributes["data-state"]).toBe(
+    "stopped",
+  );
+  expect(sent.mock.calls.some(([msg]) => msg.action === "startWorkers")).toBe(
+    true,
+  );
+  expect(sent.mock.calls.some(([msg]) => msg.action === "stopWorkers")).toBe(
+    true,
+  );
+});
+
+it("opens setup when disconnected and keeps connection settings out of the connected view", async () => {
+  expect(elements.get("connection-settings")?.open).toBe(true);
+  state = { state: "connected", url: "http://127.0.0.1:8080", error: "" };
+  changed({ config: {} });
+  await vi.waitFor(() =>
+    expect(elements.get("connection-settings")?.open).toBe(false),
+  );
+  expect(elements.get("connection")?.attributes["data-state"]).toBe(
+    "connected",
+  );
+  elements.get("connection-settings")!.open = true;
+  changed({ config: {} });
+  await vi.waitFor(() =>
+    expect(elements.get("connection-settings")?.open).toBe(true),
+  );
+});
+
+it("keeps the popup free of an About and notices section", () => {
+  expect(popupHtml).not.toContain("about-section");
+  expect(popupHtml).not.toContain("About &amp; notices");
 });

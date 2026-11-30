@@ -1,3 +1,4 @@
+import { resolveDurationMs } from "./readiness";
 import {
   AcquisitionDiagnostics,
   runtimeTransport,
@@ -67,9 +68,12 @@ export function createAcquirer(
     signal.throwIfAborted();
     const selected = selectVideoOnlyFormat(session.formats);
     if (!selected) throw new Error("unsupported_playback");
-    const durationMs = Number(selected.format.approxDurationMs);
-    if (!Number.isFinite(durationMs) || durationMs <= 0)
-      throw new Error("invalid_duration");
+    const durationMs = resolveDurationMs(
+      selected.format,
+      session.formats,
+      session.durationSeconds,
+    );
+    if (durationMs === null) throw new Error("duration_unavailable");
     if (
       selected.exactBytes !== null &&
       selected.exactBytes + retention.bytes > retention.limitBytes

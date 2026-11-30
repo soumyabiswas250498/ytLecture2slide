@@ -81,6 +81,13 @@ def test_native_pipeline_library_preview_regenerate_cleanup(
     assert result.processing.validation == "valid"
     assert result.processing.pdf_percent == result.processing.extraction_percent == 100
     assert result.video_cleaned
+    events = processor.repository.events(job.id, 0, 200).items
+    messages = [event.message for event in events]
+    assert "Upload completed; durable receipt verified" in messages
+    assert "Media validation: valid" in messages
+    assert "Screenshot extraction completed: 3 frames" in messages
+    assert "PDF generated and validated" in messages
+    assert messages[-1] == "Temporary source video cleaned after verified PDF"
     assert not (transfer(stream_client).root / f"{job.id}.video").exists()
     assert (
         transfer(stream_client).receipt(job.id).sha256

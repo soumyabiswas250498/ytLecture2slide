@@ -21,9 +21,18 @@ reports record historical behavior; the workflow below describes the current app
 4. Queue an individual video, selected videos or all eligible filtered videos in Videos. Backend
    transactions skip excluded videos, unfinished duplicates and existing PDFs. Explicit confirmed
    Recapture creates a separate job and preserves previous screenshots/PDFs.
-5. Select download workers in the popup and click **Start workers**. The preference survives popup
-   reopening, extension reload and Chrome restart. Actual assignments respect backend capacity.
+5. Set **Maximum download workers** in **Dashboard → Settings** and click **Start workers** in
+   the extension popup. The dashboard is the only worker-count control; saved extension counts
+   no longer limit assignments. The popup shows the dashboard limit and active workers.
    **Stop workers** prevents new assignments while current downloads/uploads finish safely.
+   The 760px-wide popup displays all four workers in a two-by-two grid without list scrolling.
+   The top row contains the title, backend connection and worker Start/Stop status. Active-worker
+   counts, dashboard limit and the settings hint appear in the footer.
+   Long titles and errors stay readable; expanded settings/logs or unusually long content may
+   increase the overall popup height. The popup shows worker activity first; Connection settings expand automatically during
+   setup and collapse after connection. Diagnostics are expandable; the popup has no About or notices section.
+   Worker status uses green for running, red for stopped, amber for transitions and gray when
+   disconnected; the text label remains visible.
 6. Monitor download/upload bytes, known percentages/speed/ETA, validation, native extraction and
    PDF generation in Processing Jobs. Download workers and backend processing appear separately.
    Unknown measurements show a dash or indeterminate progress. Pause, Resume, Cancel and bounded
@@ -44,7 +53,8 @@ measured and protected from that legacy cleanup action. Archived Canvas screensh
 The existing POC acquisition strategy is preserved: one hidden iframe resolves a session, followed
 by parallel video-only SABR downloads at native 480p/360p under backend authority. No unrelated
 Chrome tabs are opened or closed by this stream path; iframe resources are released by acquisition
-cleanup. Complete Blobs remain in the bounded 512 MiB logical budget until durable upload receipt.
+cleanup. Complete Blobs remain in the bounded 1 GiB (1,073,741,824 bytes) logical budget until
+durable upload receipt. This budget is shared with active downloads; browser memory overhead is additional.
 Browser/offscreen restart or Clear Connection loses ephemeral Blobs; backend retry policy controls
 any reacquisition. Clear Connection stops acquisition and preserves committed backend data.
 
@@ -166,7 +176,7 @@ docker compose up --build --wait
 
 Compose exposes only the loopback frontend at http://127.0.0.1:8080; both services run as non-root.
 The existing `application-data` volume retains all database/media/pairing state. Verified SQLite
-backups precede schema migrations; this phase requires no migration. Never remove that volume to
+backups precede schema migrations. Phase 9.5 corrections add execution-history and worker-availability tables; existing data remains intact. Never remove that volume to
 update the application. HTTPS/access control remains the remote deployment operator's responsibility.
 
 ```sh
@@ -232,3 +242,58 @@ For the reported `ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS`, the approved comp
 
 The extension build and automated checks are complete; live QUIC-disabled resolution remains
 unverified until the user performs this comparison. See [the follow-up report](docs/QUIC_DOWNLOAD_REPORT.md).
+
+
+### Phase 9.5 manual-testing corrections
+
+Stream job rows in Videos and Processing Jobs offer **View Logs**, with persistent paginated history
+across retries/recaptures and **Copy Logs**. Earlier events are not backfilled. Only relevant active
+errors and current-stage metrics appear. The popup uses one observed Start/Stop control with safe
+drain, persistent worker selection and backend/effective capacity explanation. Paired controllers
+keep availability heartbeats while stopped; dashboard waiting reasons distinguish stopped workers,
+disconnection, capacity, queue pause and retry/recovery. Availability expires under the configured
+capture lease timeout. Reload the existing unpacked extension after updating.
+
+API additions: administrator `GET stream/jobs/{id}/logs?after=0&limit=100` returns chronological
+`items` and `next_cursor` across the video identity; installation `PUT stream/availability` accepts
+`selected_workers`, `effective_capacity`, `active_workers`, `enabled`. Dashboard jobs add
+`active_error` and `waiting_reason`. See [corrections report](docs/PHASE9_5_CORRECTIONS_REPORT.md)
+for contracts, backup/deployment evidence, actual tests and user-only manual verification.
+
+### Missing duration and livestream readiness
+
+Stream downloads re-fetch YouTube watch metadata on each attempt and verify its video ID.
+Explicit active, upcoming, or post-live processing indicators defer acquisition. A video merely
+marked as originating from a livestream remains downloadable after it finishes. For ready recordings,
+duration comes from the selected format, another format of the same video, then fresh
+`videoDetails.lengthSeconds`. The dashboard's stored discovery duration does not establish readiness.
+
+Missing reliable duration also defers acquisition rather than failing permanently. The backend
+releases the worker and schedules checks after 5, 10, 20, then at most 30 minutes, for a default
+12-hour window starting at the first deferral. Checks require the backend, connected extension,
+workers and queue to be running; time spent paused or offline still counts toward the deadline.
+Paused jobs stay paused; on resume, an elapsed deadline stops further readiness attempts.
+These checks do not consume the normal failed-download retry budget. After expiry, the job shows
+an actionable error; **Retry** starts a new readiness window without resetting ordinary failures.
+Successful complete download clears the waiting fields. Existing failed `invalid_duration` jobs
+remain failed until explicitly retried.
+
+Configure `STREAM_READINESS_WINDOW_SECONDS` (43200), `STREAM_READINESS_BASE_DELAY_SECONDS` (300),
+and `STREAM_READINESS_MAX_DELAY_SECONDS` (1800) in the environment; Docker Compose forwards them.
+Values must be finite and positive, with maximum delay at least the initial delay. The deadline
+is saved when waiting begins, so a restart or configuration change does not extend an existing window.
+No new database migration or dependency is needed: optional readiness fields live in the job JSON.
+
+Worker and dashboard job responses add nullable `readiness_wait_started_at` and
+`readiness_deadline_at` (Unix seconds), and `readiness_check_count` (default 0). Existing
+`retrying`/`next_retry_at` scheduling and report `failure_reason` carry the safe codes
+`video_live`, `video_upcoming`, `recording_processing`, and `duration_unavailable`;
+`readiness_wait_expired` marks expiry. A mismatched response reports `video_metadata_mismatch`
+and follows the ordinary bounded failure policy. Dashboard rows show the waiting reason, next
+check, and deadline. Container, EOF, duration, byte-count (when known), backend media validation,
+and source cleanup after verified PDF generation remain mandatory.
+
+Deploy the backend and frontend before reloading the rebuilt browser extension, then retry the
+previously failed videos. Actual availability depends on YouTube finishing the recording; this
+feature does not record active broadcasts or bypass access restrictions. Missing metadata alone
+cannot establish that a video is live. No success is reported until existing integrity checks pass.

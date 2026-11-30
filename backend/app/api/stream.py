@@ -18,6 +18,7 @@ from app.domain.stream import (
     StreamReport,
 )
 from app.domain.stream_dashboard import JobPage, Overview, QueueResult
+from app.domain.stream_history import Availability, EventPage
 from app.services.stream import StreamService
 from app.services.stream_dashboard import StreamDashboard
 from app.services.stream_upload import MediaReceipt, StreamUploadService, UploadMetadata
@@ -148,3 +149,22 @@ def dashboard_jobs(
 @router.get("/dashboard/overview")
 def overview(controller: Controller, capture: Service, _admin: Admin) -> Overview:
     return StreamDashboard(controller, capture).overview()
+
+
+@router.get("/jobs/{job_id}/logs")
+def execution_logs(
+    job_id: UUID,
+    controller: Controller,
+    _admin: Admin,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> EventPage:
+    return controller.repository.events(str(job_id), after, limit)
+
+
+@router.put("/availability")
+def availability(
+    payload: Availability, controller: Controller, installation: Owner
+) -> dict[str, bool]:
+    controller.availability(installation, payload)
+    return {"ok": True}

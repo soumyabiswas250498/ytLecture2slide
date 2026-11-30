@@ -116,3 +116,27 @@ class CaptureFrameRetryRecord(Base):
     retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     exhausted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     updated_at: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class StreamEventRecord(Base):
+    __tablename__ = "stream_events"
+    __table_args__ = (Index("ix_stream_events_video_id", "youtube_video_id", "id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("capture_jobs.id"), nullable=False)
+    youtube_video_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    at: Mapped[float] = mapped_column(Float, nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    stage: Mapped[str] = mapped_column(String(32), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StreamAvailabilityRecord(Base):
+    __tablename__ = "stream_availability"
+    installation_id: Mapped[str] = mapped_column(
+        ForeignKey("capture_installations.id"), primary_key=True
+    )
+    heartbeat_at: Mapped[float] = mapped_column(Float, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    selected_workers: Mapped[int] = mapped_column(Integer, nullable=False)
+    effective_capacity: Mapped[int] = mapped_column(Integer, nullable=False)
+    active_workers: Mapped[int] = mapped_column(Integer, nullable=False)

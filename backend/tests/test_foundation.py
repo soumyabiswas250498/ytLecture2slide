@@ -161,6 +161,8 @@ def test_migration_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             "capture_jobs",
             "capture_frames",
             "capture_workers",
+            "stream_events",
+            "stream_availability",
             "capture_frame_retries",
             "channels",
             "videos",

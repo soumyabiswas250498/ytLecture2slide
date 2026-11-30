@@ -69,6 +69,8 @@ export interface Report {
   failure_reason?: string;
 }
 export const streamViewSchema = z.object({
+  observedAt: z.number().optional(),
+  requestedEnabled: z.boolean().optional(),
   backendCapacity: z.number().int().min(0).max(4).optional(),
   acquisitionEnabled: z.boolean().optional(),
   capacity: z.number().int().min(0).max(4),

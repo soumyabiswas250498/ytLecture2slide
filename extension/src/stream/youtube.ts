@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { positiveDuration, type PlaybackMetadata } from "./readiness";
 // Adapted from stream-download-poc; see distributed LICENSE and NOTICE.
 import type { AdaptiveFormatItem, SelectedVideoFormat } from "./types";
 function getCodecPriority(mimeType: string): number {
@@ -72,7 +74,7 @@ export function selectVideoOnlyFormat(
   };
 }
 
-export interface ParsedWatchPage {
+export interface ParsedWatchPage extends PlaybackMetadata {
   title: string;
   playStatus: string;
   playReason: string;
@@ -96,13 +98,42 @@ export function extractPlayerResponseFromHtml(
   try {
     const pr = JSON.parse(match[1]) as {
       playabilityStatus?: { status?: string; reason?: string };
-      videoDetails?: { title?: string };
+      videoDetails?: unknown;
+      microformat?: unknown;
       streamingData?: {
         drmFamilies?: unknown[];
         adaptiveFormats?: AdaptiveFormatItem[];
       };
     };
 
+    const details = z
+      .object({
+        videoId: z.string().optional(),
+        title: z.string().optional(),
+        lengthSeconds: z.unknown().optional(),
+        isLive: z.boolean().optional(),
+        isUpcoming: z.boolean().optional(),
+        isPostLiveDvr: z.boolean().optional(),
+        isLiveContent: z.boolean().optional(),
+      })
+      .parse(pr.videoDetails ?? {});
+    const microformat = z
+      .object({
+        playerMicroformatRenderer: z
+          .object({
+            liveBroadcastDetails: z
+              .object({
+                isLiveNow: z.boolean().optional(),
+                startTimestamp: z.string().optional(),
+                endTimestamp: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+      })
+      .parse(pr.microformat ?? {});
+    const broadcast =
+      microformat.playerMicroformatRenderer?.liveBroadcastDetails;
     const adaptiveFormats = pr.streamingData?.adaptiveFormats ?? [];
     const hasDrm = Boolean(
       pr.streamingData?.drmFamilies?.length ||
@@ -114,7 +145,15 @@ export function extractPlayerResponseFromHtml(
     const nameIdMatch = html.match(CLIENT_NAME_ID_PATTERN);
 
     return {
-      title: pr.videoDetails?.title ?? "",
+      title: details.title ?? "",
+      videoId: details.videoId,
+      durationSeconds: positiveDuration(details.lengthSeconds),
+      isLive: details.isLive === true || broadcast?.isLiveNow === true,
+      isUpcoming: details.isUpcoming === true,
+      isPostLiveDvr: details.isPostLiveDvr === true,
+      isLiveContent: details.isLiveContent === true,
+      broadcastStart: broadcast?.startTimestamp,
+      broadcastEnd: broadcast?.endTimestamp,
       playStatus: pr.playabilityStatus?.status ?? "OK",
       playReason: pr.playabilityStatus?.reason ?? "",
       hasDrm,

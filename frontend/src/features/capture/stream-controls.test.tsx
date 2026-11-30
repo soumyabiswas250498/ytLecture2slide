@@ -20,7 +20,16 @@ it.each(streamStatuses)(
   (status) => {
     const job = { ...streamFixture, status };
     render(<StreamProgress job={job} detailed />);
-    expect(screen.getByText(status.replaceAll("_", " "))).toBeInTheDocument();
+    const labels: Partial<Record<typeof status, string>> = {
+      queued: "Waiting",
+      downloaded: "Preparing upload",
+      uploaded: "Waiting for validation",
+      extracting: "Extracting screenshots",
+      generating_pdf: "Generating PDF",
+    };
+    expect(
+      screen.getByText(labels[status] ?? status.replaceAll("_", " ")),
+    ).toBeInTheDocument();
     if (["completed", "cancelled"].includes(status))
       expect(streamActions(job)).toEqual([]);
     else if (status === "failed")
@@ -124,4 +133,84 @@ it("confirms stream recapture and hides exhausted retries", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(recaptureStream).toHaveBeenCalledWith(job);
   expect(controlStream).not.toHaveBeenCalled();
+});
+
+it("hides historical failures and completed transfer metrics during validation and extraction", () => {
+  const { rerender } = render(
+    <StreamProgress
+      job={{
+        ...streamFixture,
+        status: "validating",
+        failure_reason: "old_download_error",
+      }}
+      detailed
+    />,
+  );
+  expect(screen.queryByText("old_download_error")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Speed/)).not.toBeInTheDocument();
+  expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
+  rerender(
+    <StreamProgress
+      job={{
+        ...streamFixture,
+        status: "extracting",
+        failure_reason: "old_download_error",
+        processing: {
+          ...streamFixture.processing,
+          total_frames: 4,
+          extracted_frames: 2,
+          extraction_percent: 50,
+        },
+        captured: [0, 60],
+      }}
+    />,
+  );
+  expect(screen.getByRole("progressbar")).toHaveAttribute("value", "50");
+  expect(screen.getByText(/2\/4 screenshots/)).toBeInTheDocument();
+  rerender(
+    <StreamProgress
+      job={{
+        ...streamFixture,
+        status: "queued",
+        waiting_reason: "Waiting for workers to start",
+      }}
+    />,
+  );
+  expect(screen.getByText("Waiting for workers to start")).toBeInTheDocument();
+});
+
+it.each([
+  ["video_live", "Waiting for livestream to end"],
+  ["video_upcoming", "Waiting for scheduled broadcast"],
+  ["recording_processing", "Waiting for YouTube recording"],
+  ["duration_unavailable", "Duration metadata unavailable"],
+])(
+  "shows %s readiness and check deadline in the video row",
+  (reason, label) => {
+    const job = {
+      ...streamFixture,
+      status: "retrying" as const,
+      failure_reason: reason,
+      readiness_wait_started_at: 1000,
+      readiness_check_count: 1,
+      readiness_deadline_at: 44200,
+      next_retry_at: 1300,
+    };
+    render(<StreamProgress job={job} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(/Next check/)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting deadline/)).toBeInTheDocument();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(streamActions(job)).toEqual(["pause", "cancel"]);
+  },
+);
+it("explains readiness expiry and offers manual retry", () => {
+  const job = {
+    ...streamFixture,
+    status: "failed" as const,
+    failure_reason: "readiness_wait_expired",
+  };
+  render(<StreamProgress job={job} />);
+  expect(screen.getByText(/Retry to check again/)).toBeInTheDocument();
+  expect(streamActions(job)).toEqual(["retry", "cancel"]);
 });

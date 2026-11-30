@@ -25,6 +25,7 @@ export interface SabrSessionData {
   clientName: number;
   clientVersion: string;
   formats: AdaptiveFormatItem[];
+  durationSeconds?: number | null;
 }
 
 export interface SelectedVideoFormat {

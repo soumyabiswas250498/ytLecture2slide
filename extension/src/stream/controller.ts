@@ -270,6 +270,7 @@ export class StreamController {
   }
   private launchUpload(slot: Slot, blob: Blob): void {
     const job = slot.job!;
+    slot.error = null;
     const controller = new AbortController();
     slot.controller = controller;
     slot.stageStartedAt = Date.now();
@@ -318,6 +319,7 @@ export class StreamController {
         const mediaId = slot.job?.retained_media_id;
         await this.stop(slot);
         if (mediaId) this.retention.discard(mediaId);
+        slot.error = null;
         slot.lastJob = received;
         slot.job = null;
         return;
@@ -350,6 +352,11 @@ export class StreamController {
           throw error;
         }
       }
+      if (
+        slot.error?.startsWith("Backend HTTP") ||
+        slot.error === "Worker synchronization failed"
+      )
+        slot.error = null;
       const previous = slot.job;
       const job = instructions.job;
       if (!job) {
@@ -424,11 +431,15 @@ export class StreamController {
         const mediaId = slot.job.retained_media_id;
         await this.stop(slot);
         if (mediaId) this.retention.discard(mediaId);
+        slot.error = null;
         slot.lastJob = received;
         slot.job = null;
         return;
       }
-      if (stoppedStates.has(slot.job.status)) {
+      if (
+        stoppedStates.has(slot.job.status) ||
+        (slot.job.status === "retrying" && slot.job.lease_expires_at === null)
+      ) {
         await this.stop(slot);
         slot.lastJob = slot.job;
         slot.job = null;

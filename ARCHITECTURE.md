@@ -437,3 +437,29 @@ adapters support stream artifacts without placing stream jobs in the legacy Canv
 JSON payload fields retain compatibility; no SQL schema migration or new Python dependency is needed.
 Completion commits before source deletion; directory fsync and a cleanup marker make deletion
 idempotent/recoverable. Receipt manifests remain after source removal.
+
+
+### Stream execution history and availability (Phase 9.5 corrections)
+
+`StreamTransaction.save_stream` compares previous/current domain snapshots and writes only meaningful
+lifecycle changes to `stream_events` in the same SQLite transaction. Entries retain job/video identity;
+queries aggregate stream attempts by YouTube identity with ascending cursor pagination. Existing
+payloads are not backfilled. Fixed messages and allowlisted failure codes exclude upstream secrets.
+The dashboard/modal formats UTC epoch timestamps in the viewer's timezone.
+
+Authenticated installation heartbeats update `stream_availability` even with local workers stopped.
+Queue/retry state and fresh non-revoked installation availability produce transient dashboard waiting
+reasons, without new persistent job states. Backend capacity remains authoritative. Popup status
+compares requested admission with a fresh observed offscreen snapshot; Stop drains occupied slots.
+Acquisition and transport/retry mechanisms remain unchanged. Migration adds only the two tables;
+existing Alembic verified-backup protection applies.
+
+### Stream readiness scheduling
+
+The extension classifies fresh player metadata before acquisition and resolves missing format
+duration through validated alternatives. Readiness deferrals use dedicated safe reason codes;
+backend `StreamService` owns the persisted waiting deadline, backoff and assignment release.
+Readiness checks reuse the `retrying` state while keeping their count separate from ordinary
+failure retries. Optional fields in the existing job JSON preserve compatibility without a migration.
+The dashboard projects human-readable waiting reasons and deadline timestamps. Completed downloads
+clear waiting metadata; media completeness verification and durable upload remain unchanged.

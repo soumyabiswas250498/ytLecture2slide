@@ -258,3 +258,19 @@ it.each(["cancel", "timeout"] as const)(
     }
   },
 );
+
+it("cleans up a live/post-live check even when no attested stream session arrives", async () => {
+  send.mockImplementation(async (message) => {
+    if (message.action === "observe") return true;
+    if (message.action === "watchInfo")
+      return { error: "recording_processing", phase: "watch_page_parse" };
+    return true;
+  });
+  await expect(
+    resolveSession("not-ready", "KJ0OdCpIcZ4", new AbortController().signal),
+  ).rejects.toMatchObject({ reason: "recording_processing" });
+  expect(remove).toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "unobserve", key: "not-ready" }),
+  );
+});

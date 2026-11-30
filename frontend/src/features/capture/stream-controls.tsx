@@ -1,5 +1,6 @@
+import { ExecutionLogs } from "./execution-logs";
 import { PdfActions, ScreenshotAction } from "./artifact-actions";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Square, Pause, Play, RotateCcw } from "lucide-react";
 import { ActionButton } from "@/components/shared/action-button";
@@ -14,6 +15,23 @@ import {
   type StreamAction,
 } from "@/services/stream";
 import { formatBytes, formatDuration } from "@/lib/utils";
+
+const readinessLabels: Record<string, string> = {
+  video_live: "Waiting for livestream to end",
+  video_upcoming: "Waiting for scheduled broadcast",
+  recording_processing: "Waiting for YouTube recording",
+  duration_unavailable: "Duration metadata unavailable",
+  readiness_wait_expired:
+    "Recording was not ready within the waiting window. Retry to check again.",
+};
+
+const stageLabels: Partial<Record<StreamJob["status"], string>> = {
+  queued: "Waiting",
+  downloaded: "Preparing upload",
+  uploaded: "Waiting for validation",
+  extracting: "Extracting screenshots",
+  generating_pdf: "Generating PDF",
+};
 
 export function TransferMetrics({ job }: { job: StreamJob }) {
   const transfer =
@@ -39,24 +57,28 @@ export function StreamProgress({
 }) {
   if (!job) return <span>Not queued</span>;
   const p = job.processing;
-  const acquiring = [
-    "preparing",
-    "downloading",
-    "downloaded",
-    "uploading",
-  ].includes(job.status);
+  const acquiring =
+    ["downloading", "uploading"].includes(job.status) &&
+    job.progress?.stage === job.status;
   const transfer =
     job.status === "uploading" ? job.progress?.upload : job.progress?.download;
   const percent = acquiring
     ? transfer?.percent
-    : job.status === "extracting"
+    : job.status === "extracting" && p.total_frames > 0
       ? p.extraction_percent
       : job.status === "generating_pdf"
         ? p.pdf_percent
         : null;
   return (
     <div className="min-w-36 space-y-1 text-xs">
-      <span className="capitalize">{job.status.replaceAll("_", " ")}</span>
+      <span className="capitalize">
+        {job.waiting_reason ??
+          (job.status === "retrying"
+            ? readinessLabels[job.failure_reason ?? ""]
+            : null) ??
+          stageLabels[job.status] ??
+          job.status.replaceAll("_", " ")}
+      </span>
       {job.desired_state === "paused" && job.status !== "paused" && (
         <span> · Pause requested</span>
       )}
@@ -83,49 +105,62 @@ export function StreamProgress({
           · {percent == null ? "—" : `${percent.toFixed(1)}%`}
         </p>
       )}
-      {(job.timestamps.length > 0 || p.total_frames > 0) && (
+      {job.status === "extracting" && (
         <p>
           {job.captured.length}/{p.total_frames || job.timestamps.length}{" "}
           screenshots · {formatDuration(job.captured.at(-1))}
         </p>
       )}
+      {acquiring && <TransferMetrics job={job} />}
+      {job.readiness_deadline_at !== null &&
+        ["retrying", "paused"].includes(job.status) && (
+          <p>
+            {job.status === "retrying" && job.next_retry_at !== null && (
+              <>
+                Next check{" "}
+                <time
+                  dateTime={new Date(job.next_retry_at * 1000).toISOString()}
+                >
+                  {new Date(job.next_retry_at * 1000).toLocaleString()}
+                </time>{" "}
+                ·{" "}
+              </>
+            )}
+            Waiting deadline{" "}
+            <time
+              dateTime={new Date(
+                job.readiness_deadline_at * 1000,
+              ).toISOString()}
+            >
+              {new Date(job.readiness_deadline_at * 1000).toLocaleString()}
+            </time>
+          </p>
+        )}
       {detailed && (
         <>
-          {acquiring && <TransferMetrics job={job} />}
-          <p>
-            Validation: {p.validation} · Integrity:{" "}
-            {p.validation === "valid"
-              ? "Verified"
-              : p.validation === "failed"
-                ? "Failed"
-                : "—"}{" "}
-            · Format: {p.format_name ?? "—"} ·{" "}
-            {p.width && p.height ? `${p.width} × ${p.height}` : "—"} · Duration{" "}
-            {formatDuration(p.duration)}
-          </p>
-          <p>
-            Stage elapsed{" "}
-            {acquiring
-              ? formatDuration(job.progress?.stage_elapsed_seconds)
-              : p.stage_elapsed}{" "}
-            · Processing elapsed {p.overall_elapsed} · Extraction{" "}
-            {p.extraction_percent.toFixed(1)}% ·{" "}
-            {p.frames_per_second == null
-              ? "—"
-              : `${p.frames_per_second.toFixed(2)} frames/s`}{" "}
-            · ETA {job.status === "extracting" ? (p.eta ?? "—") : "—"}
-          </p>
-          <p>
-            Validation elapsed {p.validation_elapsed ?? "—"} · Extraction
-            elapsed {p.extraction_elapsed ?? "—"} · PDF elapsed{" "}
-            {p.pdf_elapsed ?? "—"}
-          </p>
-          <p>
-            PDF {p.pdf_percent.toFixed(1)}% ·{" "}
-            {job.pdf_size
-              ? `${job.captured.length} pages · ${formatBytes(job.pdf_size)}`
-              : "—"}
-          </p>
+          {job.status === "validating" && (
+            <p>
+              Validation: {p.validation} · Stage elapsed {p.stage_elapsed}
+            </p>
+          )}
+          {job.status === "extracting" && (
+            <p>
+              {p.frames_per_second == null
+                ? "—"
+                : `${p.frames_per_second.toFixed(2)} frames/s`}{" "}
+              · ETA {p.eta ?? "—"}
+            </p>
+          )}
+          {job.status === "generating_pdf" && (
+            <p>
+              PDF {p.pdf_percent.toFixed(1)}% · Stage elapsed {p.stage_elapsed}
+            </p>
+          )}
+          {job.status === "completed" && (
+            <p>
+              PDF {job.captured.length} pages · {formatBytes(job.pdf_size)}
+            </p>
+          )}
           <p>
             Total elapsed{" "}
             {formatDuration(
@@ -137,11 +172,13 @@ export function StreamProgress({
           )}
         </>
       )}
-      {job.failure_reason && (
-        <p className="max-w-96 break-words text-red-700">
-          {job.failure_reason}
-        </p>
-      )}
+      {["retrying", "failed", "awaiting_user_action"].includes(job.status) &&
+        job.failure_reason &&
+        !(job.status === "retrying" && readinessLabels[job.failure_reason]) && (
+          <p className="max-w-96 break-words text-red-700">
+            {readinessLabels[job.failure_reason] ?? job.failure_reason}
+          </p>
+        )}
     </div>
   );
 }
@@ -167,6 +204,10 @@ export function StreamActions({
     },
     onSuccess: () => setConfirm(null),
   });
+  const { reset } = mutation;
+  useEffect(() => {
+    reset();
+  }, [job.status, job.desired_state, reset]);
   const blocked = disabled || job.is_excluded || mutation.isPending;
   const icons = {
     pause: Pause,
@@ -177,6 +218,7 @@ export function StreamActions({
   return (
     <>
       <div className="inline-flex gap-1">
+        <ExecutionLogs jobId={job.id} />
         {streamActions(job).map((action) => {
           const Icon = icons[action];
           return (

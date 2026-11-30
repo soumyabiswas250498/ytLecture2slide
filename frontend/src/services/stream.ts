@@ -26,6 +26,11 @@ const transfer = z.object({
   bytes_per_second: z.number().nullable(),
 });
 export const streamJobSchema = z.object({
+  readiness_wait_started_at: z.number().nullable().default(null),
+  readiness_deadline_at: z.number().nullable().default(null),
+  readiness_check_count: z.number().int().nonnegative().default(0),
+  waiting_reason: z.string().nullable().default(null),
+  active_error: z.string().nullable().default(null),
   elapsed_seconds: z.number().nullable().default(null),
   retry_remaining_seconds: z.number().nullable().default(null),
   can_retry: z.boolean().default(true),
@@ -175,3 +180,22 @@ export function streamActions(job: StreamJob): StreamAction[] {
     return ["resume", "cancel"];
   return ["pause", "cancel"];
 }
+
+const executionEventSchema = z.object({
+  id: z.number(),
+  job_id: z.string(),
+  at: z.number(),
+  severity: z.enum(["info", "warning", "error"]),
+  stage: z.string(),
+  message: z.string(),
+});
+export type ExecutionEvent = z.infer<typeof executionEventSchema>;
+export const getStreamLogs = (id: string, after = 0, signal?: AbortSignal) =>
+  apiGet(
+    `stream/jobs/${id}/logs?after=${after}`,
+    z.object({
+      items: z.array(executionEventSchema),
+      next_cursor: z.number().nullable(),
+    }),
+    signal,
+  );

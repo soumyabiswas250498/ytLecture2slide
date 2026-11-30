@@ -362,3 +362,70 @@ it.each(["pending", "rejected"] as const)(
     }
   },
 );
+
+it.each(["video-level", "another-format"])(
+  "downloads with %s duration when selected format omits it",
+  async (source) => {
+    const session = await mocks.resolve();
+    delete session.formats[0].approxDurationMs;
+    if (source === "video-level") session.durationSeconds = 1;
+    else
+      session.formats.push({
+        itag: 140,
+        mimeType: "audio/mp4",
+        approxDurationMs: "1000",
+      });
+    mocks.resolve.mockResolvedValue(session);
+    mocks.start.mockResolvedValue({ videoStream: stream(100) });
+    const result = await createAcquirer(retention)(
+      "fallback",
+      "stream00001",
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(result.blob.size).toBe(100);
+    expect(mocks.options).toHaveBeenCalledWith(
+      expect.objectContaining({ durationMs: 1000 }),
+    );
+    expect(mocks.metadata).toHaveBeenCalledWith(
+      expect.any(Blob),
+      640,
+      360,
+      1,
+      expect.any(AbortSignal),
+    );
+  },
+);
+it("defers unavailable duration without starting a stream or reserving memory", async () => {
+  const session = await mocks.resolve();
+  delete session.formats[0].approxDurationMs;
+  mocks.resolve.mockResolvedValue(session);
+  await expect(
+    createAcquirer(retention)(
+      "missing",
+      "stream00001",
+      new AbortController().signal,
+      vi.fn(),
+    ),
+  ).rejects.toThrow("duration_unavailable");
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(retention.bytes).toBe(0);
+});
+it("downloads without content length using fresh video-level duration and EOF", async () => {
+  const session = await mocks.resolve();
+  delete session.formats[0].approxDurationMs;
+  delete session.formats[0].contentLength;
+  session.durationSeconds = 1;
+  mocks.resolve.mockResolvedValue(session);
+  mocks.start.mockResolvedValue({ videoStream: stream(100) });
+  const report = vi.fn();
+  const result = await createAcquirer(retention)(
+    "unknown-size",
+    "stream00001",
+    new AbortController().signal,
+    report,
+  );
+  expect(result.blob.size).toBe(100);
+  expect(report.mock.calls[0][0].download.total_bytes).toBeNull();
+  expect(result.progress.download.percent).toBe(100);
+});

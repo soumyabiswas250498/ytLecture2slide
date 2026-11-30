@@ -266,16 +266,22 @@ async function handle(
     ]);
     return null;
   }
-  if (input.action === "status")
-    return (
-      (await chrome.storage.local.get("streamStatus")).streamStatus ?? {
+  if (input.action === "status") {
+    const stored = await chrome.storage.local.get([
+      "streamStatus",
+      "acquisitionEnabled",
+    ]);
+    return {
+      ...(stored.streamStatus ?? {
         capacity: 0,
         workers: [],
         logs: [],
         retainedBytes: 0,
         memoryLimitBytes: 536870912,
-      }
-    );
+      }),
+      requestedEnabled: stored.acquisitionEnabled === true,
+    };
+  }
   throw new Error("Processing commands must originate from backend");
 }
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {

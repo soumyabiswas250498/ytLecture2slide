@@ -1,4 +1,4 @@
-import { getWorkerPreference, saveWorkerPreference } from "./worker-preference";
+import { workerStatus } from "./worker-status";
 import {
   configureTrace,
   trace,
@@ -20,6 +20,18 @@ configureTrace("popup", (entry) => {
     .catch(() => console.error("Popup diagnostic forwarding failed"));
 });
 let completeLogs = "";
+let connected = false;
+let poolState: ReturnType<typeof streamViewSchema.parse> | null = null;
+let commandPending = false;
+function renderControls(): void {
+  if (!poolState) return;
+  const state = workerStatus(connected, poolState);
+  element("worker-status").textContent = state.label;
+  element("worker-status").setAttribute("data-state", state.indicator);
+  const button = element<HTMLButtonElement>("toggle-workers");
+  button.textContent = state.stop ? "Stop workers" : "Start workers";
+  button.disabled = state.disabled || commandPending;
+}
 async function refreshLogs(): Promise<void> {
   const parsed = z
     .object({ entries: z.array(traceSchema), dropped: z.number() })
@@ -65,22 +77,45 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
   li.className = "item";
   const top = document.createElement("div");
   top.className = "item-top";
+  const heading = document.createElement("div");
+  heading.className = "item-heading";
+  const workerId = document.createElement("div");
+  workerId.className = "worker-id";
+  workerId.textContent = worker.workerId.replace(/^worker-/, "Worker ");
   const title = document.createElement("div");
   title.className = "item-title";
-  title.textContent = `${worker.workerId} · ${worker.title || "Waiting for assignment"}`;
+  title.textContent = worker.title || "Waiting for assignment";
+  heading.append(workerId, title);
   const badge = document.createElement("span");
   badge.className = `badge ${worker.status}`;
-  badge.textContent = worker.status;
-  top.append(title, badge);
+  badge.textContent = worker.status.replaceAll("_", " ");
+  top.append(heading, badge);
   li.appendChild(top);
   const progress = worker.progress;
   const track = document.createElement("div");
   track.className = "progress-track";
   const fill = document.createElement("div");
   fill.className = "progress-fill";
-  const transfer =
-    progress?.stage === "uploading" ? progress.upload : progress?.download;
+  const transferring =
+    ["downloading", "uploading"].includes(worker.status) &&
+    progress?.stage === worker.status;
+  const transfer = transferring
+    ? worker.status === "uploading"
+      ? progress?.upload
+      : progress?.download
+    : worker.status === "uploaded"
+      ? progress?.upload
+      : worker.status === "downloaded"
+        ? progress?.download
+        : undefined;
   const percent = transfer?.percent ?? null;
+  if (
+    percent === null &&
+    ["preparing", "downloading", "uploading", "retrying"].includes(
+      worker.status,
+    )
+  )
+    fill.className += " indeterminate";
   fill.style.width = `${percent ?? 0}%`;
   track.appendChild(fill);
   track.setAttribute("role", "progressbar");
@@ -94,14 +129,29 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
   li.appendChild(track);
   const meta = document.createElement("div");
   meta.className = "item-meta";
-  meta.textContent =
-    progress && worker.status === "uploaded"
-      ? `uploaded | ${progress.height ? `${progress.height}p | ` : ""}${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | elapsed ${formatTime(progress.overall_elapsed_seconds)}`
-      : progress
-        ? `${progress.stage} | ${progress.height ? `${progress.height}p` : "Preparing"} | ${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | ${transfer?.bytes_per_second == null ? "—" : `${size(transfer.bytes_per_second)}/s`} | stage ${formatTime(progress.stage_elapsed_seconds)} | elapsed ${formatTime(progress.overall_elapsed_seconds)} | ETA ${formatTime(progress.estimated_remaining_seconds)}`
-        : (worker.videoId ?? "No assigned video");
+  if (progress && transfer) {
+    const quality = progress.height ? `${progress.height}p · ` : "";
+    const total = transfer.total_bytes
+      ? size(transfer.total_bytes)
+      : "unknown size";
+    const percentage = percent === null ? "" : ` · ${percent.toFixed(1)}%`;
+    const timing = transferring
+      ? `${transfer.bytes_per_second == null ? "Speed —" : `${size(transfer.bytes_per_second)}/s`} · ETA ${formatTime(progress.estimated_remaining_seconds)}\nStage ${formatTime(progress.stage_elapsed_seconds)} · Elapsed ${formatTime(progress.overall_elapsed_seconds)}`
+      : `Elapsed ${formatTime(progress.overall_elapsed_seconds)}`;
+    meta.textContent = `${quality}${size(transfer.bytes)} / ${total}${percentage}\n${timing}`;
+  } else {
+    meta.textContent =
+      worker.status === "preparing"
+        ? "Getting the lecture ready…"
+        : worker.status === "idle"
+          ? "Ready for the next lecture"
+          : worker.status.replaceAll("_", " ");
+  }
   li.appendChild(meta);
-  if (worker.error) {
+  if (
+    worker.error &&
+    ["failed", "retrying", "awaiting_user_action"].includes(worker.status)
+  ) {
     const error = document.createElement("div");
     error.className = "item-error";
     error.textContent = worker.error;
@@ -111,12 +161,15 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
 }
 async function refresh(): Promise<void> {
   const pool = streamViewSchema.parse(await message("status"));
+  poolState = pool;
+  const backend = pool.backendCapacity ?? pool.capacity;
   element("active-workers").textContent =
-    `Active workers: ${pool.workers.filter((w) => ["preparing", "downloading", "downloaded", "uploading"].includes(w.status)).length} · Backend capacity: ${pool.backendCapacity ?? pool.capacity} · ${pool.acquisitionEnabled ? "Running" : "Stopped"}`;
+    `Active workers: ${workerStatus(connected, pool).active} · Dashboard limit: ${backend}`;
+  renderControls();
   element("empty-state").hidden = pool.workers.length > 0;
   element("workers").replaceChildren(...pool.workers.map(renderWorker));
   element("retention").textContent =
-    `Media budget: ${size(pool.retainedBytes)} / ${size(pool.memoryLimitBytes)}`;
+    `Browser storage · ${size(pool.retainedBytes)} / ${size(pool.memoryLimitBytes)}`;
   if (!completeLogs)
     element("logs").textContent = pool.logs.join("\n") || "(no logs yet)";
   await refreshLogs();
@@ -127,9 +180,22 @@ async function checkConnection(): Promise<void> {
   const state = await message<ConnectionState>("connection");
   if (current !== revision) return;
   const configuring = state.state === "configuration";
-  const connected = state.state === "connected";
-  element<HTMLButtonElement>("start-workers").disabled = !connected;
-  element<HTMLButtonElement>("stop-workers").disabled = !connected;
+  connected = state.state === "connected";
+  renderControls();
+  element("connection").setAttribute(
+    "data-state",
+    connected
+      ? "connected"
+      : state.pairing === "pending"
+        ? "pending"
+        : "disconnected",
+  );
+  const settings = element<HTMLDetailsElement>("connection-settings");
+  // Open setup when attention is needed without resetting a user's expanded panel on polling.
+  if (configuring || !connected) settings.open = true;
+  else if (settings.getAttribute("data-connected") !== "true")
+    settings.open = false;
+  settings.setAttribute("data-connected", String(connected));
   element("backend-config").hidden = !configuring;
   element("saved-backend").hidden = configuring;
   element("saved-url").textContent = state.url;
@@ -158,23 +224,19 @@ function action(id: string, run: () => Promise<void>): void {
       });
   });
 }
-element<HTMLSelectElement>("worker-count").addEventListener("change", () => {
-  void saveWorkerPreference(
-    Number(element<HTMLSelectElement>("worker-count").value),
-  ).catch(showError);
-});
-void getWorkerPreference()
-  .then((count) => {
-    element<HTMLSelectElement>("worker-count").value = String(count);
-  })
-  .catch(showError);
-action("start-workers", async () => {
-  await message("startWorkers");
-  await refresh();
-});
-action("stop-workers", async () => {
-  await message("stopWorkers");
-  await refresh();
+element("toggle-workers").addEventListener("click", () => {
+  if (!poolState || commandPending) return;
+  const state = workerStatus(connected, poolState);
+  if (state.disabled) return;
+  commandPending = true;
+  renderControls();
+  void message(state.stop ? "stopWorkers" : "startWorkers")
+    .then(() => refresh())
+    .catch(showError)
+    .finally(() => {
+      commandPending = false;
+      renderControls();
+    });
 });
 action("copy-logs", async () => {
   await refreshLogs();
@@ -211,7 +273,8 @@ void message<string>("getBackendUrl")
 void checkConnection().catch(showError);
 void refresh().catch(showError);
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.streamStatus) void refresh().catch(showError);
+  if (changes.streamStatus || changes.acquisitionEnabled)
+    void refresh().catch(showError);
   if (changes.streamTrace) void refreshLogs().catch(showError);
   if (changes.config || changes.pairingStatus || changes.backendUrl)
     void checkConnection().catch(showError);
@@ -222,6 +285,7 @@ const connectionTimer = setInterval(() => {
   if (checking) return;
   checking = true;
   void checkConnection()
+    .then(() => refresh())
     .catch(showError)
     .finally(() => {
       checking = false;

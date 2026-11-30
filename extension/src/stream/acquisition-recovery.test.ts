@@ -310,3 +310,20 @@ it("rejects an SDK-complete stream with fewer bytes than the selected format", a
   expect(retention.bytes).toBe(0);
   expect(mocks.metadata).not.toHaveBeenCalled();
 });
+
+it("real SDK completes a stream with no format duration or content length using video-level duration", async () => {
+  const session = await mocks.resolve();
+  delete session.formats[0].approxDurationMs;
+  delete session.formats[0].contentLength;
+  session.durationSeconds = 2;
+  mocks.resolve.mockResolvedValue(session);
+  fetchMock
+    .mockResolvedValueOnce(response(join(beginning, ending)))
+    .mockImplementation(async () => response(policy));
+  const operation = acquire();
+  await vi.advanceTimersByTimeAsync(0);
+  const result = await operation;
+  expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(expected);
+  expect(result.progress.download.total_bytes).toBe(expected.length);
+  expect(result.progress.download.percent).toBe(100);
+});
