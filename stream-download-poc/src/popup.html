@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YT Stream Download POC</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <h1>YT Stream Download POC</h1>
+        <span id="queue-summary" class="summary">Idle</span>
+      </header>
+
+      <section class="input-section">
+        <label for="urls-input">YouTube URLs (one per line)</label>
+        <textarea
+          id="urls-input"
+          rows="4"
+          placeholder="https://www.youtube.com/watch?v=..."
+        ></textarea>
+        <div class="actions">
+          <button id="start-btn" type="button" class="btn primary">Start</button>
+          <button id="cancel-btn" type="button" class="btn danger" disabled>Cancel</button>
+          <button id="clear-btn" type="button" class="btn">Clear Completed</button>
+        </div>
+      </section>
+
+      <section class="queue-section">
+        <div id="empty-state" class="empty">No items in queue.</div>
+        <ul id="queue-list" class="queue-list"></ul>
+      </section>
+
+      <section class="logs-section">
+        <div class="logs-header">
+          <span>Detailed Logs</span>
+          <div class="logs-actions">
+            <button id="copy-logs-btn" type="button" class="btn small">Copy Logs</button>
+            <button id="clear-logs-btn" type="button" class="btn small">Clear Logs</button>
+          </div>
+        </div>
+        <pre id="logs-box" class="logs-box"></pre>
+      </section>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

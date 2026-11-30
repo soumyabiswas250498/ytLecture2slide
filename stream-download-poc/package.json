@@ -1,0 +1,19 @@
+{
+  "name": "yt-stream-download-poc",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Minimal MV3 POC for sequential YouTube video-only stream acquisition reusing SABR/format logic from avi12/youtube-downloader.",
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "googlevideo": "^4.1.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2"
+  }
+}

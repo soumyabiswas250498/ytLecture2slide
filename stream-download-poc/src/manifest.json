@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "YT Stream Download POC",
+  "version": "0.3.0",
+  "description": "Minimal MV3 POC for sequential YouTube 480p/360p video-only download via hidden offscreen iframe + SABR.",
+  "permissions": [
+    "storage",
+    "downloads",
+    "webRequest",
+    "offscreen",
+    "declarativeNetRequest",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://*.googlevideo.com/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "strip_youtube_frame_headers",
+        "enabled": true,
+        "path": "rules/strip-youtube-frame-headers.json"
+      }
+    ]
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/watch*"],
+      "js": ["mute-iframe.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "YT Stream Download POC"
+  }
+}
