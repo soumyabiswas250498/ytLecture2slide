@@ -1,9 +1,14 @@
+import {
+  PdfActions,
+  ScreenshotAction,
+} from "@/features/capture/artifact-actions";
+import { formatBytes } from "@/lib/utils";
 import { controlCapture } from "@/services/capture";
 import { RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Download, FileText, Search, Trash2, X } from "lucide-react";
-import { ActionButton, ActionLink } from "@/components/shared/action-button";
+import { Archive, Search, Trash2, X } from "lucide-react";
+import { ActionButton } from "@/components/shared/action-button";
 import { BulkActionToolbar } from "@/components/shared/bulk-action-toolbar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { DataTable } from "@/components/shared/data-table";
@@ -25,7 +30,6 @@ import {
   deletePdf,
   downloadPdfsZip,
   listPdfs,
-  pdfDownloadUrl,
   type PdfLibraryItem,
   type PdfSortBy,
   type PdfSortOrder,
@@ -45,15 +49,6 @@ const SORT_OPTIONS: readonly SelectOption<string>[] = [
   { value: "file_size_bytes:desc", label: "Largest file" },
   { value: "title:asc", label: "Title A–Z" },
 ];
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
 
 function formatISTDate(iso: string): string {
   try {
@@ -160,7 +155,7 @@ export function PdfLibraryPage() {
         },
         signal,
       ),
-    refetchInterval: 10000,
+    refetchInterval: 30000,
   });
 
   const regenerate = useMutation({
@@ -502,25 +497,20 @@ export function PdfLibraryPage() {
                   </td>
                   <td className="px-2 py-1.5 text-right">
                     <div className="inline-flex flex-nowrap items-center justify-end gap-1">
-                      <ActionButton
-                        size="icon"
-                        tooltip="Preview PDF"
-                        ariaLabel={`Preview ${item.video_title}`}
-                        onClick={() => setPreviewTarget(item)}
-                      >
-                        <FileText size={14} aria-hidden="true" />
-                      </ActionButton>
-                      <ActionLink
-                        href={pdfDownloadUrl(
-                          item.video_id,
-                          item.capture_job_id,
+                      <PdfActions
+                        videoId={item.video_id}
+                        jobId={item.capture_job_id}
+                        title={item.video_title}
+                        onPreview={() => setPreviewTarget(item)}
+                      />
+                      {item.capture_job_id &&
+                        (item.screenshot_count ?? 0) > 0 && (
+                          <ScreenshotAction
+                            id={item.capture_job_id}
+                            title={item.video_title}
+                            count={item.screenshot_count ?? 0}
+                          />
                         )}
-                        download={item.pdf_filename}
-                        tooltip="Download PDF"
-                        aria-label={`Download ${item.video_title}`}
-                      >
-                        <Download size={14} aria-hidden="true" />
-                      </ActionLink>
                       {item.capture_job_id && (
                         <ActionButton
                           size="icon"

@@ -1,3 +1,4 @@
+import { getWorkerPreference, saveWorkerPreference } from "./worker-preference";
 import {
   configureTrace,
   trace,
@@ -111,7 +112,14 @@ async function handle(
       throw new Error("Untrusted offscreen context");
     if (input.action === "context") {
       const stored = await chrome.storage.local.get("config");
-      return { config: stored.config, backendOrigin: await getBackendOrigin() };
+      return {
+        config: stored.config,
+        backendOrigin: await getBackendOrigin(),
+        selectedWorkers: await getWorkerPreference(),
+        acquisitionEnabled:
+          (await chrome.storage.local.get("acquisitionEnabled"))
+            .acquisitionEnabled === true,
+      };
     }
     const data = streamViewSchema.parse(input.data);
     await chrome.storage.local.set({ streamStatus: data });
@@ -154,6 +162,20 @@ async function handle(
     await traceStore.clear();
     return true;
   }
+  if (input.action === "workerPreference") return getWorkerPreference();
+  if (input.action === "selectWorkers") return saveWorkerPreference(input.data);
+  if (["startWorkers", "stopWorkers"].includes(input.action)) {
+    if (
+      input.action === "startWorkers" &&
+      (await connectionState()).state !== "connected"
+    )
+      throw new Error("Connect to Backend first");
+    await chrome.storage.local.set({
+      acquisitionEnabled: input.action === "startWorkers",
+    });
+    await ensureOffscreen();
+    return true;
+  }
   if (input.action === "getBackendUrl") return getBackendOrigin();
   if (input.action === "connection") return connectionState();
   if (input.action === "setBackendUrl") {
@@ -176,6 +198,7 @@ async function handle(
   }
   if (input.action === "clearConnection") {
     clearPairing();
+    await chrome.storage.local.set({ acquisitionEnabled: false });
     await creating;
     const contexts = await chrome.runtime.getContexts({
       contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],

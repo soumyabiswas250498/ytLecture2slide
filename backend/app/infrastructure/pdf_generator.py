@@ -22,18 +22,10 @@ from app.domain.pdfs import (
     PdfImageInput,
     PdfPageValidation,
 )
+from app.domain.time_format import format_timestamp as format_timestamp
 
 _UNSAFE_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WHITESPACE_RE = re.compile(r"\s+")
-
-
-def format_timestamp(seconds: float) -> str:
-    """Format non-negative seconds as HH:MM:SS."""
-    total = max(0, int(seconds))
-    hours = total // 3600
-    minutes = (total % 3600) // 60
-    secs = total % 60
-    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
 def sanitize_filename_part(value: str, *, max_length: int, fallback: str) -> str:

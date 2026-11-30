@@ -63,6 +63,7 @@ export const videoSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   pdf_available: z.boolean().optional(),
+  pdf_job_id: z.string().nullable().optional(),
   is_excluded: z.boolean().optional().default(false),
   excluded_keywords: z.array(z.string()).optional().default([]),
   intermediates_cleaned: z.boolean().optional(),

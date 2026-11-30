@@ -61,7 +61,7 @@ it("loads one native screenshot, supports keyboard navigation, and retries missi
   expect(screen.getAllByRole("img")).toHaveLength(1);
   fireEvent.keyDown(window, { key: "ArrowRight" });
   expect(
-    await screen.findByText("Missing screenshot at 60 seconds."),
+    await screen.findByText("Missing screenshot at 00:01:00."),
   ).toBeInTheDocument();
   await userEvent.click(
     screen.getByRole("button", { name: "Retry timestamp" }),
@@ -88,4 +88,28 @@ it("fetches second metadata page only when navigation reaches it", async () => {
     expect.any(AbortSignal),
   );
   expect(screen.getAllByRole("img")).toHaveLength(1);
+});
+
+it("supports first/last, direct navigation and native/fit views", async () => {
+  show();
+  await screen.findByRole("img");
+  await userEvent.click(screen.getByRole("button", { name: "Last" }));
+  expect(await screen.findByRole("img")).toHaveAttribute(
+    "src",
+    "/api/v1/capture/jobs/preview-job/screenshots/1200",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "First" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Frame number" }), {
+    target: { value: "21" },
+  });
+  expect(await screen.findByRole("img")).toHaveAttribute(
+    "src",
+    "/api/v1/capture/jobs/preview-job/screenshots/1200",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Native resolution" }),
+  );
+  expect(screen.getByRole("img")).toHaveClass("max-w-none");
+  await userEvent.click(screen.getByRole("button", { name: "Fit to screen" }));
+  expect(screen.getByRole("img")).toHaveClass("object-contain");
 });

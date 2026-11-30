@@ -96,6 +96,7 @@ class StreamCreate(CaptureInput):
     youtube_video_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{11}$")
     title: str = Field(min_length=1, max_length=512)
     authorized: Literal[True]
+    interval_seconds: int | None = Field(default=None, ge=1, le=3600)
 
 
 class TransferProgress(CaptureInput):
@@ -139,6 +140,10 @@ class StreamCommand(CaptureInput):
 
 
 class ProcessingProgress(CaptureInput):
+    format_name: str | None = None
+    validation_elapsed: str | None = None
+    extraction_elapsed: str | None = None
+    pdf_elapsed: str | None = None
     validation: Literal["pending", "validating", "valid", "failed"] = "pending"
     total_frames: int = 0
     extracted_frames: int = 0
@@ -158,6 +163,7 @@ class ProcessingProgress(CaptureInput):
 class StreamJob(CaptureInput):
     id: str
     request: StreamCreate
+    video_db_id: int | None = None
     mode: Literal["stream"] = "stream"
     status: StreamStatus = "queued"
     desired_state: Literal["running", "paused", "cancelled"] = "running"

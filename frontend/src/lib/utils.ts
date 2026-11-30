@@ -22,6 +22,15 @@ export function formatISTDateTime(iso: string): string {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: true,
+    second: "2-digit",
+    hour12: false,
   }).format(date);
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds)) return "—";
+  const value = Math.max(0, Math.floor(seconds));
+  return [Math.floor(value / 3600), Math.floor(value / 60) % 60, value % 60]
+    .map((v) => String(v).padStart(2, "0"))
+    .join(":");
 }

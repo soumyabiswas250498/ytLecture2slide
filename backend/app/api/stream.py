@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from starlette.requests import ClientDisconnect
 
 from app.api.capture import Admin, Owner, Service
-from app.domain.capture import CaptureError
+from app.domain.capture import CaptureError, CreateCaptureJobsRequest
 from app.domain.stream import (
     StreamAction,
     StreamControl,
@@ -17,7 +17,9 @@ from app.domain.stream import (
     StreamQueueControl,
     StreamReport,
 )
+from app.domain.stream_dashboard import JobPage, Overview, QueueResult
 from app.services.stream import StreamService
+from app.services.stream_dashboard import StreamDashboard
 from app.services.stream_upload import MediaReceipt, StreamUploadService, UploadMetadata
 
 router = APIRouter(prefix="/api/v1/stream", tags=["Stream orchestration"])
@@ -117,3 +119,32 @@ async def upload(
 def receipt(job_id: UUID, request: Request, _admin: Admin) -> MediaReceipt:
     transfer: StreamUploadService = request.app.state.stream_upload_service
     return transfer.receipt(str(job_id))
+
+
+@router.post("/dashboard/queue")
+def queue_videos(
+    payload: CreateCaptureJobsRequest, controller: Controller, capture: Service, _admin: Admin
+) -> QueueResult:
+    return StreamDashboard(controller, capture).queue(payload)
+
+
+@router.get("/dashboard/jobs")
+def dashboard_jobs(
+    controller: Controller,
+    capture: Service,
+    _admin: Admin,
+    search: str = Query(default="", max_length=200),
+    status: str = Query(default="", max_length=40),
+    video_ids: Annotated[list[int] | None, Query(max_length=100)] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    oldest_first: bool = False,
+) -> JobPage:
+    return StreamDashboard(controller, capture).jobs(
+        search, status, video_ids, page, page_size, oldest_first
+    )
+
+
+@router.get("/dashboard/overview")
+def overview(controller: Controller, capture: Service, _admin: Admin) -> Overview:
+    return StreamDashboard(controller, capture).overview()

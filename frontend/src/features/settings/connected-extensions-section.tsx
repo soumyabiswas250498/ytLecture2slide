@@ -1,3 +1,4 @@
+import { formatISTDateTime } from "@/lib/utils";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
@@ -18,7 +19,7 @@ import {
 
 function formatEpoch(epochSeconds: number | null): string {
   if (!epochSeconds) return "Never";
-  return new Date(epochSeconds * 1000).toLocaleString();
+  return formatISTDateTime(new Date(epochSeconds * 1000).toISOString());
 }
 
 function getErrorMessage(error: unknown): string {

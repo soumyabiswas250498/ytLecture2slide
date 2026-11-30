@@ -17,9 +17,10 @@ from app.domain.capture import (
 )
 from app.domain.pdfs import PdfConfig, PdfDocumentMetadata, PdfError, PdfImageInput
 from app.domain.stream import StreamJob, StreamStatus
+from app.domain.time_format import format_timestamp
 from app.infrastructure.capture_images import durable_replace, jpeg_dimensions, verify_jpeg_file
 from app.infrastructure.native_video import NativeVideo
-from app.infrastructure.pdf_generator import PyMuPdfGenerator, format_timestamp
+from app.infrastructure.pdf_generator import PyMuPdfGenerator
 from app.services.capture import CaptureService
 from app.services.capture_storage import verify_archive
 from app.services.stream_upload import StreamUploadService
@@ -62,6 +63,8 @@ class StreamProcessingService:
             job.status = "generating_pdf"
             job.desired_state = "running"
             job.processing.stage_started_at = time.time()
+            job.processing.pdf_percent = 0
+            job.processing.pdf_elapsed = None
             tx.save_stream(job)
             return self.archive_job(job)
 
@@ -75,7 +78,7 @@ class StreamProcessingService:
             tx.save_stream(job)
 
     def start(self) -> None:
-        for slot in range(self.settings.stream_processing_limit):
+        for slot in range(self.capture.processing_max):
             thread = threading.Thread(target=self._loop, args=(slot,), daemon=True)
             self.threads.append(thread)
             thread.start()
@@ -87,6 +90,9 @@ class StreamProcessingService:
 
     def _loop(self, slot: int) -> None:
         while not self.stop.is_set():
+            if slot >= self.settings.stream_processing_limit:
+                self.stop.wait(0.5)
+                continue
             try:
                 # Persistent inode locks enforce capacity and job exclusivity across processes.
                 with self.transfer.lock(f"processing-slot-{slot}"):
@@ -104,7 +110,7 @@ class StreamProcessingService:
                             )
                         ]
                     for job_id in ids:
-                        if self.stop.is_set():
+                        if self.stop.is_set() or slot >= self.settings.stream_processing_limit:
                             break
                         self.process(job_id)
             except CaptureError as exc:
@@ -262,12 +268,18 @@ class StreamProcessingService:
             raise CaptureError("Media resolution differs from downloaded source metadata")
 
         def validated(j: StreamJob) -> None:
+            j.video_db_id = source.id if source else j.video_db_id
+            j.processing.format_name = probe.format.format_name
+            j.processing.validation_elapsed = format_timestamp(
+                time.time() - (j.processing.stage_started_at or time.time())
+            )
             j.processing.validation = "valid"
             j.processing.duration = probe.format.duration
             j.processing.width, j.processing.height = stream.width, stream.height
             if not j.timestamps:
                 j.timestamps = generate_schedule(
-                    probe.format.duration, self.capture.settings.capture_interval_seconds
+                    probe.format.duration,
+                    j.request.interval_seconds or self.capture.settings.capture_interval_seconds,
                 )
             j.processing.total_frames = len(j.timestamps)
 
@@ -326,6 +338,10 @@ class StreamProcessingService:
                 p.eta = format_timestamp((len(j.timestamps) - len(captured)) / p.frames_per_second)
 
             self._update(job_id, progress)
+        self._update(
+            job_id,
+            lambda j: setattr(j.processing, "extraction_elapsed", j.processing.stage_elapsed),
+        )
         self._stage(job_id, "generating_pdf")
 
     def _pdf(self, job_id: str, root: Path, pending: Path) -> None:
@@ -375,6 +391,7 @@ class StreamProcessingService:
             current.processing.stage_elapsed = format_timestamp(
                 current.updated_at - (current.processing.stage_started_at or current.updated_at)
             )
+            current.processing.pdf_elapsed = current.processing.stage_elapsed
             current.processing.overall_elapsed = format_timestamp(
                 current.updated_at - (current.processing.started_at or current.updated_at)
             )

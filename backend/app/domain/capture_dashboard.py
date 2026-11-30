@@ -29,6 +29,9 @@ class CaptureDashboardStats(CaptureInput):
 class CaptureDashboardSettings(CaptureInput):
     concurrent_videos: int = Field(ge=1, le=4)
     interval_seconds: int = Field(ge=1, le=3600)
+    processing_jobs: int = Field(default=1, ge=1, le=4)
+    processing_max: int = Field(default=4, ge=1, le=4)
+    acquisition_max: int = Field(default=4, ge=1, le=4)
 
 
 class ScreenshotItem(CaptureInput):

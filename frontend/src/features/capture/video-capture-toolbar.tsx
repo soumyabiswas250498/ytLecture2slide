@@ -3,11 +3,12 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
-  listCaptureJobs,
-  queueCaptures,
-  controlCapture,
-  type JobAction,
-} from "@/services/capture";
+  listStreamJobs,
+  queueStreams,
+  bulkControlStream,
+  streamActions,
+  type StreamAction as JobAction,
+} from "@/services/stream";
 import { listVideos, type ListVideosParams } from "@/services/videos";
 import { downloadPdfsZip } from "@/services/pdfs";
 
@@ -30,7 +31,7 @@ export function VideoCaptureToolbar({
       const selectedJobs = [];
       if (!["queue", "recapture", "filtered"].includes(action)) {
         for (let offset = 0; offset < selected.length; offset += 100) {
-          const result = await listCaptureJobs({
+          const result = await listStreamJobs({
             video_ids: selected.slice(offset, offset + 100),
             page_size: 100,
           });
@@ -81,43 +82,23 @@ export function VideoCaptureToolbar({
           const batch = ids.slice(offset, offset + 200);
           const result =
             action === "recapture"
-              ? await queueCaptures(batch, true)
-              : await queueCaptures(batch);
+              ? await queueStreams(batch, true)
+              : await queueStreams(batch);
           created += result.created.length;
           skipped += result.skipped.length;
         }
         return `${created} queued; ${skipped} skipped (excluded, duplicate or existing PDF).`;
       }
       const applicable = selectedJobs.filter(
-        (job) =>
-          selected.includes(job.video_db_id ?? -1) &&
-          !job.is_excluded &&
-          (action === "pause"
-            ? ["queued", "assigned", "capturing", "retrying"].includes(
-                job.status,
-              )
-            : action === "resume"
-              ? ["paused", "awaiting_user_action"].includes(job.status)
-              : action === "retry-frames"
-                ? job.status === "failed"
-                : !["completed", "cancelled"].includes(job.status)),
+        (job) => !job.is_excluded && streamActions(job).includes(action),
       );
-      const results = await Promise.allSettled(
-        applicable.map((job) =>
-          controlCapture(
-            job.id,
-            action === "retry-frames" && job.missing_timestamps.length === 0
-              ? "pdf"
-              : action,
-          ),
-        ),
-      );
-      const failures = results.filter((result) => result.status === "rejected");
-      if (failures.length)
-        throw new Error(
-          `${failures.length} of ${results.length} operations failed. Refresh and inspect job errors.`,
+      for (let offset = 0; offset < applicable.length; offset += 200) {
+        await bulkControlStream(
+          applicable.slice(offset, offset + 200).map((job) => job.id),
+          action,
         );
-      return `${results.length} jobs updated.`;
+      }
+      return `${applicable.length} jobs updated.`;
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ["capture"] });
@@ -159,7 +140,7 @@ export function VideoCaptureToolbar({
             ["pause", "Pause selected"],
             ["resume", "Resume selected (issues resolved)"],
             ["cancel", "Cancel selected"],
-            ["retry-frames", "Retry failed"],
+            ["retry", "Retry failed"],
             ["zip", "Download selected PDFs"],
           ] as const
         ).map(([action, label]) => (

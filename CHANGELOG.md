@@ -1,5 +1,26 @@
 # Changelog
 
+### Added — Phase 9.5 (2026-11-30)
+
+- Made stream processing the primary dashboard workflow, with transactional individual/bulk queueing,
+  exclusions/duplicate/PDF protection, full lifecycle metrics and stage-appropriate controls.
+- Separated download workers from backend processing; added persistent GUI processing capacity
+  beneath the operator environment ceiling and independent download capacity/sampling settings.
+- Restored persistent popup worker selection and Start/Stop controls around existing acquisition;
+  Stop drains occupied assignments, while Clear Connection preserves committed backend data.
+- Added centred metadata dialogs, compact lazy screenshot navigation/native-fit views and shared
+  artifact actions across Videos/Jobs/Library. Standardized HH:MM:SS runtime formatting.
+- Preserved legacy history/artifact access, existing indexed stream/video links and all data;
+  added storage measurement, session-expiry polling cleanup and synthetic regression/E2E coverage.
+- See [actual checks, deployment evidence and manual steps](docs/PHASE9_5_REPORT.md).
+  No new dependencies or schema migration. Live Chrome reliability remains user-assisted.
+
+### Added — Phase 9.4 (2026-11-30)
+
+- Native FFprobe/FFmpeg validation/extraction and verified PDF publication, independently limited
+  backend processing, retained-source retry and post-success source cleanup. Preserved library and
+  archived screenshots. See [Phase 9.4 evidence](docs/PHASE9_4_REPORT.md), including 81-page live-upload output.
+
 ### Fixed — Phase 9.3 popup follow-up (2026-11-30)
 
 - Confirmed one user-operated live upload against the backend SHA-256 receipt: 116,724,688 bytes,

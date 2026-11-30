@@ -27,7 +27,12 @@ async function cycle(): Promise<void> {
   if (!enabled) return;
   trace("controller.cycle.started");
   const stored = z
-    .object({ config: z.unknown(), backendOrigin: z.url() })
+    .object({
+      config: z.unknown(),
+      backendOrigin: z.url(),
+      selectedWorkers: z.number().int().min(1).max(4).default(1),
+      acquisitionEnabled: z.boolean().default(false),
+    })
     .parse(
       await chrome.runtime.sendMessage({
         target: "stream-background",
@@ -72,11 +77,17 @@ async function cycle(): Promise<void> {
     capacity = controller.snapshot().capacity;
   }
   trace("controller.capacity", { capacity });
-  await controller.tick(capacity);
+  await controller.tick(
+    stored.acquisitionEnabled ? Math.min(capacity, stored.selectedWorkers) : 0,
+  );
   await chrome.runtime.sendMessage({
     target: "stream-background",
     action: "publish",
-    data: controller.snapshot(),
+    data: {
+      ...controller.snapshot(),
+      backendCapacity: capacity,
+      acquisitionEnabled: stored.acquisitionEnabled,
+    },
   });
   trace("controller.cycle.finished");
 }

@@ -1,3 +1,4 @@
+import { getWorkerPreference, saveWorkerPreference } from "./worker-preference";
 import {
   configureTrace,
   trace,
@@ -97,7 +98,7 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
     progress && worker.status === "uploaded"
       ? `uploaded | ${progress.height ? `${progress.height}p | ` : ""}${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | elapsed ${formatTime(progress.overall_elapsed_seconds)}`
       : progress
-        ? `${progress.stage} | ${progress.height ? `${progress.height}p` : "Preparing"} | ${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | ${size(transfer?.bytes_per_second ?? 0)}/s | stage ${formatTime(progress.stage_elapsed_seconds)} | elapsed ${formatTime(progress.overall_elapsed_seconds)} | ETA ${formatTime(progress.estimated_remaining_seconds)}`
+        ? `${progress.stage} | ${progress.height ? `${progress.height}p` : "Preparing"} | ${size(transfer?.bytes ?? 0)} / ${transfer?.total_bytes ? size(transfer.total_bytes) : "unknown"} (${percent?.toFixed(1) ?? "?"}%) | ${transfer?.bytes_per_second == null ? "—" : `${size(transfer.bytes_per_second)}/s`} | stage ${formatTime(progress.stage_elapsed_seconds)} | elapsed ${formatTime(progress.overall_elapsed_seconds)} | ETA ${formatTime(progress.estimated_remaining_seconds)}`
         : (worker.videoId ?? "No assigned video");
   li.appendChild(meta);
   if (worker.error) {
@@ -111,7 +112,7 @@ function renderWorker(worker: WorkerView): HTMLLIElement {
 async function refresh(): Promise<void> {
   const pool = streamViewSchema.parse(await message("status"));
   element("active-workers").textContent =
-    `Active workers: ${pool.workers.filter((w) => ["preparing", "downloading"].includes(w.status)).length} · Backend capacity: ${pool.capacity}`;
+    `Active workers: ${pool.workers.filter((w) => ["preparing", "downloading", "downloaded", "uploading"].includes(w.status)).length} · Backend capacity: ${pool.backendCapacity ?? pool.capacity} · ${pool.acquisitionEnabled ? "Running" : "Stopped"}`;
   element("empty-state").hidden = pool.workers.length > 0;
   element("workers").replaceChildren(...pool.workers.map(renderWorker));
   element("retention").textContent =
@@ -127,6 +128,8 @@ async function checkConnection(): Promise<void> {
   if (current !== revision) return;
   const configuring = state.state === "configuration";
   const connected = state.state === "connected";
+  element<HTMLButtonElement>("start-workers").disabled = !connected;
+  element<HTMLButtonElement>("stop-workers").disabled = !connected;
   element("backend-config").hidden = !configuring;
   element("saved-backend").hidden = configuring;
   element("saved-url").textContent = state.url;
@@ -155,6 +158,24 @@ function action(id: string, run: () => Promise<void>): void {
       });
   });
 }
+element<HTMLSelectElement>("worker-count").addEventListener("change", () => {
+  void saveWorkerPreference(
+    Number(element<HTMLSelectElement>("worker-count").value),
+  ).catch(showError);
+});
+void getWorkerPreference()
+  .then((count) => {
+    element<HTMLSelectElement>("worker-count").value = String(count);
+  })
+  .catch(showError);
+action("start-workers", async () => {
+  await message("startWorkers");
+  await refresh();
+});
+action("stop-workers", async () => {
+  await message("stopWorkers");
+  await refresh();
+});
 action("copy-logs", async () => {
   await refreshLogs();
   await navigator.clipboard.writeText(
@@ -196,6 +217,14 @@ chrome.storage.onChanged.addListener((changes) => {
     void checkConnection().catch(showError);
 });
 // Recheck real backend connectivity while popup remains open.
-setInterval(() => {
-  void checkConnection().catch(showError);
+let checking = false;
+const connectionTimer = setInterval(() => {
+  if (checking) return;
+  checking = true;
+  void checkConnection()
+    .catch(showError)
+    .finally(() => {
+      checking = false;
+    });
 }, 10000);
+globalThis.addEventListener?.("pagehide", () => clearInterval(connectionTimer));

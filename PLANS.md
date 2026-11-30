@@ -1,6 +1,19 @@
 # Development plan — ytLecture2slide
 
-## Current phase — 9.3 (2026-11-30)
+## Current phase — 9.5 (2026-11-30)
+
+Dashboard/extension stream integration is implemented: stream queue/controls and full lifecycle
+metrics, separate acquisition/backend worker monitoring, persistent independent capacity settings,
+popup worker preferences and start/drain-stop, native screenshot navigation, centred metadata,
+HH:MM:SS utilities, unified artifact controls and preserved Canvas history.
+
+Verification, deployment, preservation evidence and manual reload/testing instructions are recorded
+in [Phase 9.5 report](docs/PHASE9_5_REPORT.md). Live Chrome acquisition reliability remains a separate
+acceptance requirement. Stop for user review. Do not begin Phase 9.6 or remove Canvas (9.7).
+No commit, push or merge is authorized.
+
+
+## Historical phase — 9.3 (2026-11-30)
 
 Complete-video transfer implemented: authenticated streaming upload, bounded storage, SHA-256,
 atomic durable publication/receipts, four-worker support, upload metrics, original-Blob retention,
@@ -27,7 +40,7 @@ media files are unchanged. Continue this assigned bug-fix scope only when reques
 phase is approved. Resolve retained-tab ownership through explicit review before restart.
 
 
-## Current phase — 8.2F (2026-11-30)
+## Historical phase — 8.2F (2026-11-30)
 
 Coding, resource/security audit, discovery optimization, verified manual screenshot retention,
 compact dashboard storage controls, automated fixtures/benchmarks and operations documentation

@@ -1,3 +1,9 @@
+import { getStreamOverview, listStreamJobs } from "@/services/stream";
+vi.mock("@/services/stream", async (original) => ({
+  ...(await original<typeof import("@/services/stream")>()),
+  getStreamOverview: vi.fn(),
+  listStreamJobs: vi.fn(),
+}));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -79,25 +85,47 @@ beforeEach(() => {
     active_workers: 1,
     capacity: 4,
   });
-  vi.mocked(getCaptureWorkers).mockResolvedValue(
-    Array.from({ length: 4 }, (_, index) => ({
-      installation_id: "installation-1",
-      worker_id: `worker-${index + 1}`,
-      assigned_job_id: index === 0 ? job.id : null,
-      status: index === 1 ? "error" : index === 0 ? "capturing" : "idle",
-      last_heartbeat_at: 1,
-      last_error: index === 1 ? "Upload failed" : null,
-    })),
-  );
+  const workers = Array.from({ length: 4 }, (_, index) => ({
+    installation_id: "installation-1",
+    worker_id: `worker-${index + 1}`,
+    assigned_job_id: index === 0 ? job.id : null,
+    status:
+      index === 1
+        ? ("error" as const)
+        : index === 0
+          ? ("capturing" as const)
+          : ("idle" as const),
+    last_heartbeat_at: 1,
+    last_error: index === 1 ? "Upload failed" : null,
+  }));
+  vi.mocked(getCaptureWorkers).mockResolvedValue(workers);
+  vi.mocked(getStreamOverview).mockResolvedValue({
+    workers,
+    assignments: [],
+    processing_capacity: 1,
+    active_processing: [],
+    pending_uploaded: 0,
+    acquisition_capacity: 4,
+    running: true,
+  });
+  vi.mocked(listStreamJobs).mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    total_pages: 1,
+  });
 });
 it("shows four workers independently, capture progress, and pause action", async () => {
   renderPage();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Legacy history" }),
+  );
   expect(
     await screen.findByText("worker-4", { exact: false }),
   ).toBeInTheDocument();
   expect(screen.getByText("Upload failed")).toBeInTheDocument();
-  expect(screen.getByText("capturing")).toBeInTheDocument();
-  expect(screen.getByText("error")).toBeInTheDocument();
+  expect(screen.getByText(/capturing · 1\/2/)).toBeInTheDocument();
+  expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
   vi.mocked(controlCapture).mockResolvedValue({ ...job, status: "paused" });
   await userEvent.click(
     await screen.findByRole("button", { name: "Pause capture" }),
@@ -126,6 +154,9 @@ it("queues a separate capture for a lecture without discovered metadata", async 
   });
   renderPage();
   await userEvent.click(
+    await screen.findByRole("button", { name: "Legacy history" }),
+  );
+  await userEvent.click(
     await screen.findByRole("button", { name: "Recapture lecture" }),
   );
   expect(recaptureLecture).not.toHaveBeenCalled();
@@ -150,6 +181,9 @@ it("resumes intervention only on explicit action", async () => {
     total_pages: 1,
   });
   renderPage();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Legacy history" }),
+  );
   expect(
     await screen.findByText("YouTube authentication required"),
   ).toBeInTheDocument();
@@ -171,6 +205,9 @@ it.each(["cancelled", "failed"] as const)(
       total_pages: 1,
     });
     renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Legacy history" }),
+    );
     const recapture = await screen.findByRole("button", {
       name: "Recapture lecture",
     });

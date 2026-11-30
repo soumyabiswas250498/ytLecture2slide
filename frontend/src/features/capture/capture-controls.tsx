@@ -1,3 +1,4 @@
+import { formatDuration } from "@/lib/utils";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,14 +50,17 @@ export function CaptureProgress({ job }: { job?: CaptureJob }) {
           { label: "Received", value: job.captured.length },
           { label: "Missing", value: job.missing_timestamps.length },
           { label: "Worker", value: job.assigned_worker_id ?? "Unassigned" },
-          { label: "Current timestamp", value: job.captured.at(-1) ?? "—" },
+          {
+            label: "Current timestamp",
+            value: formatDuration(job.captured.at(-1)),
+          },
           {
             label: "Retries",
             value: job.retry_states.reduce((n, r) => n + r.attempt_count, 0),
           },
           {
             label: "Elapsed",
-            value: `${Math.round(job.elapsed_seconds)}s`,
+            value: formatDuration(job.elapsed_seconds),
           },
           { label: "Last error", value: job.message },
         ]}

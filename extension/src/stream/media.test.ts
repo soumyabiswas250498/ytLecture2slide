@@ -95,3 +95,5 @@ it("formats all displayed time durations in HH:MM:SS", () => {
   expect(formatTime(null)).toBe("--:--:--");
   expect(formatTime(0)).toBe("00:00:00");
 });
+it("formats durations beyond one day without wrapping", () =>
+  expect(formatTime(90000)).toBe("25:00:00"));

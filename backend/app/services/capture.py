@@ -79,6 +79,7 @@ class CaptureService:
     ) -> None:
         self.stream_processing: StreamProcessingService | None = None
         self.repository = repository
+        self.processing_max = settings.stream_processing_limit
         self.settings = settings
         self.root = (settings.storage_dir / "chrome-capture-poc").resolve()
         self.generator = generator
@@ -99,16 +100,31 @@ class CaptureService:
             saved = session.get(AppSettingRecord, "capture_dashboard_settings")
             if saved is not None:
                 config = CaptureDashboardSettings.model_validate_json(saved.value_json)
-                self.settings.capture_concurrent_limit = config.concurrent_videos
+                self.settings.capture_concurrent_limit = min(
+                    config.concurrent_videos, self.settings.capture_max_workers
+                )
+                self.settings.stream_processing_limit = min(
+                    config.processing_jobs
+                    if "processing_jobs" in config.model_fields_set
+                    else self.processing_max,
+                    self.processing_max,
+                )
                 self.settings.capture_interval_seconds = config.interval_seconds
 
     def dashboard_settings(self) -> CaptureDashboardSettings:
         return CaptureDashboardSettings(
             concurrent_videos=self.settings.capture_concurrent_limit,
             interval_seconds=self.settings.capture_interval_seconds,
+            processing_jobs=self.settings.stream_processing_limit,
+            processing_max=self.processing_max,
+            acquisition_max=self.settings.capture_max_workers,
         )
 
     def save_dashboard_settings(self, config: CaptureDashboardSettings) -> CaptureDashboardSettings:
+        if "processing_jobs" not in config.model_fields_set:
+            config.processing_jobs = self.settings.stream_processing_limit
+        if config.processing_jobs > self.processing_max:
+            raise CaptureError("Processing capacity exceeds STREAM_PROCESSING_LIMIT", 422)
         if config.concurrent_videos > self.settings.capture_max_workers:
             raise CaptureError("Concurrency exceeds configured maximum worker slots", 422)
         with self.repository.transaction() as tx:
@@ -123,7 +139,8 @@ class CaptureService:
                 saved.value_json = config.model_dump_json()
         self.settings.capture_concurrent_limit = config.concurrent_videos
         self.settings.capture_interval_seconds = config.interval_seconds
-        return config
+        self.settings.stream_processing_limit = config.processing_jobs
+        return self.dashboard_settings()
 
     def shutdown(self) -> None:
         self._shutting_down = True

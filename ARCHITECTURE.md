@@ -1,5 +1,50 @@
 # Architecture — ytLecture2slide
 
+## Current integration — Phase 9.5
+
+The modular monolith and approved stack remain. The primary dashboard uses the existing stream
+controller and native media pipeline; preserved Canvas UI is isolated behind Legacy history.
+StreamDashboard applies queue policy within serialized SQLite transactions, while
+StreamDashboardRepository owns paginated SQL/latest-video lookup and batched active worker/
+processing projections. Domain DTOs validate additions; routes reuse Admin authentication and CSRF.
+No separate job-state machine, WebSocket, schema migration or dependency is introduced.
+
+Successful dashboard queueing explicitly starts the acquisition queue. Exclusions, unfinished
+stream/Canvas work and existing PDFs are checked before creating jobs. Confirmed recapture creates
+a separate record with the saved schedule. Older stream payloads resolve discovered metadata by
+YouTube identity; saving them preserves existing indexed video/library links.
+
+Existing app_settings capture configuration gains processing_jobs. STREAM_PROCESSING_LIMIT is
+both default and hard operator ceiling (1–4); a saved processing preference is clamped to it on
+startup. Older settings retain the environment default. Acquisition preferences respect
+CAPTURE_MAX_WORKERS. Scheduler threads are provisioned up to the operator ceiling and check the
+current GUI limit before new jobs; active jobs finish on reduction. Independent persistent inode
+locks continue to enforce processing exclusivity. New stream requests freeze their interval.
+
+The popup keeps the existing secure pairing states. selectedWorkers and acquisitionEnabled persist
+in trusted local Chrome storage. Offscreen obtains them through its existing runtime bridge and
+claims at min(selectedWorkers, backend capacity), or zero when stopped. Occupied assignments keep
+polling and finish safely. Clear Connection uses the existing controller shutdown and drops only
+local ephemeral acquisition state. The stream path uses hidden iframes, with existing finally-block
+cleanup; it owns no regular Chrome tabs. Legacy ownership guards remain untouched.
+
+TanStack Query shares stream jobs/overview, polls active pages every two seconds and idle pages
+every fifteen seconds, cancels on unmount and deduplicates in-flight requests. PDF Library polls
+at thirty seconds. A protected 401 invalidates the shared administrator session and disables job
+polling. Queries use persisted metadata, never media hashes. Storage inspection is explicitly
+on-demand and protects stream originals from legacy screenshot deletion.
+
+Shared dashboard duration formatting uses HH:MM:SS; wall-clock dates use a distinct timezone-aware
+formatter. Extension transfer displays reuse formatTime. Python PDF labels, processing and the
+standalone CLI share domain/time_format. Historical numeric APIs/database values/PDFs are unchanged.
+Shared artifact actions serve Videos/Jobs/PDF Library; screenshot metadata is paged and one image
+loads at a time. Metadata dialogs reuse the existing centred Modal at an 85vh maximum.
+
+See [implementation, contracts, verification and limits](docs/PHASE9_5_REPORT.md).
+The sections below preserve earlier architectural decisions and their phase-specific constraints;
+references to absent FFmpeg/stream executors describe historical Canvas-only operation.
+
+
 ## Phase 9.1 stream orchestration
 
 The backend controls the stream lifecycle; the extension is an execution worker. Domain contracts

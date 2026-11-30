@@ -19,6 +19,7 @@ from app.domain.videos import (
     VideoPage,
     VideoSummary,
 )
+from app.infrastructure.capture_models import CaptureJobRecord
 from app.infrastructure.models import ChannelRecord, PdfGenerationRecord, VideoRecord, utc_now
 
 
@@ -118,6 +119,26 @@ class VideoRepository:
                     )
                 )
             )
+
+    def capture_pdf_ids(self, video_ids: list[int]) -> dict[int, str]:
+        """Latest committed stream/Canvas PDF identity in one query, including old links."""
+        with self._sessions() as session:
+            result: dict[int, str] = {}
+            rows = session.execute(
+                select(VideoRecord.id, CaptureJobRecord.id)
+                .join(
+                    CaptureJobRecord,
+                    CaptureJobRecord.youtube_video_id == VideoRecord.youtube_video_id,
+                )
+                .where(
+                    VideoRecord.id.in_(video_ids),
+                    func.json_extract(CaptureJobRecord.payload, "$.pdf_size") > 0,
+                )
+                .order_by(CaptureJobRecord.created_at.desc())
+            )
+            for video_id, job_id in rows:
+                result.setdefault(video_id, job_id)
+            return result
 
     def create_or_skip(
         self,

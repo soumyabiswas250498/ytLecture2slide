@@ -275,3 +275,21 @@ it("shows durable uploaded status instead of an active uploading stage", async (
     "Active workers: 0",
   );
 });
+it("persists worker selection and provides safe start/stop commands", async () => {
+  await vi.waitFor(() => expect(elements.get("worker-count")?.value).toBe("4"));
+  elements.get("worker-count")!.value = "2";
+  elements.get("worker-count")!.listeners.get("change")?.();
+  await vi.waitFor(() => expect(store.selectedWorkers).toBe(2));
+  elements.get("start-workers")!.click();
+  await vi.waitFor(() =>
+    expect(sent.mock.calls.some(([msg]) => msg.action === "startWorkers")).toBe(
+      true,
+    ),
+  );
+  elements.get("stop-workers")!.click();
+  await vi.waitFor(() =>
+    expect(sent.mock.calls.some(([msg]) => msg.action === "stopWorkers")).toBe(
+      true,
+    ),
+  );
+});

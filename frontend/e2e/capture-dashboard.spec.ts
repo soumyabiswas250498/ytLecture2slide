@@ -30,6 +30,34 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     path: testInfo.outputPath("videos.png"),
     fullPage: true,
   });
+  // The primary UI queues stream jobs; seed Canvas explicitly for compatibility coverage.
+  const streamResponse = await page.request.get(
+    "/api/v1/stream/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
+  );
+  const streamJob = (await streamResponse.json()).items[0] as { id: string };
+  expect(
+    (
+      await page.request.post(`/api/v1/stream/jobs/${streamJob.id}/cancel`, {
+        headers: csrf,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  expect(
+    (
+      await page.request.post("/api/v1/capture/jobs", {
+        headers: csrf,
+        data: {
+          videos: [
+            {
+              youtube_video_id: "e2eclip0001",
+              title: "Phase 8.2E capture fixture",
+              duration: 120,
+            },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBeTruthy();
   const response = await page.request.get(
     "/api/v1/capture/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
   );
@@ -38,6 +66,9 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     timestamps: number[];
   };
   await page.goto("/jobs");
+  await page
+    .getByRole("button", { name: "Legacy history", exact: true })
+    .click();
   await page
     .getByRole("textbox", { name: "Search capture jobs" })
     .fill("Phase 8.2E capture fixture");
@@ -121,6 +152,9 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
   );
   expect(failure.ok(), await failure.text()).toBeTruthy();
   await page.goto("/jobs");
+  await page
+    .getByRole("button", { name: "Legacy history", exact: true })
+    .click();
   await expect(
     page.getByText(/YouTube authentication required —/),
   ).toBeVisible();
@@ -128,16 +162,14 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     .getByRole("button", { name: "Preview screenshots", exact: true })
     .click();
   await expect(
-    page.getByRole("img", { name: "Screenshot at 0 seconds" }),
+    page.getByRole("img", { name: "Screenshot at 00:00:00" }),
   ).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("screenshot-preview.png"),
     fullPage: true,
   });
   await page.keyboard.press("ArrowRight");
-  await expect(
-    page.getByText("Missing screenshot at 60 seconds."),
-  ).toBeVisible();
+  await expect(page.getByText("Missing screenshot at 00:01:00.")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("screenshots.png"),
     fullPage: true,
@@ -163,6 +195,17 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
       )
     ).ok(),
   ).toBeTruthy();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(`/api/v1/capture/jobs/${job.id}`)
+          ).json()
+        ).status,
+      { timeout: 20000 },
+    )
+    .toBe("completed");
   await page.goto("/library");
   await expect(
     page.getByText("Phase 8.2E capture fixture", { exact: true }),
@@ -208,6 +251,9 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     .click();
   expect((await zip).suggestedFilename()).toBe("lecture-slides.zip");
   await page.goto("/jobs");
+  await page
+    .getByRole("button", { name: "Legacy history", exact: true })
+    .click();
   await page
     .getByRole("textbox", { name: "Search capture jobs" })
     .fill("Phase 8.2E capture fixture");

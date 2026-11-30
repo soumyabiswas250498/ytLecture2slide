@@ -1,6 +1,38 @@
 # Requirements — ytLecture2slide
 
-Current approved scope: **Phase 9.1 backend-controlled stream orchestration only**. This supersedes
+Current approved scope: **Phase 9.5 — dashboard and extension stream UI integration**, following
+native validation/extraction/PDF generation in Phase 9.4. This section supersedes conflicting
+historical phase restrictions below. No new acquisition strategy, Canvas removal, Phase 9.6,
+live Chrome acquisition experiment, LLM/OCR or paid AI integration is authorized.
+
+- FR-33: Videos and Processing Jobs expose the backend stream lifecycle, individual/selected/filtered
+  queueing, duplicate and completed-PDF prevention, keyword exclusion and explicit preserving recapture.
+- FR-34: Separate acquisition/download workers from native backend processing; show authoritative
+  transfer/validation/extraction/PDF metrics and failure reasons. Unknown totals/speed/ETA remain unknown.
+- FR-35: Persist independent GUI download/processing capacities and screenshot interval. Processing
+  supports 1–4 within the operator's STREAM_PROCESSING_LIMIT ceiling; download capacity respects
+  CAPTURE_MAX_WORKERS. Preserve environment defaults, existing schedules and running jobs on reduction.
+- FR-36: Keep secure dashboard approval, Save URL/Connect/Connected/Clear states. Persist selected
+  download workers independently across popup/browser/extension lifecycle. Start/Stop gates future
+  claims; Stop drains current transfers. Clear stops acquisition without deleting committed backend data.
+- FR-37: Use stage-appropriate Pause/Resume/Cancel/Retry, preserving Recapture, screenshot/PDF access
+  and screenshot-only PDF regeneration. Confirm destructive actions and disable conflicting requests.
+- FR-38: Provide centred, responsive, internally scrollable metadata dialogs with full-width wrapped
+  descriptions. Screenshot viewer preserves aspect ratio, lazy authenticated images, first/previous/
+  next/last, keyboard/direct frame navigation, fit/native views and scheduled HH:MM:SS timestamps.
+- FR-39: Format displayed durations and time-of-day as HH:MM:SS, preserving durations over 24 hours,
+  useful dates, numeric API measurements, timezone-aware storage and historical PDFs. Share runtime utilities.
+- FR-40: Batch typed REST summaries, avoid N+1/media hashing during polls, prevent overlapping requests,
+  clean up on unmount and gracefully stop protected polling on expired administrator sessions.
+- FR-41: Preserve historical/Canvas/stream records and unified PDF access. Measure storage and retain
+  failed/cancelled sources. Automatic screenshot deletion stays disabled; stream screenshots remain
+  protected from legacy manual retention cleanup. Delete successful source videos only after verified PDF.
+- FR-42: Validate with isolated authorized synthetic media/fixture workers, full Pytest/Vitest, local
+  and Docker Playwright, lint/format/types/build/migrations/Compose. Back up and verify production data
+  before deployment; preserve volume, credentials and pairing. No commit, push or merge. Stop at 9.5.
+
+
+Historical approved scope: **Phase 9.1 backend-controlled stream orchestration only**. This supersedes
 the earlier reverted stream integration plan. Preserve the legacy Canvas implementation and the
 standalone `stream-download-poc/` unchanged. No manual Chrome operation, acquisition engine,
 complete-media transfer, FFmpeg/FFprobe, extraction, PDF changes or UI redesign in this phase.

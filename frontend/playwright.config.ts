@@ -11,6 +11,8 @@ const storage = externalBaseUrl
 
 export default defineConfig({
   testDir: "./e2e",
+  // Fixture workers share the backend queue; serialize to keep assignments isolated.
+  workers: 1,
   use: { baseURL: externalBaseUrl ?? `http://127.0.0.1:${frontendPort}` },
   webServer: externalBaseUrl
     ? undefined

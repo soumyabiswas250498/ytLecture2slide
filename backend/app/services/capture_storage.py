@@ -25,6 +25,8 @@ class RetentionPolicy(BaseModel):
 
 
 class StorageSummary(BaseModel):
+    temporary_video_bytes: int = 0
+    retained_source_bytes: int = 0
     screenshot_bytes: int = 0
     pdf_bytes: int = 0
     reclaimable_bytes: int = 0
@@ -159,6 +161,40 @@ class CaptureStorageService:
                     summary.errors.append(
                         f"Job {job.id}: verification failed; remaining files preserved"
                     )
+        # Stream retention is conservative: measure files, leave deletion to explicit review.
+        from app.domain.stream import StreamJob
+
+        with self.capture.repository.sessions() as session:
+            for payload in session.scalars(
+                select(CaptureJobRecord.payload)
+                .where(CaptureJobRecord.processing_mode == "stream")
+                .execution_options(yield_per=20)
+            ):
+                stream_job = StreamJob.model_validate_json(payload)
+                root = self.capture._job_dir(stream_job.id)
+                summary.screenshot_bytes += sum(
+                    p.stat().st_size
+                    for p in root.glob("*.jpg")
+                    if p.is_file() and not p.is_symlink()
+                )
+                pdf = self.capture._pdf_file_path(stream_job.id)
+                if pdf.is_file() and not pdf.is_symlink():
+                    summary.pdf_bytes += pdf.stat().st_size
+                source = (
+                    self.capture.settings.storage_dir / "stream-videos" / f"{stream_job.id}.video"
+                )
+                if (
+                    stream_job.status in {"failed", "cancelled"}
+                    and source.is_file()
+                    and not source.is_symlink()
+                ):
+                    summary.retained_source_bytes += source.stat().st_size
+        video_root = self.capture.settings.storage_dir / "stream-videos"
+        summary.temporary_video_bytes = sum(
+            p.stat().st_size
+            for p in video_root.rglob("*")
+            if p.is_file() and not p.is_symlink() and p.suffix != ".json"
+        )
         return summary
 
     def _inspect_job(self, job: CaptureJob, cutoff: float, summary: StorageSummary) -> None:

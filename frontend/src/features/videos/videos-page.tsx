@@ -1,21 +1,21 @@
+import { formatDuration, formatISTDateTime as formatIST } from "@/lib/utils";
 import { PdfPreviewModal } from "@/features/library/pdf-preview-modal";
-import { pdfDownloadUrl } from "@/services/pdfs";
-import { FileText, Download } from "lucide-react";
+import { PdfActions } from "@/features/capture/artifact-actions";
 import { useCaptureSession } from "@/features/capture/use-capture-session";
 import {
-  CaptureActions,
-  CaptureProgress,
-} from "@/features/capture/capture-controls";
+  StreamActions,
+  StreamProgress,
+} from "@/features/capture/stream-controls";
 import { CaptureSessionNotice } from "@/features/capture/capture-session";
 import { VideoCaptureToolbar } from "@/features/capture/video-capture-toolbar";
-import { listCaptureJobs, queueCaptures, isLiveJob } from "@/services/capture";
+import { listStreamJobs, queueStreams, isLiveStream } from "@/services/stream";
 import { ActionButton, ActionLink } from "@/components/shared/action-button";
 import { Play } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { DataTable } from "@/components/shared/data-table";
-import { DetailsPopover } from "@/components/shared/details-popover";
+import { VideoDetails as DetailsPopover } from "./video-details";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
 import { NotificationAlert } from "@/components/shared/notification-alert";
 import { PageContainer } from "@/components/shared/page-container";
@@ -59,31 +59,6 @@ const SORT_OPTIONS: readonly SelectOption<string>[] = [
   { value: "title:asc", label: "Title A–Z" },
 ];
 
-function formatDuration(seconds: number): string {
-  const rounded = Math.max(0, Math.round(seconds));
-  const h = Math.floor(rounded / 3600);
-  const m = Math.floor((rounded % 3600) / 60);
-  const s = rounded % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
-
-function formatIST(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-IN", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
 function getErrorMessage(error: unknown): string {
   if (error instanceof ApiError || error instanceof Error) return error.message;
   return "An unexpected error occurred.";
@@ -101,6 +76,7 @@ export function VideosPage() {
   const [pdfPreview, setPdfPreview] = useState<{
     id: number;
     title: string;
+    jobId?: string | null;
   } | null>(null);
   const [eligibilityFilter, setEligibilityFilter] =
     useState<EligibilityFilter>("all");
@@ -113,17 +89,14 @@ export function VideosPage() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const handleSearchChange = (value: string) => {
     setSearch(value);
-    clearTimeout(
-      (window as unknown as Record<string, ReturnType<typeof setTimeout>>)
-        ._videoSearchTimer,
-    );
-    (
-      window as unknown as Record<string, ReturnType<typeof setTimeout>>
-    )._videoSearchTimer = setTimeout(() => {
-      setDebouncedSearch(value);
+  };
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
       setPage(1);
     }, 300);
-  };
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const channelsQuery = useQuery({
     queryKey: ["channels", "videos-filter"],
@@ -197,7 +170,7 @@ export function VideosPage() {
       videosQuery.data?.items.map((video) => video.id),
     ],
     queryFn: ({ signal }) =>
-      listCaptureJobs(
+      listStreamJobs(
         {
           video_ids: videosQuery.data?.items.map((video) => video.id),
           page_size: 100,
@@ -208,13 +181,17 @@ export function VideosPage() {
       session.data?.authenticated === true &&
       (videosQuery.data?.items.length ?? 0) > 0,
     refetchInterval: (q) =>
-      q.state.data?.items.some(isLiveJob) ? 2000 : 15000,
+      q.state.data?.items.some(isLiveStream) ? 2000 : 15000,
     retry: false,
   });
   const jobs = captureJobs.data?.items ?? [];
   const queue = useMutation({
-    mutationFn: (id: number) => queueCaptures([id]),
-    onSuccess: () => {
+    mutationFn: (id: number) => queueStreams([id]),
+    onSuccess: (result) => {
+      if (!result.created.length)
+        setMutationError(
+          `Job not queued: ${result.skipped[0]?.reason ?? "unknown reason"}`,
+        );
       void queryClient.invalidateQueries({ queryKey: ["capture"] });
     },
     onError: (error) => setMutationError(error.message),
@@ -336,7 +313,7 @@ export function VideosPage() {
                 {lastRun.livestreams_deferred} · API requests:{" "}
                 {lastRun.api_requests_made} (search:{" "}
                 {lastRun.search_requests_made}) ·{" "}
-                {lastRun.duration_seconds.toFixed(1)}s
+                {formatDuration(lastRun.duration_seconds)}
               </p>
               {lastRun.errors.length > 0 && (
                 <ul className="list-inside list-disc text-red-800">
@@ -533,7 +510,7 @@ export function VideosPage() {
                   Eligibility
                 </th>
                 <th className="px-2 py-1.5 text-left font-semibold">
-                  Screenshots
+                  Processing
                 </th>
                 <th className="px-2 py-1.5 text-left font-semibold">PDF</th>
                 <th className="px-2 py-1.5 text-left font-semibold">Actions</th>
@@ -616,7 +593,7 @@ export function VideosPage() {
                       {session.data?.authenticated &&
                       !captureJobs.isPending &&
                       !captureJobs.isError ? (
-                        <CaptureProgress
+                        <StreamProgress
                           job={jobs.find((job) => job.video_db_id === video.id)}
                         />
                       ) : (
@@ -625,7 +602,9 @@ export function VideosPage() {
                     </td>
                     <td className="px-2 py-1.5 text-xs">
                       {jobs.find((job) => job.video_db_id === video.id)
-                        ?.pdf_size || video.pdf_available
+                        ?.pdf_size ||
+                      video.pdf_available ||
+                      video.pdf_job_id
                         ? "Available"
                         : "—"}
                     </td>
@@ -640,43 +619,39 @@ export function VideosPage() {
                         >
                           <ExternalLink size={14} />
                         </ActionLink>
-                        {video.pdf_available && (
-                          <>
-                            <ActionButton
-                              size="icon"
-                              tooltip="Preview historical PDF"
-                              onClick={() =>
+                        {(video.pdf_available || video.pdf_job_id) &&
+                          !jobs.find((job) => job.video_db_id === video.id)
+                            ?.pdf_size && (
+                            <PdfActions
+                              videoId={video.id}
+                              jobId={video.pdf_job_id}
+                              onPreview={() =>
                                 setPdfPreview({
                                   id: video.id,
                                   title: video.title,
+                                  jobId: video.pdf_job_id,
                                 })
                               }
-                            >
-                              <FileText size={14} />
-                            </ActionButton>
-                            <ActionLink
-                              href={pdfDownloadUrl(video.id)}
-                              tooltip="Download historical PDF"
-                              aria-label="Download historical PDF"
-                            >
-                              <Download size={14} />
-                            </ActionLink>
-                          </>
-                        )}
+                            />
+                          )}
                         {jobs.find((job) => job.video_db_id === video.id) ? (
-                          <CaptureActions
+                          <StreamActions
                             job={jobs.find(
                               (job) => job.video_db_id === video.id,
                             )!}
-                            disabled={video.is_excluded}
+                            disabled={
+                              video.is_excluded || !session.data?.authenticated
+                            }
                           />
                         ) : (
                           <ActionButton
                             size="icon"
-                            tooltip="Queue screenshot capture"
+                            tooltip="Queue stream processing"
                             disabled={
                               video.is_excluded ||
                               !session.data?.authenticated ||
+                              video.pdf_available ||
+                              Boolean(video.pdf_job_id) ||
                               queue.isPending
                             }
                             onClick={() => queue.mutate(video.id)}
@@ -688,6 +663,17 @@ export function VideosPage() {
                           title="Video metadata"
                           ariaLabel={`View details for ${video.title}`}
                           items={[
+                            { label: "Title", value: video.title },
+                            { label: "Channel", value: channelLabel },
+                            {
+                              label: "Published",
+                              value: formatIST(video.published_at),
+                            },
+                            {
+                              label: "Duration",
+                              value: formatDuration(video.duration_seconds),
+                            },
+                            { label: "URL", value: video.video_url },
                             {
                               label: "Discovered",
                               value: formatIST(video.discovered_at),
@@ -745,6 +731,7 @@ export function VideosPage() {
         open={pdfPreview !== null}
         videoId={pdfPreview?.id ?? null}
         title={pdfPreview?.title ?? "PDF preview"}
+        captureJobId={pdfPreview?.jobId}
         onClose={() => setPdfPreview(null)}
       />
     </PageContainer>

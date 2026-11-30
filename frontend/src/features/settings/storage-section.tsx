@@ -10,6 +10,8 @@ const policySchema = z.object({
   automatic_deletion: z.boolean(),
 });
 const summarySchema = z.object({
+  temporary_video_bytes: z.number().default(0),
+  retained_source_bytes: z.number().default(0),
   screenshot_bytes: z.number(),
   pdf_bytes: z.number(),
   reclaimable_bytes: z.number(),
@@ -87,7 +89,10 @@ export function StorageSection() {
         query.data && (
           <>
             <p className="text-sm">
-              Screenshots: {mib(query.data.screenshot_bytes)} · PDFs:{" "}
+              Temporary videos: {mib(query.data.temporary_video_bytes)} ·
+              Retained failed/cancelled sources:{" "}
+              {mib(query.data.retained_source_bytes)} · Screenshots:{" "}
+              {mib(query.data.screenshot_bytes)} · PDFs:{" "}
               {mib(query.data.pdf_bytes)} · Reclaimable:{" "}
               {mib(query.data.reclaimable_bytes)} ({query.data.eligible_jobs}{" "}
               jobs) · Protected: {query.data.protected_jobs} jobs

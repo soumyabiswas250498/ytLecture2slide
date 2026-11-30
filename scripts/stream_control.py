@@ -7,8 +7,13 @@ import os
 import sys
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
+
+# Keep the standalone CLI usable without installing the backend or importing its frameworks.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from app.domain.time_format import format_timestamp
 
 
 def backend_error(status: int, raw: bytes) -> str:
@@ -47,10 +52,7 @@ def display_durations(value: object) -> object:
     result: dict[str, object] = {}
     for key, item in value.items():
         if key in duration_keys and isinstance(item, (int, float)):
-            seconds = max(0, int(item))
-            result[str(key)] = (
-                f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
-            )
+            result[str(key)] = format_timestamp(item)
         else:
             result[str(key)] = display_durations(item)
     return result

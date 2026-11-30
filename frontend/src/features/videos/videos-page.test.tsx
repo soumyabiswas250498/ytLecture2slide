@@ -1,10 +1,10 @@
 import { getAdminSession } from "@/services/extensions";
-import { queueCaptures, listCaptureJobs } from "@/services/capture";
+import { queueStreams, listStreamJobs } from "@/services/stream";
 vi.mock("@/services/extensions");
-vi.mock("@/services/capture", async (original) => ({
-  ...(await original<typeof import("@/services/capture")>()),
-  queueCaptures: vi.fn(),
-  listCaptureJobs: vi.fn(),
+vi.mock("@/services/stream", async (original) => ({
+  ...(await original<typeof import("@/services/stream")>()),
+  queueStreams: vi.fn(),
+  listStreamJobs: vi.fn(),
 }));
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -127,14 +127,13 @@ const discoveryResult: videosService.DiscoveryRun = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getAdminSession).mockResolvedValue({ authenticated: true });
-  vi.mocked(listCaptureJobs).mockResolvedValue({
+  vi.mocked(listStreamJobs).mockResolvedValue({
     items: [],
     total: 0,
     page: 1,
-    page_size: 100,
     total_pages: 1,
   });
-  vi.mocked(queueCaptures).mockResolvedValue({ created: [], skipped: [] });
+  vi.mocked(queueStreams).mockResolvedValue({ created: [], skipped: [] });
   vi.mocked(channelsService.listChannels).mockResolvedValue(emptyChannels);
 });
 
@@ -244,7 +243,7 @@ describe("VideosPage", () => {
     await waitFor(() =>
       expect(screen.getByText("IDO Lecture — Chapter 1")).toBeInTheDocument(),
     );
-    expect(screen.getByText("2h 0m")).toBeInTheDocument();
+    expect(screen.getByText("02:00:00")).toBeInTheDocument();
     expect(
       screen.getByRole("cell", { name: "WBPSC Academy" }),
     ).toBeInTheDocument();
@@ -405,12 +404,12 @@ describe("VideosPage", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Recapture selected" }),
     );
-    expect(queueCaptures).not.toHaveBeenCalled();
+    expect(queueStreams).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "Queue new captures" }),
     );
     await waitFor(() =>
-      expect(queueCaptures).toHaveBeenCalledWith([sampleVideo.id], true),
+      expect(queueStreams).toHaveBeenCalledWith([sampleVideo.id], true),
     );
   });
 
@@ -442,7 +441,7 @@ describe("VideosPage", () => {
       screen.getByRole("button", { name: "Queue selected" }),
     );
     await waitFor(() =>
-      expect(queueCaptures).toHaveBeenCalledWith([sampleVideo.id]),
+      expect(queueStreams).toHaveBeenCalledWith([sampleVideo.id]),
     );
   });
 });

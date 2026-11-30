@@ -113,16 +113,15 @@ class CaptureDashboardRepository:
             counts = Counter(
                 dict(
                     session.execute(
-                        select(CaptureJobRecord.status, func.count())
-                        .where(CaptureJobRecord.processing_mode == "canvas")
-                        .group_by(CaptureJobRecord.status)
+                        select(CaptureJobRecord.status, func.count()).group_by(
+                            CaptureJobRecord.status
+                        )
                     ).all()
                 )
             )
             processed = select(CaptureJobRecord.video_id).where(
                 CaptureJobRecord.status != "cancelled",
                 CaptureJobRecord.video_id.is_not(None),
-                CaptureJobRecord.processing_mode == "canvas",
             )
             historical = select(PdfGenerationRecord.video_id).where(
                 PdfGenerationRecord.pdf_path.is_not(None)
@@ -145,14 +144,25 @@ class CaptureDashboardRepository:
                     )
                 ),
                 queued=counts["queued"],
-                active=sum(counts[s] for s in ACTIVE_WORKER_JOB_STATUSES)
+                active=sum(
+                    counts[s]
+                    for s in ACTIVE_WORKER_JOB_STATUSES
+                    | {
+                        "preparing",
+                        "downloading",
+                        "downloaded",
+                        "uploading",
+                        "uploaded",
+                        "validating",
+                        "extracting",
+                    }
+                )
                 + counts["generating_pdf"],
                 completed=count(
                     select(func.count()).select_from(
                         select(CaptureJobRecord.youtube_video_id)
                         .where(
                             CaptureJobRecord.status == "completed",
-                            CaptureJobRecord.processing_mode == "canvas",
                         )
                         .union(
                             select(VideoRecord.youtube_video_id)
@@ -170,7 +180,6 @@ class CaptureDashboardRepository:
                     .select_from(CaptureJobRecord)
                     .where(
                         func.json_extract(CaptureJobRecord.payload, "$.pdf_size") > 0,
-                        CaptureJobRecord.processing_mode == "canvas",
                     )
                 )
                 + count(

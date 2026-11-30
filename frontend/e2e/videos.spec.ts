@@ -144,16 +144,19 @@ test("long bilingual metadata stays inside desktop and narrow viewports", async 
         }),
       )
       .toBe(true);
+    const content = popup.getByRole("region", {
+      name: "Video metadata content",
+    });
     expect(
-      await popup.evaluate((el) => el.scrollHeight > el.clientHeight),
+      await content.evaluate((el) => el.scrollHeight > el.clientHeight),
     ).toBe(true);
-    expect(await popup.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
-      true,
-    );
-    await popup.evaluate((el) => {
+    expect(
+      await content.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await content.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
-    expect(await popup.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
   }
 });

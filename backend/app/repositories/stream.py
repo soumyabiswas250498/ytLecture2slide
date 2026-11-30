@@ -67,6 +67,8 @@ class StreamTransaction(CaptureTransaction):
                 created_at=job.created_at,
             )
             self.session.add(row)
+        if job.video_db_id is not None:
+            row.video_id = job.video_db_id
         row.status = job.status
         row.assigned_installation_id = job.assigned_installation_id
         row.assigned_worker_id = job.assigned_worker_id

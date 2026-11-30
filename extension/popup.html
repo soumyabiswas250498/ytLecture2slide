@@ -35,6 +35,26 @@
           </button>
         </div>
       </section>
+      <section class="actions" aria-label="Download worker controls">
+        <label
+          >Download workers
+          <select id="worker-count" aria-label="Selected download worker count">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select></label
+        >
+        <button id="start-workers" type="button" class="btn primary">
+          Start workers
+        </button>
+        <button id="stop-workers" type="button" class="btn">
+          Stop workers
+        </button>
+      </section>
+      <p class="notice">
+        Stop prevents new assignments; current downloads/uploads finish safely.
+      </p>
       <p id="active-workers" class="summary" role="status"></p>
       <section class="queue-section">
         <div id="empty-state" class="empty">
@@ -60,7 +80,8 @@
       <p class="notice">
         Backend controls processing. Complete videos stay in Chrome until the
         backend confirms durable storage, then Chrome releases the retained
-        media. Uploaded videos remain on the backend for later processing.
+        media. The backend validates videos, extracts screenshots and generates
+        verified PDFs automatically.
       </p>
       <details>
         <summary>Third-party notices</summary>

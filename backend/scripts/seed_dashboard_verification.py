@@ -21,6 +21,7 @@ def main() -> None:
         for yt_id, title in [
             ("e2eclip0001", "Phase 8.2E capture fixture"),
             ("e2eclip0002", "Phase 8.2E excluded fixture"),
+            ("e2eclip0003", "Phase 9.5 stream fixture"),
         ]:
             entity, _ = videos.create_or_skip(
                 channel_id=None,

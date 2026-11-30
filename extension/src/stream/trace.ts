@@ -71,7 +71,8 @@ export function trace(event: string, data: unknown = {}): void {
   }
 }
 export function formatTrace(entry: TraceEntry): string {
-  return `${entry.at} [${entry.source}] ${entry.event} ${JSON.stringify(entry.data)}`;
+  const wallTime = entry.at.replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
+  return `${wallTime} [${entry.source}] ${entry.event} ${JSON.stringify(entry.data)}`;
 }
 export function requestMetadata(
   details: Pick<

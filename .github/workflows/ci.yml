@@ -83,7 +83,7 @@ jobs:
       - run: curl --fail http://127.0.0.1:8080/api/v1/ready
       - name: Verify retained non-root runtime
         run: |
-          docker compose exec -T backend python -c "import os, shutil, pymupdf; assert os.getuid() != 0; assert shutil.which('ffmpeg') is None; assert shutil.which('deno') is None"
+          docker compose exec -T backend python -c "import os, shutil, pymupdf; assert os.getuid() != 0; assert shutil.which('ffmpeg') is not None; assert shutil.which('ffprobe') is not None; assert shutil.which('deno') is None"
       - run: npm run test:e2e
         working-directory: frontend
         env:

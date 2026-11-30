@@ -1,5 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { configureTrace, sanitize, trace, type TraceEntry } from "./trace";
+import {
+  configureTrace,
+  formatTrace,
+  sanitize,
+  trace,
+  type TraceEntry,
+} from "./trace";
 import { TraceStore } from "./trace-store";
 function entry(event: string): TraceEntry {
   return {
@@ -78,4 +84,10 @@ it("enforces byte limit as well as event count", async () => {
   const result = await store.read();
   expect(result.entries).toHaveLength(0);
   expect(result.dropped).toBe(1);
+});
+
+it("formats diagnostic wall-clock time with date, timezone and HH:MM:SS", () => {
+  expect(
+    formatTrace({ ...entry("test"), at: "2026-11-30T09:00:00.123Z" }),
+  ).toContain("2026-11-30 09:00:00 UTC");
 });

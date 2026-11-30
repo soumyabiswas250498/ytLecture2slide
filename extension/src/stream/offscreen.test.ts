@@ -52,6 +52,8 @@ beforeEach(() => {
             installationId: "35262052-eef7-4a73-b47d-d3913b38a633",
           },
           backendOrigin: "http://127.0.0.1:8080",
+          selectedWorkers: 4,
+          acquisitionEnabled: true,
         }
       : true,
   );
@@ -106,4 +108,31 @@ it("keeps existing downloads across service worker wake and releases media on di
   const count = mocks.tick.mock.calls.length;
   await vi.advanceTimersByTimeAsync(5000);
   expect(mocks.tick).toHaveBeenCalledTimes(count);
+});
+it("caps selected workers by backend capacity and drains existing work on stop", async () => {
+  let selectedWorkers = 1;
+  let acquisitionEnabled = true;
+  send.mockImplementation(async (message) =>
+    message.action === "context"
+      ? {
+          config: {
+            token: "a".repeat(43),
+            installationId: "35262052-eef7-4a73-b47d-d3913b38a633",
+          },
+          backendOrigin: "http://127.0.0.1:8080",
+          selectedWorkers,
+          acquisitionEnabled,
+        }
+      : true,
+  );
+  await import("./offscreen");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.tick).toHaveBeenLastCalledWith(1);
+  selectedWorkers = 4;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.tick).toHaveBeenLastCalledWith(2);
+  acquisitionEnabled = false;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.tick).toHaveBeenLastCalledWith(0);
+  expect(mocks.close).not.toHaveBeenCalled();
 });
