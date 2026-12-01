@@ -734,3 +734,7 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
   uv tools, supported Nginx and patched Alpine packages; retain non-root runtime.
 - Add target-image synthetic native/PDF verification and full vulnerability report artifacts.
   User approved documented distribution-unfixed risks; fixable high/critical findings remain blocked.
+
+- First protected production deployment passed all gates and LAN health checks.
+- Replace unexpectedly public code-only image packages with requested new private names and enforce
+  package visibility before issuing a deployable digest manifest. Original packages remain retained.

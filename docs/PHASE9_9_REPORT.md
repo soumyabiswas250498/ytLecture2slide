@@ -111,3 +111,25 @@ It preserves its source until test verification and uses only an isolated tempor
 Sources: https://security-tracker.debian.org/tracker/CVE-2026-135736 ;
 https://security-tracker.debian.org/tracker/CVE-2026-6653 ;
 https://nginx.org/en/security_advisories.html .
+
+## First production deployment and private-package correction
+
+Verified main `0d0df04673fb9bda07ac401662bda26d7428a750` passed Quality #47
+(https://github.com/soumyabiswas250498/ytLecture2slide/actions/runs/46595246502).
+Created protected production from that exact commit. First Production run **46595840646**
+(https://github.com/soumyabiswas250498/ytLecture2slide/actions/runs/46595840646) succeeded:
+all quality jobs, both AMD64 image builds/runtime checks/scans, extension packaging, matched-pair
+release and self-hosted deployment. LAN `/healthz` independently returned **200**.
+
+First image digests:
+- Backend `ghcr.io/soumyabiswas250498/ytlecture2slide-backend@sha256:0c13ddaa2412726fe5ca16e1478df2745abc47ab0871702aba2c33de902f36fe`.
+- Frontend `ghcr.io/soumyabiswas250498/ytlecture2slide-frontend@sha256:f495350914ca8b1cd69215fa4af762a5538678dfc07e9242648c3e2faee37264`.
+
+Anonymous registry verification fetched actual matching OCI manifests for both packages: these
+packages are publicly pullable, contrary to the intended private configuration. No production
+environment/secrets are present in the images. The account API credential lacks package-read scope
+(403), so do not claim package administrative metadata was verified. User chose **new private
+package names**. Publication now targets `ytlecture2slide-production-backend` and
+`ytlecture2slide-production-frontend`; image job checks private visibility using its job-scoped
+packages token before issuing a deployment manifest. Existing public packages are not deleted.
+Private replacement release and full pre-update backup/recovery acceptance remain pending.

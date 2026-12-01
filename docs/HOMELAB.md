@@ -198,7 +198,10 @@ vulnerability-free. Reassess this acceptance when changing exposure or media tru
 extension package prevents deployment. GHCR publication uses job-scoped packages:write; deployment
 uses packages:read and temporary Docker credentials removed when the deployment process exits.
 A process kill can leave the private temporary directory; remove stale ytlecture-ghcr directories
-only after verifying no active deployment owns them. GHCR packages must remain private.
+only after verifying no active deployment owns them. New production packages use the repository name plus `-production-backend` /
+`-production-frontend`. CI verifies GHCR reports private visibility before producing a deployable
+manifest. The original code-only image packages were observed publicly accessible; the user
+requested replacement private names. Existing public packages are retained without deletion.
 
 Repository variables: `PRODUCTION_ORIGIN`, `PRODUCTION_ALLOW_LAN_HTTP`, `DEPLOYMENT_ROOT`.
 Use the same origin in the server configuration and extension build. For this inspected homelab the

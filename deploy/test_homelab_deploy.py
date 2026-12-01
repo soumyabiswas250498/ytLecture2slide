@@ -90,6 +90,53 @@ class RecoveryTests(unittest.TestCase):
             )
             self.assertTrue(any(args == ("stop",) for _, args in actions))
 
+    def test_compatible_rollback_verifies_health_before_resuming_queue(self) -> None:
+        for healthy in (True, False):
+            with self.subTest(rollback_healthy=healthy), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                previous = root / "old"
+                previous.mkdir()
+                (root / "current").symlink_to(previous)
+                deployment = Deployment(root, root, PAIR)
+
+                def compose(directory: Path, *args: str, current: Deployment = deployment) -> str:
+                    if directory == current.target and args[0] == "up":
+                        raise DeploymentError("Candidate unhealthy")
+                    return ""
+
+                def drained(current: Deployment = deployment) -> None:
+                    current.before_schema = "unchanged"
+                    current.drained = True
+
+                with (
+                    patch.object(deployment, "prepare"),
+                    patch.object(deployment, "drain_backup", side_effect=drained),
+                    patch.object(deployment, "compose", side_effect=compose) as commands,
+                    patch.object(deployment, "schema", return_value="unchanged"),
+                    patch.object(deployment, "maintenance") as maintenance,
+                    patch.object(
+                        deployment,
+                        "verify",
+                        side_effect=None if healthy else DeploymentError("Rollback unhealthy"),
+                    ) as verify,
+                    self.assertRaisesRegex(
+                        DeploymentError, "Candidate unhealthy" if healthy else "Rollback unhealthy"
+                    ),
+                ):
+                    deployment.deploy()
+                verify.assert_called_once_with(previous)
+                self.assertTrue(
+                    any(
+                        call.args[0] == previous and call.args[1] == "up"
+                        for call in commands.call_args_list
+                    )
+                )
+                if healthy:
+                    maintenance.assert_called_once_with(previous, "end")
+                else:
+                    maintenance.assert_not_called()
+                self.assertEqual((root / "current").resolve(), previous)
+
     def test_drain_failure_does_not_start_candidate_images(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
