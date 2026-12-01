@@ -354,6 +354,12 @@ previously failed videos. Actual availability depends on YouTube finishing the r
 feature does not record active broadcasts or bypass access restrictions. Missing metadata alone
 cannot establish that a video is live. No success is reported until existing integrity checks pass.
 
+## Experimental branch release preparation
+
+Phase 9.1–9.8 merge preparation and automated verification are recorded in
+[the release preparation report](docs/RELEASE_PREPARATION_REPORT.md). Merge requires passing
+GitHub Actions and explicit user manual acceptance and merge approval. Phase 9.9 remains deferred.
+
 ## Homelab production preparation — Phase 9.8
 
 Production targets **linux/amd64 only**, including builds from Apple Silicon.

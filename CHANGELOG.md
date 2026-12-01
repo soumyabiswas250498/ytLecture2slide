@@ -1,5 +1,11 @@
 # Changelog
 
+## Release preparation — 2026-12-01
+
+- Review Phase 9.1–9.8 branch history, fallback preservation, security and automated checks.
+- Exclude local credential files, screenshots, additional video formats, backups and temporary/build output.
+- Record merge gates and verification in `docs/RELEASE_PREPARATION_REPORT.md`; no runtime changes or dependencies.
+
 ## Prepared — Phase 9.8 (2026-12-01)
 
 - Target production Docker/Quality integration at linux/amd64; verify native media tools at build.

@@ -1,5 +1,14 @@
 # Development plan — ytLecture2slide
 
+## Release preparation — 2026-12-01
+
+Phase 9.1–9.8 implementation is committed on `experiment/stream-download-capture`.
+Current authorization permits release review, focused blocking fixes, commits, push and a PR
+targeting `main`, superseding historical commit/push restrictions below. See
+[verification and security findings](docs/RELEASE_PREPARATION_REPORT.md).
+Merge awaits passing GitHub Actions plus explicit user manual acceptance and merge approval.
+Phase 9.9, production branch creation and homelab deployment remain deferred.
+
 ## Stream upload HTTP 413 correction — 2026-12-01
 
 Aligned the backend default with the existing 1 GiB extension budget. All 33 upload tests pass,
