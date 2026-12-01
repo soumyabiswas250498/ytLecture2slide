@@ -415,3 +415,12 @@ verified offline backup/isolated restore are prepared; see [actual status](docs/
 Release candidate: v0.1.0, subject to documented blockers and manual acceptance.
 Phase 9.9 (GHCR publishing workflow, self-hosted runner and deployment automation) remains unimplemented
 and requires explicit approval. No server deployment, commit, push or merge is authorized in 9.8.
+
+## Phase 9.9 — production automation (in progress)
+
+- [x] Verify approved experimental PR CI, merge into main, retain Canvas fallback.
+- [x] Create feature/homelab-cicd; implement production-only workflow and maintenance/deployment safety.
+- [ ] Verify CI/CD PR checks and merge into main.
+- [ ] Install and verify dedicated trusted runner; protect production branch/environment.
+- [ ] Publish scanned AMD64 digest pair and production extension; complete first deployment.
+- [ ] Verify backup/rollback, LAN/auth/media health, and final Phase 9.9 report.

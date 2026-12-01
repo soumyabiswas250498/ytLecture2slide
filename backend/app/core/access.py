@@ -10,6 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.errors import error_response
 from app.core.security import require_admin
 from app.domain.capture import CaptureError
+from app.repositories.maintenance import maintenance_active
 
 PUBLIC_ROUTES = {
     ("GET", "/api/v1/health"),
@@ -51,9 +52,20 @@ class AccessProtection:
         self.app = app
         self.application = application
 
+    def check_maintenance(self, request: Request) -> None:
+        if (
+            request.method not in {"GET", "HEAD", "OPTIONS"}
+            and request.url.path != "/api/v1/capture/admin/session"
+            and getattr(self.application.state, "maintenance_ready", False)
+        ):
+            with self.application.state.sessions() as session:
+                if maintenance_active(session):
+                    raise CaptureError("Deployment maintenance; retry after completion", 503)
+
     def authorize(self, request: Request) -> None:
         policy = route_policy(request.method, request.url.path)
         if policy == "public":
+            self.check_maintenance(request)
             return
         authorization = request.headers.get("authorization", "").split(" ", 1)
         credential = (
@@ -67,6 +79,7 @@ class AccessProtection:
             self.application.state.capture_service.authenticate(credential.credentials)
             return
         require_admin(request, credential)
+        self.check_maintenance(request)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

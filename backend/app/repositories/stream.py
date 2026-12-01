@@ -12,6 +12,7 @@ from app.domain.stream_history import EventPage, ExecutionEvent, lifecycle_event
 from app.infrastructure.capture_models import CaptureJobRecord, StreamEventRecord
 from app.infrastructure.models import AppSettingRecord
 from app.repositories.capture import CaptureRepository, CaptureTransaction
+from app.repositories.maintenance import maintenance_active
 
 QUEUE_KEY = "stream_queue_running"
 
@@ -99,6 +100,8 @@ class StreamTransaction(CaptureTransaction):
             )
 
     def queue_running(self) -> bool:
+        if maintenance_active(self.session):
+            return False
         row = self.session.get(AppSettingRecord, QUEUE_KEY)
         return row is not None and row.value_json == "true"
 

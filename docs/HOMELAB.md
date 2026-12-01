@@ -184,3 +184,94 @@ branch. Remaining future implementation:
 
 Proposed first release: **v0.1.0** after manual acceptance, firewall/network validation, GHCR image
 publication and actual homelab deployment checks. No release tag has been created.
+
+## Automated production workflow — Phase 9.9
+
+`production.yml` runs exclusively on pushes to `production`. It calls Quality (including hosted
+Playwright), builds only linux/amd64 images, verifies architecture/native tools/non-root runtime,
+blocks HIGH/CRITICAL OS and dependency findings (including unfixed findings), then publishes full-SHA
+tags and records digest references. Extension ZIP includes manifest version and full commit SHA.
+Both image records must name the tested commit before deployment. A failed check, scan, build or
+extension package prevents deployment. GHCR publication uses job-scoped packages:write; deployment
+uses packages:read and temporary Docker credentials removed when the deployment process exits.
+A process kill can leave the private temporary directory; remove stale ytlecture-ghcr directories
+only after verifying no active deployment owns them. GHCR packages must remain private.
+
+Repository variables: `PRODUCTION_ORIGIN`, `PRODUCTION_ALLOW_LAN_HTTP`, `DEPLOYMENT_ROOT`.
+Use the same origin in the server configuration and extension build. For this inspected homelab the
+planned settings are `http://192.168.0.100:8080`, `true`, `/opt/ytlecture2slide`. These are deployment
+settings, not application constants. Production environment permits only the production branch.
+Protect production against deletion, force pushes and failing required Quality checks; promote only
+verified main commits. Workflow concurrency and host flock prevent simultaneous deployments.
+
+### Dedicated runner provisioning
+
+Review `deploy/install-runner.sh` and `runner-guard.sh` from a verified commit. Supply official
+`actions/runner` release version and published linux-x64 SHA256 as environment settings. Run installer
+as root with `RUNNER_REPOSITORY` and `DEPLOYMENT_ROOT` set. The short-lived repository registration
+token is read silently from stdin; never paste it into an echoed shell command or save it in Git.
+Installer refuses existing identities/directories. It creates a dedicated service account, grants
+Docker group access, verifies/downloads official runner software and enables its systemd service.
+Service drop-in points to a root-owned hook outside the runner directory. Hook accepts only push /
+production / exact production.yml workflow / deploy job; all PR workloads fail before job steps.
+Keep the service/drop-in/hook root-owned, protect production and review all workflow changes.
+A public-repository self-hosted runner remains a privileged security boundary: trusted production
+code and Docker-group access can control the host. Do not grant general contributors write access.
+Use organization runner groups restricted to selected workflows when that hosting model is available.
+
+Check `systemctl is-enabled <runner-service>` and `systemctl is-active <runner-service>`, runner
+online status in GitHub, and guard tests. Runner needs outbound HTTPS only; no new inbound listener,
+SSH tunnel, webhook or router forwarding. Existing homelab containers/networks/volumes are unrelated.
+
+Create the private production.env once from the example, mode 600, owned by the runner. Generate a
+fresh administrator secret locally (`secrets.token_urlsafe(48)`), write it directly into the file and
+never echo it. Preserve an existing installation's secret and data. Set absolute APP_ENV_FILE,
+private LAN interface, trusted CIDR, exact trusted hosts (including backend/loopback health names),
+explicit HTTP opt-in or configured TLS. Pre-create a new dedicated external Docker volume; never
+adopt development data automatically. Current deployment paths:
+
+- `<DEPLOYMENT_ROOT>/production.env`: persistent private configuration.
+- `<DEPLOYMENT_ROOT>/releases/<commit>/`: Compose, proxy template, image pair and release manifest.
+- `<DEPLOYMENT_ROOT>/current`: atomically selected successful release.
+- `<DEPLOYMENT_ROOT>/backups/predeploy-<timestamp>/`: private verified DB/media/config bundle.
+- Docker volume selected by APPLICATION_DATA_VOLUME: persistent database and media, backend UID 10001.
+
+### Automated maintenance and rollback
+
+Deployment pulls the candidate pair before stopping services. The existing backend's local operator
+CLI sets `app_settings.deployment_maintenance=true`, persists across restarts, and leaves the saved
+queue preference untouched. New claims report queue_paused. Administrator mutations/pairing creation
+return 503; authenticated reads, login/logout and installation transfers remain available.
+The drain checks all job leases, download/upload stages, backend work/retries and completed-job
+cleanup. Paused/failed sources are preserved. Timeout defaults to 900 seconds and aborts the update;
+set `DEPLOY_DRAIN_TIMEOUT_SECONDS` in the runner service environment for longer lectures.
+
+After draining, frontend then backend stop gracefully; an offline drain check precedes the full
+backup. Backups are verified before image updates. Every health check, SQLite integrity/FK check,
+login, protected-read, CSRF/hostile-origin rejection, logout and retained artifact hash must pass
+before maintenance ends. Avoid administrator actions already in flight when maintenance begins;
+writer shutdown and final drain prevent them from making the backup inconsistent.
+
+Failures restore the previous pair only when Alembic revision **and actual SQLite schema** are
+unchanged. If schema changed or cannot be checked, services stay stopped. Keep live data intact,
+verify the recorded bundle, restore to NEW isolated storage using the earlier recovery procedure,
+then review any newer data before switching volumes. Never blindly restore over live storage.
+Initial-deployment failures preserve fresh data and stop containers; investigate before another
+attempt. A non-empty volume without current release is deliberately refused.
+
+For an interrupted deployment, inspect current/release manifests and this project's container state
+before rerunning. Gate persists until an operator explicitly ends it. To recover an aborted drain
+with healthy unchanged containers, use this release's Compose/private env and run:
+`docker compose ... exec -T backend python -m app.infrastructure.deployment_maintenance end`.
+Do not end maintenance after an unverified schema-changing update. Inspect only bounded application
+logs. Never print Compose config, environment files or Docker credential files. Keep enough disk for
+complete backups and isolated recovery; backups have no automatic retention deletion.
+
+### Extension installation and updates
+
+Download production-extension-<SHA> artifact from the successful Production run. Extract its versioned
+ZIP into a stable private local directory, then manually Load unpacked in chrome://extensions.
+For updates, replace files in the existing unpacked directory and manually Reload the same entry;
+preserve pairing/preferences and finish staged uploads before reload. Do not remove the existing
+extension or Clear Connection. Connect to the deployment origin and approve pairing in the dashboard
+when needed. Codex does not operate Chrome extension UI or perform live YouTube acceptance.
