@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -9,11 +9,6 @@ test("stream UI lifecycle through fixture upload, native processing, artifacts a
   page,
 }, testInfo) => {
   await page.goto("/settings");
-  await page
-    .getByLabel("Administrator Token")
-    .fill("phase82e-isolated-test-admin-token-32chars");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   await expect(
     page.getByText("Maximum backend processing jobs", { exact: true }),
   ).toBeVisible();
@@ -285,7 +280,11 @@ test("stream UI lifecycle through fixture upload, native processing, artifacts a
       headers: csrf,
     });
     await page.goto("/jobs");
-    await expect(page.getByText(/Sign in once/)).toBeVisible();
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(
+      page.getByRole("heading", { name: "Sign in", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Secret key", { exact: true })).toBeVisible();
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

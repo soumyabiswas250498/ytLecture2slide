@@ -1,15 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const csrf = { "X-CSRF-Protection": "1" };
 test("stream queue and historical screenshot/PDF compatibility", async ({
   page,
 }, testInfo) => {
   await page.goto("/settings");
-  await page
-    .getByLabel("Administrator Token")
-    .fill("phase82e-isolated-test-admin-token-32chars");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   await page.goto("/videos");
   await page
     .getByRole("searchbox", { name: "Search videos by title" })

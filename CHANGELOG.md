@@ -5,6 +5,8 @@
 - Review Phase 9.1–9.8 branch history, fallback preservation, security and automated checks.
 - Exclude local credential files, screenshots, additional video formats, backups and temporary/build output.
 - Record merge gates and verification in `docs/RELEASE_PREPARATION_REPORT.md`; no runtime changes or dependencies.
+- Fix confirmed CI setup failures by signing protected E2E pages in through the current login form;
+  retain session-expiry assertions against the dedicated login page.
 
 ## Prepared — Phase 9.8 (2026-12-01)
 

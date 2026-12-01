@@ -68,7 +68,15 @@ authorized deployment acceptance) remain future release gates, outside this merg
 
 ## Decisions, changes and pending work
 
+Initial PR Quality run `46572654901` passed backend/frontend/extension jobs but failed integration
+(16 browser tests failed, 1 passed). Logs identify obsolete pre-9.5A login labels and tests navigating
+protected pages without a session. Added a shared E2E page fixture that signs in through the actual
+Secret key form and asserts Logout; updated seven suites to use it. Session-expiry assertions now
+check the dedicated login redirect/form. No authentication code or test skips changed. Validation
+uses local non-browser frontend checks and the authorized GitHub-hosted E2E rerun.
+
 Files changed: `.gitignore`, `README.md`, `PLANS.md`, `CHANGELOG.md`; created this report.
+CI correction also creates `frontend/e2e/fixtures.ts` and updates seven `frontend/e2e/*.spec.ts` files.
 Architecture/API/runtime changes: none. Dependencies added: none. Existing fallback branch and POC
 preserved; no history rewritten. Required independent checks pass locally. GitHub CI must be verified
 on the final PR head; report conflicts or confirmed blocking failures before merge.

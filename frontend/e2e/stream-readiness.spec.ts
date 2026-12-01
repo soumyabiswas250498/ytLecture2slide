@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { randomUUID } from "node:crypto";
 
 const csrf = { "X-CSRF-Protection": "1" };
@@ -6,11 +6,6 @@ test("readiness deferral releases worker and exposes waiting controls and deadli
   page,
 }) => {
   await page.goto("/settings");
-  await page
-    .getByLabel("Administrator Token")
-    .fill("phase82e-isolated-test-admin-token-32chars");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   const created = await page.request.post("/api/v1/stream/jobs", {
     headers: csrf,
     data: {

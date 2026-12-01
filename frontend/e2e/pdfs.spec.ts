@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 test("previews a previously generated PDF in PDF Library", async ({ page }) => {
   const pdfGenerated = true;
   await page.route(/\/api\/v1\/pdfs(\?.*)?$/, (route) => {
