@@ -53,7 +53,7 @@ jobs:
             docker run --rm --entrypoint nginx "$IMAGE" -t
           fi
       - name: Scan OS and application dependencies before publication
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           scanners: vuln
@@ -149,6 +149,7 @@ jobs:
       - name: Deploy tested digest pair
         env:
           DEPLOYMENT_ROOT: ${{ vars.DEPLOYMENT_ROOT }}
+          PRODUCTION_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: |

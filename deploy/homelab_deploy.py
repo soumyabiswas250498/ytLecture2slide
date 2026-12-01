@@ -123,6 +123,8 @@ class Deployment:
         (self.target / "deploy").mkdir(exist_ok=True)
         for name in ("compose.production.yml", "deploy/nginx-lan.conf.template"):
             shutil.copyfile(self.source / name, self.target / name)
+        # Nginx runs as UID 101 and must read this non-secret bind-mounted template.
+        (self.target / "deploy/nginx-lan.conf.template").chmod(0o644)
         (self.target / "images.env").write_text(
             f"BACKEND_IMAGE={self.release['backend']}\nFRONTEND_IMAGE={self.release['frontend']}\n"
         )
