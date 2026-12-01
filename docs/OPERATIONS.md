@@ -1,9 +1,51 @@
 # Installation, daily operation and recovery
 
-Current checkpoint (2026-11-30): workers are stopped after manual bug-fix investigation.
-Fresh background startup and a retained tab with missing ownership proof remain unresolved.
-Read [the checkpoint report](MANUAL_TESTING_BUGFIX_REPORT.md) before starting workers; review
-retained tabs explicitly. The deployment and all original media/pairing are preserved.
+## Current production preparation
+
+For homelab AMD64 pull-only deployments, use [HOMELAB.md](HOMELAB.md). Source-build instructions
+below concern the local development stack. Phase 9.8 does not authorize server deployment.
+
+
+## HTTP 413 during stream upload
+
+`upload_http_413` means the video exceeded a request-size limit. The backend defaults to
+`STREAM_MAX_UPLOAD_BYTES=1073741824` (1 GiB), matching the extension's shared staging budget.
+A 615,212,053-byte lecture exceeded the former 512 MiB backend default. Set the desired limit
+in `.env` and apply it with `docker compose up -d --build backend`; a container restart alone
+does not reload Compose environment values. Explicit older `.env` values override the new default.
+The bundled Nginx streams this route without a body-size cap; check any additional reverse proxy
+if its response rejects a video within the configured backend limit. Storage quota and free-space
+checks still apply independently and return HTTP 507.
+
+After correcting the limit, retry the failed job from the dashboard. Keep Chrome and the extension
+running to retain any same-session staged video; reuse depends on the job retaining its media
+assignment. A terminal failure or extension reload can require another download. Uploads above
+1 GiB still exceed the extension's current staging budget even if the backend limit is increased.
+
+
+## Phase 9.7 cleanup deployment
+
+Use the existing Docker Compose volume and private environment. Before rebuilding, create a
+verified SQLite backup with `app.infrastructure.database_backup.backup_database`, record table
+counts/digests and SHA-256 hashes of media, and stop if verification fails. Rebuild backend/frontend,
+run `docker compose up -d --wait`, then compare integrity, historical counts/hashes and health.
+Never run `down -v`, reset the database, clear extension pairing or prune historical media.
+The production contexts remain `backend/` and `frontend/`; `stream-download-poc/` is preserved and
+excluded naturally. Rebuild extension with `cd extension && npm run build`; Vite clears obsolete
+build output. Reload the existing unpacked entry for manual acceptance, preserving local settings.
+
+Legacy history supports artifact reads, PDF regeneration and cancellation. Canvas resume and frame
+retry are retired. For incomplete historical content, cancel the old job and queue a new stream job;
+original records/media stay available. Earlier cleanup settings remain only for explicitly verified
+historical screenshot archiving. Keep `feature/chrome-extension-capture` as the Canvas fallback;
+do not switch or reset the current working tree during normal deployment. See
+[Phase 9.7 backup, preservation results and manual checks](PHASE9_7_REPORT.md).
+
+
+Historical checkpoint (2026-11-30): workers were stopped after manual bug-fix investigation.
+Historical worker-tab investigations are archived in the
+[checkpoint report](MANUAL_TESTING_BUGFIX_REPORT.md); current stream workers use offscreen
+acquisition and OPFS, with no Canvas worker tabs. Keep the existing installation and pairing.
 
 
 Use README.md for the supported Python/Node prerequisites, environment table, Docker build,
@@ -120,10 +162,10 @@ before restarting workers. Test the restore first in an isolated volume and port
   repeated wrong secrets remain rate-limited. Do not expose secrets in URLs or screenshots.
 - **No assigned work:** inspect backend capacity, exclusions, paused/intervention states and
   backoff deadlines. Starting four slots does not override a backend capacity of one.
-- **Worker lease expired:** the backend queues missing frames; obsolete generation uploads are
-  rejected. Resolve access/ownership warnings before resuming. Do not adopt unrelated tabs.
-- **Background/minimized timeout:** preserve evidence and use the manual acceptance checklist;
-  never relax decoded-frame validation to make a run appear complete.
+- **Worker lease expired:** backend recovery checks durable stream receipts before reassignment;
+  obsolete installation/generation uploads are rejected. Inspect retained source and job history.
+- **Background/minimized timeout:** preserve diagnostics and use the manual acceptance checklist.
+  Historical Canvas execution/worker-tab recovery is retired.
 - **Storage cleanup verification error:** preserve remaining sources and restore/verify the
   archive. Failed jobs remain protected. A dry run never changes source media.
 - **Regeneration/PDF deletion fails after cleanup:** ensure enough disk for restored JPEGs and
@@ -144,9 +186,9 @@ Actual phase checks and limitations: [Phase 8.2F report](PHASE8_2F_REPORT.md).
 Enter the backend origin, **Save URL**, then **Connect to Backend** and approve the existing
 secure request in Settings. Reopening the popup validates authentication; a saved token alone
 is insufficient. Invalid/revoked credentials return to the saved URL for fresh approval.
-**Clear Connection** stops workers, waits for in-flight work, verifies/closes owned tabs and
-clears local URL/auth/pairing state. Backend history/media and worker preference remain. An
-ownership error preserves evidence and configuration instead of guessing which tab to close.
+**Clear Connection** stops workers, waits for in-flight work, removes temporary OPFS staging and
+clears local URL/auth/pairing state. Backend history/media and worker preference remain. A
+staging cleanup error preserves credentials and reports failure for an explicit retry.
 
 The selected integer worker count (1–4) persists in Chrome local storage independently of pairing.
 Actual slots respect backend capacity; choosing four when capacity is one does not overwrite

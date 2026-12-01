@@ -1,5 +1,35 @@
 # Changelog
 
+## Prepared — Phase 9.8 (2026-12-01)
+
+- Target production Docker/Quality integration at linux/amd64; verify native media tools at build.
+- Add pull-only versioned GHCR Compose, private production environment template and Nginx LAN gate.
+- Add verified offline SQLite/media/configuration bundles and isolated restoration with regression tests.
+- Correct existing CI native FFmpeg prerequisite, production test authentication and Docker history seeding.
+- Document read-only homelab inventory, drain/backup/rollback procedure, AMD64-only future publishing
+  requirements, proposed v0.1.0 release and remaining validation blockers. No production deployment.
+
+
+## Fixed — stream upload HTTP 413 (2026-12-01)
+
+- Raise the configurable default video upload limit from 512 MiB to 1 GiB in backend settings,
+  Compose and the environment example, matching the extension staging budget.
+- Document explicit environment overrides and retry steps. Add allocation-free admission boundary
+  regressions while preserving integrity validation, quota checks and partial-file cleanup.
+
+
+## Changed — Phase 9.7 (2026-12-01)
+
+- Remove Canvas acquisition scripts, worker tabs/groups, seek/frame helpers, runtime contracts,
+  screenshot-upload/claim/instruction/failure/completion routes and their auth exceptions.
+- Remove Canvas queue creation/resume/frame-retry execution; reject new historical Canvas records.
+- Keep historical screenshots/PDFs, archive recovery, regeneration, cancellation and pairing/workers.
+  Confirmed historical recapture creates stream jobs with original timestamps.
+- Drop extension `scripting`, `tabs`, `tabGroups` permissions and the content build; retain stream
+  iframe/network grants, OPFS and QUIC behavior. Remove obsolete JPEG upload/batch/tolerance settings.
+- Adapt historical fixtures without retired APIs; update authorization inventory and operations.
+
+
 ### Changed — temporary OPFS video staging (2026-12-01)
 
 - Replace the full-video chunk array with sequential OPFS writes and direct closed-File uploads.

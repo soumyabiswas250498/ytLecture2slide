@@ -12,6 +12,7 @@ from uuid import uuid4
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
+from historical_capture import seed_capture
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
@@ -62,13 +63,7 @@ def test_unauthorized_management_requests_rejected(sec_client: TestClient) -> No
     client = sec_client
     worker_auth = _register_installation(client)
 
-    created = client.post(
-        f"{API}/jobs",
-        json={"videos": [{"youtube_video_id": "sec00000001", "title": "Sec", "duration": 60}]},
-        headers=ADMIN_AUTH,
-    )
-    assert created.status_code == 200
-    job_id = created.json()["created"][0]["id"]
+    job_id = seed_capture(client, jpeg=_make_jpeg()).id
 
     management_calls = [
         (
@@ -173,40 +168,7 @@ def test_non_blocking_pdf_generation_releases_worker_and_deduplicates(
     sec_client: TestClient,
 ) -> None:
     client = sec_client
-    client.post(
-        f"{API}/jobs",
-        json={
-            "videos": [
-                {"youtube_video_id": "pdfnb000001", "title": "PDF 1", "duration": 60},
-                {"youtube_video_id": "pdfnb000002", "title": "PDF 2", "duration": 60},
-            ]
-        },
-        headers=ADMIN_AUTH,
-    )
-    auth = _register_installation(client)
-    client.post(f"{API}/workers/register", json={"worker_id": "w1"}, headers=auth)
-
-    claim1 = client.post(f"{API}/workers/w1/claim", headers=auth).json()
-    job1_id = claim1["job"]["id"]
-    gen1 = claim1["assignment_generation"]
-    img = _make_jpeg()
-    assert (
-        client.put(
-            f"{API}/workers/w1/jobs/{job1_id}/screenshots",
-            params={
-                "timestamp": 0,
-                "actual_time": 0.0,
-                "width": 640,
-                "height": 360,
-                "seek_ms": 1,
-                "capture_ms": 1,
-                "assignment_generation": gen1,
-            },
-            headers={**auth, "Content-Type": "image/jpeg"},
-            content=img,
-        ).status_code
-        == 200
-    )
+    job1_id = seed_capture(client, duration=60, jpeg=_make_jpeg()).id
 
     started = threading.Event()
     release = threading.Event()
@@ -225,9 +187,8 @@ def test_non_blocking_pdf_generation_releases_worker_and_deduplicates(
     with patch.object(service.generator, "generate", side_effect=slow_generate):
         t0 = time.monotonic()
         comp = client.post(
-            f"{API}/workers/w1/jobs/{job1_id}/complete",
-            params={"assignment_generation": gen1},
-            headers=auth,
+            f"{API}/jobs/{job1_id}/pdf",
+            headers=ADMIN_AUTH,
         )
         elapsed = time.monotonic() - t0
         assert comp.status_code == 200
@@ -239,22 +200,6 @@ def test_non_blocking_pdf_generation_releases_worker_and_deduplicates(
         dup_pdf = client.post(f"{API}/jobs/{job1_id}/pdf", headers=ADMIN_AUTH)
         assert dup_pdf.status_code == 200
         assert dup_pdf.json()["status"] == "generating_pdf"
-
-        # Worker is already released and can claim & process job 2 while PDF 1 is generating
-        claim2 = client.post(f"{API}/workers/w1/claim", headers=auth).json()
-        assert claim2["assigned"] is True
-        job2_id = claim2["job"]["id"]
-        assert job2_id != job1_id
-        hb = client.post(
-            f"{API}/workers/w1/heartbeat",
-            json={
-                "job_id": job2_id,
-                "assignment_generation": claim2["assignment_generation"],
-                "status": "capturing",
-            },
-            headers=auth,
-        )
-        assert hb.status_code == 200
 
         release.set()
 
@@ -290,35 +235,7 @@ def test_interrupted_pdf_generation_recovers_on_restart(
     )
 
     with TestClient(create_app(settings)) as client:
-        created = client.post(
-            f"{API}/jobs",
-            json={
-                "videos": [{"youtube_video_id": "recpdf00001", "title": "Rec PDF", "duration": 60}]
-            },
-            headers=ADMIN_AUTH,
-        ).json()["created"]
-        job_id = created[0]["id"]
-        auth = _register_installation(client)
-        client.post(f"{API}/workers/register", json={"worker_id": "w1"}, headers=auth)
-        claim = client.post(f"{API}/workers/w1/claim", headers=auth).json()
-        gen = claim["assignment_generation"]
-        assert (
-            client.put(
-                f"{API}/workers/w1/jobs/{job_id}/screenshots",
-                params={
-                    "timestamp": 0,
-                    "actual_time": 0.0,
-                    "width": 640,
-                    "height": 360,
-                    "seek_ms": 1,
-                    "capture_ms": 1,
-                    "assignment_generation": gen,
-                },
-                headers={**auth, "Content-Type": "image/jpeg"},
-                content=_make_jpeg(),
-            ).status_code
-            == 200
-        )
+        job_id = seed_capture(client, duration=60, jpeg=_make_jpeg()).id
         # Simulate crash while status=generating_pdf with all frames committed
         service = client.app.state.capture_service  # type: ignore[attr-defined]
         with service.repository.transaction() as tx:
@@ -403,17 +320,13 @@ def test_dashboard_admin_session_and_pairing_lifecycle(sec_client: TestClient) -
         == "rejected"
     )
 
-    # Register worker and claim job on inst1, then revoke connection
+    # Register worker on inst1, then revoke connection
     auth1 = {"Authorization": f"Bearer {token1}"}
     assert (
         client.post(f"{API}/workers/register", json={"worker_id": "w1"}, headers=auth1).status_code
         == 200
     )
-    job_id = client.post(
-        f"{API}/jobs",
-        json={"videos": [{"youtube_video_id": "rev00000001", "title": "Revoke", "duration": 60}]},
-    ).json()["created"][0]["id"]
-    assert client.post(f"{API}/workers/w1/claim", headers=auth1).json()["assigned"] is True
+    job_id = seed_capture(client).id
 
     revoked = client.post(f"{API}/admin/extensions/{inst1}/revoke")
     assert revoked.status_code == 200

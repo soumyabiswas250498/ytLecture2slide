@@ -1,5 +1,24 @@
 # Development plan — ytLecture2slide
 
+## Stream upload HTTP 413 correction — 2026-12-01
+
+Aligned the backend default with the existing 1 GiB extension budget. All 33 upload tests pass,
+including allocation-free checks of the observed 615,212,053-byte size and admission boundaries;
+Ruff lint/format and targeted mypy pass. Backend rebuilt/recreated locally; effective limit verified
+as 1073741824 bytes, both containers healthy, proxied readiness HTTP 200. Actual lecture upload/PDF
+acceptance requires retrying the affected job. Existing PyMuPDF/SWIG deprecation warnings remain.
+No new development phase or dependencies.
+
+
+## Phase 9.7 — legacy Canvas removal (2026-12-01)
+
+Canvas execution removed; shared workers, pairing, protected historical artifacts and PDF
+regeneration retained. Historical recapture now queues stream work. No dependencies or migrations.
+Regression, build and deployment results: [Phase 9.7 report](docs/PHASE9_7_REPORT.md).
+User-operated Chrome acceptance remains pending. Stop here; Phase 9.8 requires explicit approval.
+Entries below record prior phases and their then-current scope.
+
+
 ## Temporary OPFS staging follow-up — 2026-12-01
 
 Implemented session-scoped OPFS video staging, sequential bounded writes, direct File upload,
@@ -378,3 +397,12 @@ observed Start/Stop worker controls, and backend-derived waiting reasons with ex
 Four-worker source/test investigation found capacity one in the deployment; no acquisition or memory
 change made. Pending user extension reload and manual acceptance, including the four-download test
 in `docs/PHASE9_5_CORRECTIONS_REPORT.md`. Do not begin Phase 9.6 without explicit approval.
+
+## Phase 9.8 — final verification and homelab preparation
+
+Current authorized scope supersedes earlier phase gates. Production is AMD64 only.
+Audit/regression, read-only ShellHub inspection, pull-only GHCR Compose, LAN restrictions and
+verified offline backup/isolated restore are prepared; see [actual status](docs/PHASE9_8_REPORT.md).
+Release candidate: v0.1.0, subject to documented blockers and manual acceptance.
+Phase 9.9 (GHCR publishing workflow, self-hosted runner and deployment automation) remains unimplemented
+and requires explicit approval. No server deployment, commit, push or merge is authorized in 9.8.

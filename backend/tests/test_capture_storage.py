@@ -6,14 +6,13 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from historical_capture import seed_capture
 from pydantic import SecretStr
 from test_capture_orchestration import (
     ADMIN_AUTH,
     ADMIN_TOKEN,
     API,
     _make_jpeg,
-    _register_installation,
-    _register_worker,
     _wait_for_pdf,
 )
 
@@ -30,51 +29,10 @@ def storage_client(migrated_client: TestClient) -> TestClient:
 
 
 def completed_capture(client: TestClient) -> tuple[str, bytes]:
-    response = client.post(
-        f"{API}/jobs",
-        headers=ADMIN_AUTH,
-        json={
-            "videos": [
-                {
-                    "youtube_video_id": "storage0001",
-                    "title": "Storage fixture",
-                    "duration": 125,
-                }
-            ]
-        },
-    )
-    assert response.status_code == 200, response.text
-    job_id = response.json()["created"][0]["id"]
-    auth = _register_installation(client)
-    _register_worker(client, auth, "storage")
-    claim = client.post(f"{API}/workers/storage/claim", headers=auth).json()
     jpeg = _make_jpeg(854, 480)
-    generation = claim["assignment_generation"]
-    for timestamp in claim["job"]["timestamps"]:
-        response = client.put(
-            f"{API}/workers/storage/jobs/{job_id}/screenshots",
-            headers={
-                **auth,
-                "Content-Type": "image/jpeg",
-            },
-            params={
-                "timestamp": timestamp,
-                "actual_time": timestamp,
-                "width": 854,
-                "height": 480,
-                "seek_ms": 1,
-                "capture_ms": 1,
-                "assignment_generation": generation,
-            },
-            content=jpeg,
-        )
-        assert response.status_code == 200, response.text
-    response = client.post(
-        f"{API}/workers/storage/jobs/{job_id}/complete",
-        headers=auth,
-        params={"assignment_generation": generation},
-    )
-    assert response.status_code == 200, response.text
+    job_id = seed_capture(client, jpeg=jpeg).id
+    service = client.app.state.capture_service  # type: ignore[attr-defined]
+    service.generate_pdf(None, job_id, wait=True)
     assert _wait_for_pdf(client, job_id)["status"] == "completed"
     return job_id, jpeg
 

@@ -16,6 +16,7 @@ jobs:
         with:
           version: "0.11.1"
           python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -59,10 +60,10 @@ jobs:
       - run: npm test
       - run: npm run build
   integration:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    env:
+      CAPTURE_ADMIN_TOKEN: phase82e-isolated-test-admin-token-32chars
+      CAPTURE_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -81,9 +82,13 @@ jobs:
       - run: docker compose config --quiet
       - run: docker compose up --build --wait
       - run: curl --fail http://127.0.0.1:8080/api/v1/ready
+      - name: Seed isolated Docker acceptance fixtures
+        run: |
+          docker compose cp backend/scripts/seed_dashboard_verification.py backend:/tmp/seed_dashboard_verification.py
+          docker compose exec -T -e APP_ENV=test -e PYTHONPATH=/app backend python /tmp/seed_dashboard_verification.py --allow-test-data
       - name: Verify retained non-root runtime
         run: |
-          docker compose exec -T backend python -c "import os, shutil, pymupdf; assert os.getuid() != 0; assert shutil.which('ffmpeg') is not None; assert shutil.which('ffprobe') is not None; assert shutil.which('deno') is None"
+          docker compose exec -T backend python -c "import os, shutil, pymupdf; assert os.getuid() != 0; assert __import__('platform').machine() == 'x86_64'; assert shutil.which('ffmpeg') is not None; assert shutil.which('ffprobe') is not None; assert shutil.which('deno') is None"
       - run: npm run test:e2e
         working-directory: frontend
         env:

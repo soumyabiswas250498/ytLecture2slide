@@ -44,10 +44,7 @@ export default defineConfig({
               version: "0.3.0",
               minimum_chrome_version: "120",
               permissions: [
-                "scripting",
                 "storage",
-                "tabs",
-                "tabGroups",
                 "offscreen",
                 "webRequest",
                 "declarativeNetRequest",

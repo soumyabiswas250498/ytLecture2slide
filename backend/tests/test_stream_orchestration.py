@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from historical_capture import seed_capture
 from httpx2 import Response
 from pydantic import SecretStr, ValidationError
 from test_capture_orchestration import (
@@ -365,21 +366,7 @@ def test_auth_revocation_and_historical_isolation(stream_client: TestClient) -> 
     job = claim(client, auth)
     other = worker(client, "other")
     assert report(client, other, job).status_code == 409
-    legacy = client.post(
-        "/api/v1/capture/jobs",
-        headers=ADMIN_AUTH,
-        json={
-            "videos": [
-                {
-                    "youtube_video_id": "canvas00001",
-                    "title": "Historical Canvas",
-                    "duration": 60,
-                }
-            ]
-        },
-    )
-    assert legacy.status_code == 200, legacy.text
-    legacy_job = legacy.json()["created"][0]
+    legacy_job = seed_capture(client, duration=60).model_dump(mode="json")
     assert [j["id"] for j in client.get("/api/v1/capture/jobs", headers=ADMIN_AUTH).json()] == [
         legacy_job["id"]
     ]

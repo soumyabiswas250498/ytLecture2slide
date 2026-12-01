@@ -1,12 +1,11 @@
-"""Authenticated Chrome capture orchestration API."""
+"""Shared extension pairing/workers and protected historical artifacts."""
 
 import secrets
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse
-from starlette.concurrency import run_in_threadpool
 
 from app.core.security import (
     ADMIN_SESSION_COOKIE,
@@ -23,11 +22,7 @@ from app.domain.capture import (
     AdminSessionLoginRequest,
     AdminSessionStatusResponse,
     CaptureError,
-    CaptureFrame,
-    CaptureInstructionsResponse,
     CaptureJob,
-    CreateCaptureJobsRequest,
-    CreateCaptureJobsResponse,
     CreatePairingRequest,
     CreatePairingResponse,
     ExtensionInstallationView,
@@ -36,10 +31,6 @@ from app.domain.capture import (
     PairingRequestView,
     PollPairingRequest,
     PollPairingResponse,
-    ReportFailureRequest,
-    RetryFramesRequest,
-    WorkerClaimRequest,
-    WorkerClaimResponse,
     WorkerHeartbeatRequest,
     WorkerRegistrationRequest,
     WorkerRegistrationResponse,
@@ -67,17 +58,6 @@ def owner(capture: Service, credential: Credential) -> str:
 
 
 Owner = Annotated[str, Depends(owner)]
-
-
-async def _read_jpeg_body(request: Request, max_bytes: int) -> bytes:
-    if request.headers.get("content-type", "").split(";")[0] != "image/jpeg":
-        raise CaptureError("Content-Type must be image/jpeg", 415)
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > max_bytes:
-            raise CaptureError("Screenshot exceeds configured upload limit", 413)
-        data.extend(chunk)
-    return bytes(data)
 
 
 @router.get("/health")
@@ -213,13 +193,6 @@ def revoke_extension(
 # --- Authenticated Management Endpoints (Admin Token Required) ---
 
 
-@router.post("/jobs", response_model=CreateCaptureJobsResponse)
-def create_jobs(
-    payload: CreateCaptureJobsRequest, capture: Service, _admin: Admin
-) -> CreateCaptureJobsResponse:
-    return capture.create_jobs(payload)
-
-
 @router.get("/jobs", response_model=list[CaptureJob])
 def list_jobs(capture: Service, _admin: Admin, status: str | None = None) -> list[CaptureJob]:
     return capture.jobs(None, status=status)
@@ -230,30 +203,6 @@ def get_job(job_id: UUID, capture: Service, _admin: Admin) -> CaptureJob:
     return capture.get(None, str(job_id))
 
 
-@router.post("/jobs/{job_id}/pause", response_model=CaptureJob)
-def pause_job(
-    job_id: UUID,
-    capture: Service,
-    _admin: Admin,
-    payload: JobControlRequest | None = None,
-) -> CaptureJob:
-    return capture.pause_job(str(job_id), message=payload.message if payload else None)
-
-
-@router.post("/jobs/{job_id}/resume", response_model=CaptureJob)
-def resume_job(
-    job_id: UUID,
-    capture: Service,
-    _admin: Admin,
-    payload: JobControlRequest | None = None,
-) -> CaptureJob:
-    return capture.resume_job(
-        str(job_id),
-        access_confirmed=payload.access_confirmed if payload else False,
-        message=payload.message if payload else None,
-    )
-
-
 @router.post("/jobs/{job_id}/cancel", response_model=CaptureJob)
 def cancel_job(
     job_id: UUID,
@@ -262,16 +211,6 @@ def cancel_job(
     payload: JobControlRequest | None = None,
 ) -> CaptureJob:
     return capture.cancel_job(str(job_id), message=payload.message if payload else None)
-
-
-@router.post("/jobs/{job_id}/retry-frames", response_model=CaptureJob)
-def retry_frames(
-    job_id: UUID,
-    capture: Service,
-    _admin: Admin,
-    payload: RetryFramesRequest | None = None,
-) -> CaptureJob:
-    return capture.retry_frames(str(job_id), timestamps=payload.timestamps if payload else None)
 
 
 @router.post("/jobs/{job_id}/pdf", response_model=CaptureJob)
@@ -317,20 +256,6 @@ def list_workers(capture: Service, identity: Owner) -> list[WorkerState]:
     return capture.list_workers(identity)
 
 
-@router.post("/workers/{worker_id}/claim", response_model=WorkerClaimResponse)
-def claim_job(
-    worker_id: str,
-    capture: Service,
-    identity: Owner,
-    payload: WorkerClaimRequest | None = None,
-) -> WorkerClaimResponse:
-    return capture.claim_job(
-        identity,
-        worker_id,
-        reported_duration=payload.reported_duration if payload else None,
-    )
-
-
 @router.post("/workers/{worker_id}/heartbeat", response_model=WorkerState)
 def worker_heartbeat(
     worker_id: str,
@@ -339,62 +264,3 @@ def worker_heartbeat(
     identity: Owner,
 ) -> WorkerState:
     return capture.heartbeat(identity, worker_id, payload)
-
-
-@router.get(
-    "/workers/{worker_id}/jobs/{job_id}/instructions",
-    response_model=CaptureInstructionsResponse,
-)
-def worker_instructions(
-    worker_id: str,
-    job_id: UUID,
-    capture: Service,
-    identity: Owner,
-    assignment_generation: Annotated[int, Query(ge=1)],
-) -> CaptureInstructionsResponse:
-    return capture.get_instructions(identity, worker_id, str(job_id), assignment_generation)
-
-
-@router.put("/workers/{worker_id}/jobs/{job_id}/screenshots", response_model=CaptureFrame)
-async def worker_upload_screenshot(
-    worker_id: str,
-    job_id: UUID,
-    request: Request,
-    capture: Service,
-    identity: Owner,
-    metadata: Annotated[CaptureFrame, Query()],
-    assignment_generation: Annotated[int, Query(ge=1)],
-) -> CaptureFrame:
-    metadata.worker_id = worker_id
-    metadata.assignment_generation = assignment_generation
-    data = await _read_jpeg_body(request, capture.settings.capture_max_upload_bytes)
-    return await run_in_threadpool(capture.upload, identity, str(job_id), metadata, data)
-
-
-@router.post("/workers/{worker_id}/jobs/{job_id}/failures", response_model=CaptureJob)
-def worker_report_failure(
-    worker_id: str,
-    job_id: UUID,
-    payload: ReportFailureRequest,
-    capture: Service,
-    identity: Owner,
-) -> CaptureJob:
-    payload.worker_id = worker_id
-    return capture.report_failure(identity, str(job_id), payload)
-
-
-@router.post("/workers/{worker_id}/jobs/{job_id}/complete", response_model=CaptureJob)
-def worker_complete_job(
-    worker_id: str,
-    job_id: UUID,
-    capture: Service,
-    identity: Owner,
-    assignment_generation: Annotated[int, Query(ge=1)],
-) -> CaptureJob:
-    return capture.complete(
-        identity,
-        str(job_id),
-        worker_id=worker_id,
-        assignment_generation=assignment_generation,
-        auto_generate_pdf=True,
-    )

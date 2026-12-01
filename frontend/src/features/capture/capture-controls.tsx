@@ -5,8 +5,6 @@ import {
   Images,
   RefreshCw,
   Square,
-  Pause,
-  Play,
   RotateCcw,
   FileText,
   Download,
@@ -17,12 +15,12 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import {
   controlCapture,
-  recaptureLecture,
   captureUrl,
   isLiveJob,
   type CaptureJob,
   type JobAction,
 } from "@/services/capture";
+import { recaptureLecture } from "@/services/stream";
 import { ScreenshotViewer } from "./screenshot-viewer";
 
 export function CaptureProgress({ job }: { job?: CaptureJob }) {
@@ -82,27 +80,21 @@ export function CaptureActions({
   const [cancel, setCancel] = useState(false);
   const [recapture, setRecapture] = useState(false);
   const mutation = useMutation({
-    mutationFn: ({
-      action,
-      timestamps,
-    }: {
-      action: JobAction | "recapture";
-      timestamps?: number[];
-    }) =>
-      action === "recapture"
-        ? recaptureLecture(job)
-        : controlCapture(job.id, action, timestamps),
+    mutationFn: async (action: JobAction | "recapture") => {
+      if (action === "recapture") await recaptureLecture(job);
+      else await controlCapture(job.id, action);
+    },
     onError: () => {
       void client.invalidateQueries({ queryKey: ["capture", "admin-session"] });
     },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["capture"] });
       void client.invalidateQueries({ queryKey: ["pdf-library"] });
-      setCancel(false);
       setRecapture(false);
+      setCancel(false);
     },
   });
-  const run = (action: JobAction) => mutation.mutate({ action });
+  const run = (action: JobAction) => mutation.mutate(action);
   return (
     <>
       <div className="inline-flex flex-nowrap gap-1">
@@ -116,41 +108,6 @@ export function CaptureActions({
             <RefreshCw size={14} />
           </ActionButton>
         )}
-        {isLiveJob(job) && job.status !== "generating_pdf" && (
-          <ActionButton
-            size="icon"
-            tooltip="Pause capture"
-            disabled={disabled || mutation.isPending}
-            onClick={() => run("pause")}
-          >
-            <Pause size={14} />
-          </ActionButton>
-        )}
-        {["paused", "awaiting_user_action"].includes(job.status) && (
-          <ActionButton
-            size="icon"
-            tooltip={
-              job.status === "awaiting_user_action"
-                ? "Issue resolved — resume capture"
-                : "Resume capture"
-            }
-            disabled={disabled || mutation.isPending}
-            onClick={() => run("resume")}
-          >
-            <Play size={14} />
-          </ActionButton>
-        )}
-        {["failed", "retrying", "paused"].includes(job.status) &&
-          job.missing_timestamps.length > 0 && (
-            <ActionButton
-              size="icon"
-              tooltip="Retry missing screenshots"
-              disabled={disabled || mutation.isPending}
-              onClick={() => run("retry-frames")}
-            >
-              <RotateCcw size={14} />
-            </ActionButton>
-          )}
         {["failed", "completed"].includes(job.status) &&
           job.missing_timestamps.length === 0 && (
             <ActionButton
@@ -205,20 +162,12 @@ export function CaptureActions({
           {mutation.error.message}
         </p>
       )}
-      {job.status === "awaiting_user_action" && (
-        <p className="max-w-64 text-xs text-amber-800">
-          {job.message ??
-            "Resolve playback or authentication in Chrome, then resume."}
-        </p>
-      )}
       {viewer && (
         <ScreenshotViewer
           job={job}
-          canRetry={!disabled}
+          canRetry={false}
           onClose={() => setViewer(false)}
-          onRetry={(timestamp) =>
-            mutation.mutate({ action: "retry-frames", timestamps: [timestamp] })
-          }
+          onRetry={() => {}}
         />
       )}
       <Modal
@@ -238,16 +187,16 @@ export function CaptureActions({
       <ConfirmDialog
         open={recapture}
         title="Recapture lecture"
-        description="Queue a separate capture with the same timestamps? Original screenshots and PDF remain available."
+        description="Queue a separate stream job with the same timestamps? Original screenshots and PDF remain available."
         confirmLabel="Queue new capture"
         isPending={mutation.isPending}
-        onConfirm={() => mutation.mutate({ action: "recapture" })}
+        onConfirm={() => mutation.mutate("recapture")}
         onClose={() => setRecapture(false)}
       />
       <ConfirmDialog
         open={cancel}
         title="Cancel capture"
-        description="Stop this capture? Saved screenshots remain available."
+        description="Stop this job? Saved screenshots remain available."
         confirmLabel="Cancel capture"
         isPending={mutation.isPending}
         onConfirm={() => run("cancel")}

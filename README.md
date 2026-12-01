@@ -76,10 +76,12 @@ fallback. Pairing/preferences and committed backend media remain intact.
 See [OPFS implementation results](docs/OPFS_STAGING_REPORT.md) and the
 [user-operated memory acceptance procedure](docs/OPFS_MEMORY_ACCEPTANCE.md).
 
-Legacy Canvas code and job records remain available through **Processing Jobs → Legacy history**.
-The PDF Library includes historical, Canvas and stream artifacts. Physical Canvas removal belongs
-to Phase 9.7. Phase 9.6 adds durable receipt reconciliation, processing checkpoint reuse,
-bounded diagnostics and restart-safe cleanup. See [recovery results and manual checks](docs/PHASE9_6_REPORT.md).
+Phase 9.7 removes Canvas acquisition and worker tabs. **Processing Jobs → Legacy history**
+retains existing records, screenshot/PDF access and PDF regeneration. Confirmed recapture creates
+an independent stream job with the saved timestamps. Historical jobs cannot resume Canvas capture;
+cancel an unfinished historical job before queueing its replacement. No database/media reset or
+migration is needed. See [cleanup, validation and manual acceptance](docs/PHASE9_7_REPORT.md).
+The standalone `stream-download-poc/` remains a reference outside production build contexts.
 
 ## Setup
 
@@ -168,10 +170,10 @@ browser assets. Private credentials and configuration are never rewritten by dep
 | `CAPTURE_INTERVAL_SECONDS` | Default screenshot interval `60`; GUI range 1–3600 seconds |
 | `STREAM_PROCESSING_TIMEOUT_SECONDS` | Per-stage native processing timeout `21600` seconds |
 | `STREAM_FFMPEG_PATH`, `STREAM_FFPROBE_PATH` | Local executable overrides; `ffmpeg`, `ffprobe` |
-| `STREAM_MAX_UPLOAD_BYTES` | Individual video limit `536870912` bytes |
+| `STREAM_MAX_UPLOAD_BYTES` | Individual video limit `1073741824` bytes (1 GiB) |
 | `STREAM_STORAGE_MAX_BYTES`, `STREAM_MIN_FREE_DISK_MB` | `10737418240` bytes, `500` MiB free-space floor |
 | `STREAM_UPLOAD_IDLE_SECONDS`, `STREAM_PROGRESS_PERSIST_SECONDS` | `30`, `2` seconds |
-| `CAPTURE_MAX_UPLOAD_BYTES`, `CAPTURE_MAX_PIXELS` | Legacy JPEG upload limit `8388608`, `3686400` pixels |
+| `CAPTURE_MAX_PIXELS` | Native extracted JPEG validation limit: `3686400` pixels |
 | `PDF_DIR`, `PDF_MIN_FREE_DISK_MB` | `<storage>/pdfs`, `500` MiB |
 | `PDF_ZIP_MAX_FILES`, `PDF_ZIP_MAX_TOTAL_BYTES` | `100`, `2147483648` bytes |
 | `PDF_GENERATION` | Typed standalone/historical PDF configuration; stream archives embed original JPEGs |
@@ -193,7 +195,8 @@ publication; receipt manifests remain auditable afterward.
 
 ## API contracts
 
-Routes are under `/api/v1`; `/docs` describes validated request/response schemas. Errors use
+Routes are under `/api/v1`; public schema/docs routes are disabled. See
+[endpoint authorization](docs/ENDPOINT_AUTHORIZATION.md) and the contracts below. Errors use
 `{"error":{"code":"...","message":"..."}}`. Existing routes remain compatible.
 
 - Channels CRUD/import/export, videos/search/summary, discovery and exclusion settings remain.
@@ -350,3 +353,13 @@ Deploy the backend and frontend before reloading the rebuilt browser extension, 
 previously failed videos. Actual availability depends on YouTube finishing the recording; this
 feature does not record active broadcasts or bypass access restrictions. Missing metadata alone
 cannot establish that a video is live. No success is reported until existing integrity checks pass.
+
+## Homelab production preparation — Phase 9.8
+
+Production targets **linux/amd64 only**, including builds from Apple Silicon.
+Use the pull-only [production Compose](compose.production.yml),
+[private environment template](deploy/production.env.example), and
+[homelab installation/backup/rollback guide](docs/HOMELAB.md).
+GitHub Actions GHCR publication and self-hosted deployment remain Phase 9.9 work.
+No homelab deployment has been performed. Actual validation and release blockers:
+[Phase 9.8 report](docs/PHASE9_8_REPORT.md).

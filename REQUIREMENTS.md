@@ -1,5 +1,30 @@
 # Requirements — ytLecture2slide
 
+## Phase 9.8 — current approved scope
+
+This section supersedes historical phase restrictions below. Audit/fix confirmed defects, run
+offline regression, inspect ShellHub read-only, prepare production deployment and verified backup/restore.
+Production architecture is linux/amd64 (x86-64); Apple Silicon development does not authorize ARM64
+production images or multi-architecture publication. Future GitHub Actions must publish both AMD64
+images to GHCR with immutable version/commit references. No homelab changes/deployment, live YouTube,
+Chrome automation beyond ShellHub, commit/push/merge, runner installation or final CI/CD implementation.
+Preserve acquisition/network behavior, authentication, local data and the standalone POC/fallback branch.
+See [operations](docs/HOMELAB.md) and [actual results](docs/PHASE9_8_REPORT.md).
+
+
+## Phase 9.7 — current cleanup requirements
+
+The approved Phase 9.7 request supersedes earlier instructions to retain Canvas execution.
+Only stream acquisition can create new processing jobs. Remove Canvas worker tabs, seek/playback,
+frame callbacks, screenshot transfer and execution routes while preserving pairing, authentication,
+worker authority, OPFS staging (shared 1 GiB), complete uploads, FFmpeg/PDF processing and diagnostics.
+Historical IDs, rows, migrations, screenshots, archives and PDFs must remain accessible; regeneration
+uses existing screenshots and recapture creates a separate stream job. Preserve compact layouts.
+No acquisition/network redesign, browser automation, live YouTube testing, destructive migration,
+commit/push/merge or Phase 9.8 work. Keep the standalone POC out of production builds. Back up and
+verify database/media preservation before and after deployment. See [report](docs/PHASE9_7_REPORT.md).
+
+
 Current approved scope: **Phase 9.5 — dashboard and extension stream UI integration**, following
 native validation/extraction/PDF generation in Phase 9.4. This section supersedes conflicting
 historical phase restrictions below. No new acquisition strategy, Canvas removal, Phase 9.6,

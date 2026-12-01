@@ -1,0 +1,62 @@
+name: ytlecture2slide-production
+
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-10m}"
+    max-file: "${DOCKER_LOG_MAX_FILES:-3}"
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?Set a versioned GHCR backend image}
+    platform: linux/amd64
+    env_file:
+      - ${APP_ENV_FILE:?Set the absolute private production.env path}
+    environment:
+      APP_ENV: production
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: 8000
+      FORWARDED_ALLOW_IPS: "*"
+      STORAGE_DIR: /data
+      DATABASE_PATH: /data/database/app.db
+      PDF_DIR: /data/pdfs
+      CORS_ORIGINS: '[]'
+      CAPTURE_ADMIN_TOKEN: ${CAPTURE_ADMIN_TOKEN:?Set the existing private administrator secret}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set exact server IPs or hostnames}
+    volumes:
+      - application-data:/data
+    networks: [application]
+    init: true
+    stop_grace_period: 2m
+    restart: unless-stopped
+    logging: *bounded-logging
+    security_opt: [no-new-privileges:true]
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set a versioned GHCR frontend image}
+    platform: linux/amd64
+    environment:
+      TRUSTED_LAN_CIDR: ${TRUSTED_LAN_CIDR:?Set the trusted private IPv4 LAN CIDR}
+      NGINX_ENVSUBST_FILTER: ^(TRUSTED_LAN_CIDR)$
+    volumes:
+      - ./deploy/nginx-lan.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${FRONTEND_BIND_ADDRESS:?Set the private IPv4 LAN interface}:${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [application]
+    init: true
+    restart: unless-stopped
+    logging: *bounded-logging
+    security_opt: [no-new-privileges:true]
+
+networks:
+  # Dedicated bridge; no backend host port. Outbound metadata access remains available.
+  application:
+
+volumes:
+  application-data:
+    # Deliberately pre-created/adopted: a typo must not select fresh empty production storage.
+    external: true
+    name: ${APPLICATION_DATA_VOLUME:?Set the persistent production volume name}

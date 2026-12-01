@@ -22,7 +22,6 @@ router = APIRouter(prefix="/api/v1/capture", tags=["Capture dashboard"])
 
 @router.get("/dashboard", response_model=CaptureDashboardStats)
 def dashboard(capture: Service, _admin: Admin) -> CaptureDashboardStats:
-    capture.reconcile_worker_leases()
     return CaptureDashboardRepository(capture.repository.sessions).stats(
         capacity=capture.settings.capture_concurrent_limit,
         timeout=capture.settings.capture_lease_timeout_seconds,
@@ -46,7 +45,6 @@ def dashboard_jobs(
     page_size: int = Query(default=20, ge=1, le=100),
     oldest_first: bool = False,
 ) -> CaptureJobPage:
-    capture.reconcile_worker_leases()
     return CaptureDashboardRepository(capture.repository.sessions).jobs(
         search=search,
         status=status,

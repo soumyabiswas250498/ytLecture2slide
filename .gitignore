@@ -17,3 +17,14 @@ storage/
 *.db-*
 .DS_Store
 *.tsbuildinfo
+
+# Production secrets, recovery bundles and generated media
+production.env
+backups/
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.mp4
+*.webm
+*.pdf

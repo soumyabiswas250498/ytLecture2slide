@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
+from historical_capture import seed_capture
 from pydantic import SecretStr
 from test_capture_orchestration import (
     ADMIN_AUTH,
@@ -35,46 +36,32 @@ def dashboard_client(migrated_client: TestClient) -> Iterator[TestClient]:
 
 
 def queue(client: TestClient, video_id: int, *, regenerate: bool = False) -> str:
-    response = client.post(
-        f"{API}/jobs",
-        headers=ADMIN_AUTH,
-        json={"videos": [{"video_db_id": video_id}], "regenerate": regenerate},
-    )
-    assert response.status_code == 200, response.text
-    return str(response.json()["created"][0]["id"])
+    video = client.app.state.capture_service.videos.get_by_id(video_id)  # type: ignore[attr-defined]
+    assert video is not None
+    return seed_capture(
+        client,
+        video_id=video.youtube_video_id,
+        title=video.title,
+        duration=video.duration_seconds,
+        video_db_id=video_id,
+    ).id
 
 
 def complete_pdf(client: TestClient, video_id: int, *, regenerate: bool = False) -> str:
-    job_id = queue(client, video_id, regenerate=regenerate)
-    auth = _register_installation(client)
-    _register_worker(client, auth, "worker-1")
-    claim = client.post(f"{API}/workers/worker-1/claim", headers=auth, json={}).json()
-    assert claim["job"]["id"] == job_id
-    generation = claim["assignment_generation"]
-    for timestamp in claim["job"]["timestamps"]:
-        response = client.put(
-            f"{API}/workers/worker-1/jobs/{job_id}/screenshots",
-            headers={**auth, "Content-Type": "image/jpeg"},
-            content=_make_jpeg(),
-            params={
-                "timestamp": timestamp,
-                "actual_time": timestamp,
-                "width": 1280,
-                "height": 720,
-                "seek_ms": 1,
-                "capture_ms": 1,
-                "assignment_generation": generation,
-            },
-        )
-        assert response.status_code == 200, response.text
-    response = client.post(
-        f"{API}/workers/worker-1/jobs/{job_id}/complete",
-        headers=auth,
-        params={"assignment_generation": generation},
+    video = client.app.state.capture_service.videos.get_by_id(video_id)  # type: ignore[attr-defined]
+    assert video is not None
+    job = seed_capture(
+        client,
+        video_id=video.youtube_video_id,
+        title=video.title,
+        duration=video.duration_seconds,
+        video_db_id=video_id,
+        jpeg=_make_jpeg(),
     )
-    assert response.status_code == 200, response.text
-    assert _wait_for_pdf(client, job_id)["status"] == "completed"
-    return job_id
+    service = client.app.state.capture_service  # type: ignore[attr-defined]
+    service.generate_pdf(None, job.id, wait=True)
+    assert _wait_for_pdf(client, job.id)["status"] == "completed"
+    return job.id
 
 
 def test_dashboard_statistics_duplicates_and_exclusions(dashboard_client: TestClient) -> None:
@@ -83,7 +70,9 @@ def test_dashboard_statistics_duplicates_and_exclusions(dashboard_client: TestCl
     _seed_video(client, "dash0000002", "Geometry", duration=120)
     queue(client, video_id)
     second = client.post(
-        f"{API}/jobs", headers=ADMIN_AUTH, json={"videos": [{"video_db_id": video_id}]}
+        "/api/v1/stream/dashboard/queue",
+        headers=ADMIN_AUTH,
+        json={"videos": [{"video_db_id": video_id}]},
     ).json()
     assert second["skipped"][0]["reason"] == "duplicate_unfinished_job"
     stats = client.get(f"{API}/dashboard", headers=ADMIN_AUTH).json()
@@ -302,10 +291,12 @@ def test_cancel_pdf_regeneration_preserves_previous_pdf(dashboard_client: TestCl
     assert path.read_bytes() == previous_bytes
     assert not list(path.parent.glob("*.pending.pdf"))
     duplicate = client.post(
-        f"{API}/jobs", headers=ADMIN_AUTH, json={"videos": [{"video_db_id": video_id}]}
+        "/api/v1/stream/dashboard/queue",
+        headers=ADMIN_AUTH,
+        json={"videos": [{"video_db_id": video_id}]},
     ).json()
     assert duplicate["created"] == []
-    assert duplicate["skipped"][0]["reason"] == "valid_completed_pdf_exists"
+    assert duplicate["skipped"][0]["reason"] == "completed_pdf_exists"
 
 
 def test_failed_pdf_publication_preserves_previous_pdf(

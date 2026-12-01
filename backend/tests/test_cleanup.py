@@ -55,7 +55,7 @@ def test_retired_routes_cannot_execute(migrated_client: TestClient) -> None:
         )
     assert set(paths["/api/v1/pipeline/runs"]) == {"get"}
     assert "post" not in paths["/api/v1/videos/{video_id}/pdf"]
-    assert "/api/v1/capture/workers/{worker_id}/jobs/{job_id}/screenshots" in paths
+    assert "/api/v1/capture/workers/{worker_id}/jobs/{job_id}/screenshots" not in paths
     assert "/api/v1/capture-poc/jobs/{job_id}/screenshots" not in paths
 
 

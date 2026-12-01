@@ -1,4 +1,4 @@
-# Endpoint authorization inventory — Phase 9.5A
+# Endpoint authorization inventory — Phase 9.7
 
 Generated from registered FastAPI contracts. The ASGI boundary denies access by default, including future and unknown paths. No static media mount exists. Swagger, ReDoc and the public schema are disabled.
 
@@ -25,28 +25,19 @@ Public session GET exposes only a boolean for the login guard; POST verifies the
 | GET | `/api/v1/capture/dashboard/jobs` | administrator |
 | GET | `/api/v1/capture/health` | installation |
 | GET | `/api/v1/capture/jobs` | administrator |
-| POST | `/api/v1/capture/jobs` | administrator |
 | GET | `/api/v1/capture/jobs/{job_id}` | administrator |
 | POST | `/api/v1/capture/jobs/{job_id}/cancel` | administrator |
 | GET | `/api/v1/capture/jobs/{job_id}/metrics` | administrator |
-| POST | `/api/v1/capture/jobs/{job_id}/pause` | administrator |
 | DELETE | `/api/v1/capture/jobs/{job_id}/pdf` | administrator |
 | GET | `/api/v1/capture/jobs/{job_id}/pdf` | administrator |
 | POST | `/api/v1/capture/jobs/{job_id}/pdf` | administrator |
-| POST | `/api/v1/capture/jobs/{job_id}/resume` | administrator |
-| POST | `/api/v1/capture/jobs/{job_id}/retry-frames` | administrator |
 | GET | `/api/v1/capture/jobs/{job_id}/screenshots` | administrator |
 | GET | `/api/v1/capture/jobs/{job_id}/screenshots/{timestamp}` | administrator |
 | POST | `/api/v1/capture/pairing/requests` | public |
 | POST | `/api/v1/capture/pairing/requests/{request_id}/poll` | public |
 | GET | `/api/v1/capture/workers` | installation |
 | POST | `/api/v1/capture/workers/register` | installation |
-| POST | `/api/v1/capture/workers/{worker_id}/claim` | installation |
 | POST | `/api/v1/capture/workers/{worker_id}/heartbeat` | installation |
-| POST | `/api/v1/capture/workers/{worker_id}/jobs/{job_id}/complete` | installation |
-| POST | `/api/v1/capture/workers/{worker_id}/jobs/{job_id}/failures` | installation |
-| GET | `/api/v1/capture/workers/{worker_id}/jobs/{job_id}/instructions` | installation |
-| PUT | `/api/v1/capture/workers/{worker_id}/jobs/{job_id}/screenshots` | installation |
 | GET | `/api/v1/channels` | administrator |
 | POST | `/api/v1/channels` | administrator |
 | GET | `/api/v1/channels/export` | administrator |
@@ -95,4 +86,9 @@ Public session GET exposes only a boolean for the login guard; POST verifies the
 | DELETE | `/api/v1/videos/{video_id}/pdf` | administrator |
 | GET | `/api/v1/videos/{video_id}/pdf` | administrator |
 
-Total: 86 method/route combinations. CORS preflight is handled only for explicitly configured origins. Proxy `/healthz` is public and status-only. Frontend HTML/assets contain no private data; `/login` is public and all workspace routes are guarded.
+Total: 77 method/route combinations. CORS preflight is handled only for explicitly configured origins. Proxy `/healthz` is public and status-only. Frontend HTML/assets contain no private data; `/login` is public and all workspace routes are guarded.
+
+Phase 9.7 retires Canvas creation, pause/resume/frame retry and five worker execution routes.
+Their former paths now follow administrator deny-by-default policy and return 404/405 to an
+authenticated administrator. Installation tokens receive 403; missing credentials receive 401.
+Shared worker registration, heartbeat, pairing and artifact routes remain protected.

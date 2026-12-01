@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { apiGet, apiPost, apiPut } from "./api";
-import { workerSchema } from "./capture";
+import { type CaptureJob, workerSchema } from "./capture";
 
 export const streamStatuses = [
   "queued",
@@ -199,3 +199,27 @@ export const getStreamLogs = (id: string, after = 0, signal?: AbortSignal) =>
     }),
     signal,
   );
+
+export const recaptureLecture = (job: CaptureJob) =>
+  apiPost(
+    "stream/dashboard/queue",
+    {
+      videos: [
+        {
+          youtube_video_id: job.request.video_id,
+          title: job.request.title,
+          duration: job.request.duration,
+          timestamps: job.timestamps,
+        },
+      ],
+      regenerate: true,
+    },
+    queueResult,
+  ).then((result) => {
+    if (result.created.length === 0) {
+      throw new Error(
+        `Capture not queued: ${result.skipped[0]?.reason ?? "unknown reason"}`,
+      );
+    }
+    return result.created[0];
+  });

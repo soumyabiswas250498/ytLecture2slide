@@ -8,6 +8,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations
+# Fail the image build if native media tools cannot execute for the target platform.
+RUN ffmpeg -version >/dev/null && ffprobe -version >/dev/null
 RUN mkdir -p /data && chown app:app /data
 ENV PATH="/app/.venv/bin:$PATH" BACKEND_HOST=0.0.0.0 STORAGE_DIR=/data DATABASE_PATH=/data/database/app.db
 USER app

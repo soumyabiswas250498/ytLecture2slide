@@ -23,19 +23,6 @@ WorkerStatus = Literal["idle", "assigned", "capturing", "offline", "error"]
 FailureCategory = Literal["transient", "intervention_required", "permanent"]
 
 CAPTURE_INTERVAL = 60
-SUPPORTED_CAPTURE_HEIGHTS = frozenset({360, 480, 720})
-
-UNFINISHED_JOB_STATUSES: frozenset[CaptureStatus] = frozenset(
-    {
-        "queued",
-        "assigned",
-        "capturing",
-        "retrying",
-        "paused",
-        "awaiting_user_action",
-        "generating_pdf",
-    }
-)
 
 ACTIVE_WORKER_JOB_STATUSES: frozenset[CaptureStatus] = frozenset(
     {"assigned", "capturing", "retrying"}
@@ -196,11 +183,6 @@ class BulkJobSkipItem(CaptureInput):
     reason: str
 
 
-class CreateCaptureJobsResponse(CaptureInput):
-    created: list["CaptureJob"]
-    skipped: list[BulkJobSkipItem] = Field(default_factory=list)
-
-
 class CaptureFrame(CaptureInput):
     timestamp: int = Field(ge=0, le=86400)
     actual_time: float = Field(ge=0, le=86400, allow_inf_nan=False)
@@ -292,44 +274,6 @@ class WorkerHeartbeatRequest(CaptureInput):
     job_id: str | None = None
     assignment_generation: int | None = Field(default=None, ge=1)
     status: Literal["idle", "assigned", "capturing"] | None = None
-
-
-class WorkerClaimRequest(CaptureInput):
-    reported_duration: float | None = Field(default=None, gt=0, le=86400, allow_inf_nan=False)
-
-
-class WorkerClaimResponse(CaptureInput):
-    assigned: bool
-    job: CaptureJob | None = None
-    assignment_generation: int | None = None
-    lease_expires_at: float | None = None
-    missing_timestamps: list[int] = Field(default_factory=list)
-    reason: str | None = None
-
-
-class CaptureInstructionsResponse(CaptureInput):
-    job_id: str
-    worker_id: str
-    assignment_generation: int
-    youtube_video_id: str
-    status: CaptureStatus
-    total_timestamps: int
-    committed_count: int
-    missing_timestamps: list[int]
-    assigned_batch: list[int]
-    next_retry_at: float | None = None
-
-
-class ReportFailureRequest(CaptureInput):
-    worker_id: str | None = Field(default=None, min_length=1, max_length=64)
-    assignment_generation: int | None = Field(default=None, ge=1)
-    timestamp: int | None = Field(default=None, ge=0, le=86400)
-    reason: str = Field(min_length=1, max_length=120)
-    message: str | None = Field(default=None, max_length=1000)
-
-
-class RetryFramesRequest(CaptureInput):
-    timestamps: list[int] | None = Field(default=None, min_length=1, max_length=1440)
 
 
 class JobControlRequest(CaptureInput):

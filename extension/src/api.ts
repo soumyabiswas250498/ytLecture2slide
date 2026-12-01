@@ -1,19 +1,11 @@
 import { trace } from "./stream/trace";
 import { z } from "zod";
 import {
-  captureInstructionsResponseSchema,
-  captureJobSchema,
   configSchema,
   createPairingResponseSchema,
   normalizeBackendOrigin,
   pollPairingResponseSchema,
-  workerClaimResponseSchema,
   workerRegistrationResponseSchema,
-  workerStateSchema,
-  type CaptureInstructionsResponse,
-  type CaptureJob,
-  type WorkerClaimResponse,
-  type WorkerState,
 } from "./contracts";
 
 interface ApiContext {
@@ -201,123 +193,6 @@ export async function registerWorker(
 ): Promise<z.infer<typeof workerRegistrationResponseSchema>> {
   return workerRegistrationResponseSchema.parse(
     await api("/workers/register", json("POST", { worker_id: workerId })),
-  );
-}
-
-export async function claimJob(workerId: string): Promise<WorkerClaimResponse> {
-  return workerClaimResponseSchema.parse(
-    await api(
-      `/workers/${encodeURIComponent(workerId)}/claim`,
-      json("POST", {}),
-    ),
-  );
-}
-
-export async function sendHeartbeat(
-  workerId: string,
-  payload: {
-    job_id?: string;
-    assignment_generation?: number;
-    status: "idle" | "assigned" | "capturing";
-  },
-): Promise<WorkerState> {
-  return workerStateSchema.parse(
-    await api(
-      `/workers/${encodeURIComponent(workerId)}/heartbeat`,
-      json("POST", payload),
-    ),
-  );
-}
-
-export async function getInstructions(
-  workerId: string,
-  jobId: string,
-  assignmentGeneration: number,
-): Promise<CaptureInstructionsResponse> {
-  const query = new URLSearchParams({
-    assignment_generation: String(assignmentGeneration),
-  });
-  return captureInstructionsResponseSchema.parse(
-    await api(
-      `/workers/${encodeURIComponent(workerId)}/jobs/${jobId}/instructions?${query}`,
-    ),
-  );
-}
-
-export async function uploadScreenshot(
-  workerId: string,
-  jobId: string,
-  assignmentGeneration: number,
-  params: {
-    timestamp: number;
-    actualTime: number;
-    width: number;
-    height: number;
-    seekMs: number;
-    captureMs: number;
-    reportedDuration?: number;
-  },
-  jpegBytes: Uint8Array,
-): Promise<void> {
-  const query = new URLSearchParams({
-    timestamp: String(params.timestamp),
-    actual_time: String(params.actualTime),
-    width: String(params.width),
-    height: String(params.height),
-    strategy: "canvas",
-    seek_ms: String(params.seekMs),
-    capture_ms: String(params.captureMs),
-    assignment_generation: String(assignmentGeneration),
-  });
-  if (params.reportedDuration !== undefined) {
-    query.set("reported_duration", String(params.reportedDuration));
-  }
-  const body = new Blob([jpegBytes as BlobPart], { type: "image/jpeg" });
-  await api(
-    `/workers/${encodeURIComponent(workerId)}/jobs/${jobId}/screenshots?${query}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "image/jpeg" },
-      body,
-    },
-  );
-}
-
-export async function reportFailure(
-  workerId: string,
-  jobId: string,
-  assignmentGeneration: number,
-  payload: {
-    timestamp?: number;
-    reason: string;
-    message?: string;
-  },
-): Promise<CaptureJob> {
-  return captureJobSchema.parse(
-    await api(
-      `/workers/${encodeURIComponent(workerId)}/jobs/${jobId}/failures`,
-      json("POST", {
-        worker_id: workerId,
-        assignment_generation: assignmentGeneration,
-        ...payload,
-      }),
-    ),
-  );
-}
-
-export async function completeJob(
-  workerId: string,
-  jobId: string,
-  assignmentGeneration: number,
-): Promise<CaptureJob> {
-  const query = new URLSearchParams({
-    assignment_generation: String(assignmentGeneration),
-  });
-  return captureJobSchema.parse(
-    await api(
-      `/workers/${encodeURIComponent(workerId)}/jobs/${jobId}/complete?${query}`,
-      json("POST", {}),
-    ),
   );
 }
 

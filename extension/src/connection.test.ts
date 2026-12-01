@@ -16,7 +16,7 @@ vi.mock("./api", () => ({
   },
 }));
 import { ApiError } from "./api";
-import { connectionState, connectedCapacity } from "./connection";
+import { connectionState } from "./connection";
 let store: Record<string, unknown>;
 beforeEach(() => {
   store = {};
@@ -40,7 +40,6 @@ it("requires saving URL before connection and authentication before workers", as
   expect((await connectionState()).state).toBe("configuration");
   store.backendUrl = "http://127.0.0.1:8080";
   expect((await connectionState()).state).toBe("saved");
-  await expect(connectedCapacity()).rejects.toThrow("Connect to Backend");
 });
 it.each([401, 403])(
   "returns revoked/reset credentials (%s) to saved URL state",
@@ -60,13 +59,10 @@ it("keeps credentials on transient connection errors", async () => {
   expect((await connectionState()).state).toBe("saved");
   expect(store.config).toEqual(config);
 });
-it("validates credentials and clamps pool capacity without changing preference", async () => {
+it("validates credentials without changing worker preference", async () => {
   store.config = config;
   store.selectedWorkers = 4;
-  mocks.api
-    .mockResolvedValueOnce([])
-    .mockResolvedValueOnce({ concurrent_limit: 1, max_workers: 4 });
-  expect(await connectedCapacity()).toBe(1);
+  expect((await connectionState()).state).toBe("connected");
   expect(store.selectedWorkers).toBe(4);
 });
 it.each(["pending", "rejected", "expired", "error"])(

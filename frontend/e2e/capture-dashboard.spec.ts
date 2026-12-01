@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 
 const csrf = { "X-CSRF-Protection": "1" };
-test("capture dashboard queue, intervention, screenshots, unified PDF preview and downloads", async ({
+test("stream queue and historical screenshot/PDF compatibility", async ({
   page,
 }, testInfo) => {
   await page.goto("/settings");
@@ -30,171 +28,19 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     path: testInfo.outputPath("videos.png"),
     fullPage: true,
   });
-  // The primary UI queues stream jobs; seed Canvas explicitly for compatibility coverage.
-  const streamResponse = await page.request.get(
-    "/api/v1/stream/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
-  );
-  const streamJob = (await streamResponse.json()).items[0] as { id: string };
-  expect(
-    (
-      await page.request.post(`/api/v1/stream/jobs/${streamJob.id}/cancel`, {
-        headers: csrf,
-      })
-    ).ok(),
-  ).toBeTruthy();
-  expect(
-    (
-      await page.request.post("/api/v1/capture/jobs", {
-        headers: csrf,
-        data: {
-          videos: [
-            {
-              youtube_video_id: "e2eclip0001",
-              title: "Phase 8.2E capture fixture",
-              duration: 120,
-            },
-          ],
-        },
-      })
-    ).ok(),
-  ).toBeTruthy();
+  // Historical artifacts are installed by the isolated fixture seeder.
   const response = await page.request.get(
-    "/api/v1/capture/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
+    "/api/v1/capture/dashboard/jobs?search=Historical%20Canvas%20fixture",
   );
   const job = (await response.json()).items[0] as {
     id: string;
     timestamps: number[];
   };
-  await page.goto("/jobs");
-  await page
-    .getByRole("button", { name: "Legacy history", exact: true })
-    .click();
-  await page
-    .getByRole("textbox", { name: "Search capture jobs" })
-    .fill("Phase 8.2E capture fixture");
-  await page
-    .getByRole("button", { name: "Pause capture", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Resume capture", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Resume capture", exact: true })
-    .click();
-  const secret = randomUUID() + randomUUID();
-  const pairing = await page.request.post("/api/v1/capture/pairing/requests", {
-    data: {
-      installation_id: randomUUID(),
-      secret,
-      label: "E2E HTTP capture worker",
-    },
-    headers: csrf,
-  });
-  const requestId = (await pairing.json()).request_id as string;
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Approve", exact: true }),
-  ).toHaveCount(0);
-  const poll = await page.request.post(
-    `/api/v1/capture/pairing/requests/${requestId}/poll`,
-    { data: { secret }, headers: csrf },
+  const generated = await page.request.post(
+    `/api/v1/capture/jobs/${job.id}/pdf`,
+    { headers: csrf },
   );
-  const token = (await poll.json()).token as string;
-  const workerAuth = { Authorization: `Bearer ${token}` };
-  for (let index = 1; index <= 4; index++)
-    expect(
-      (
-        await page.request.post("/api/v1/capture/workers/register", {
-          data: { worker_id: `worker-${index}` },
-          headers: workerAuth,
-        })
-      ).ok(),
-    ).toBeTruthy();
-  const claim = await page.request.post(
-    "/api/v1/capture/workers/worker-1/claim",
-    { data: {}, headers: workerAuth },
-  );
-  const assignment = (await claim.json()).assignment_generation as number;
-  const jpeg = execFileSync("../backend/.venv/bin/python", [
-    "-c",
-    "import pymupdf,sys; p=pymupdf.Pixmap(pymupdf.csRGB,(0,0,854,480),False); p.set_rect(p.irect,(30,60,100)); sys.stdout.buffer.write(p.tobytes('jpeg',jpg_quality=85))",
-  ]);
-  async function upload(timestamp: number, generation: number) {
-    const params = new URLSearchParams({
-      timestamp: String(timestamp),
-      actual_time: String(timestamp),
-      width: "854",
-      height: "480",
-      seek_ms: "1",
-      capture_ms: "1",
-      assignment_generation: String(generation),
-    });
-    const result = await page.request.put(
-      `/api/v1/capture/workers/worker-1/jobs/${job.id}/screenshots?${params}`,
-      { data: jpeg, headers: { ...workerAuth, "Content-Type": "image/jpeg" } },
-    );
-    expect(result.ok(), await result.text()).toBeTruthy();
-  }
-  await upload(0, assignment);
-  const failure = await page.request.post(
-    `/api/v1/capture/workers/worker-1/jobs/${job.id}/failures`,
-    {
-      data: {
-        assignment_generation: assignment,
-        timestamp: 60,
-        reason: "auth_required",
-        message:
-          "YouTube authentication required — resolve in Chrome, then resume.",
-      },
-      headers: workerAuth,
-    },
-  );
-  expect(failure.ok(), await failure.text()).toBeTruthy();
-  await page.goto("/jobs");
-  await page
-    .getByRole("button", { name: "Legacy history", exact: true })
-    .click();
-  await expect(
-    page.getByText(/YouTube authentication required —/),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Preview screenshots", exact: true })
-    .click();
-  await expect(
-    page.getByRole("img", { name: "Screenshot at 00:00:00" }),
-  ).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath("screenshot-preview.png"),
-    fullPage: true,
-  });
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByText("Missing screenshot at 00:01:00.")).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath("screenshots.png"),
-    fullPage: true,
-  });
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
-  await page
-    .getByRole("button", {
-      name: "Issue resolved — resume capture",
-      exact: true,
-    })
-    .click();
-  const resumed = await page.request.post(
-    "/api/v1/capture/workers/worker-1/claim",
-    { data: {}, headers: workerAuth },
-  );
-  const newGeneration = (await resumed.json()).assignment_generation as number;
-  await upload(60, newGeneration);
-  expect(
-    (
-      await page.request.post(
-        `/api/v1/capture/workers/worker-1/jobs/${job.id}/complete?assignment_generation=${newGeneration}`,
-        { data: {}, headers: workerAuth },
-      )
-    ).ok(),
-  ).toBeTruthy();
+  expect(generated.ok()).toBeTruthy();
   await expect
     .poll(
       async () =>
@@ -208,7 +54,7 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     .toBe("completed");
   await page.goto("/library");
   await expect(
-    page.getByText("Phase 8.2E capture fixture", { exact: true }),
+    page.getByText("Historical Canvas fixture", { exact: true }),
   ).toBeVisible({ timeout: 20000 });
   await page.screenshot({
     path: testInfo.outputPath("library.png"),
@@ -216,11 +62,11 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
   });
   await page
     .getByRole("button", {
-      name: "Preview Phase 8.2E capture fixture",
+      name: "Preview Historical Canvas fixture",
       exact: true,
     })
     .click();
-  const iframe = page.getByTitle("PDF preview for Phase 8.2E capture fixture");
+  const iframe = page.getByTitle("PDF preview for Historical Canvas fixture");
   await expect(iframe).toHaveAttribute(
     "src",
     new RegExp(`/capture/jobs/${job.id}/pdf`),
@@ -234,14 +80,14 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
   const download = page.waitForEvent("download");
   await page
     .getByRole("link", {
-      name: "Download Phase 8.2E capture fixture",
+      name: "Download Historical Canvas fixture",
       exact: true,
     })
     .click();
   expect((await download).suggestedFilename()).toContain(job.id);
   await page
     .getByRole("checkbox", {
-      name: "Select Phase 8.2E capture fixture",
+      name: "Select Historical Canvas fixture",
       exact: true,
     })
     .check();
@@ -256,7 +102,7 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     .click();
   await page
     .getByRole("textbox", { name: "Search capture jobs" })
-    .fill("Phase 8.2E capture fixture");
+    .fill("Historical Canvas fixture");
   await page
     .getByRole("button", { name: "Recapture lecture", exact: true })
     .click();
@@ -265,7 +111,7 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const recaptured = await page.request.get(
-    "/api/v1/capture/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
+    "/api/v1/stream/dashboard/jobs?search=Historical%20Canvas%20fixture",
   );
   const rerun = (await recaptured.json()).items[0] as {
     id: string;
@@ -279,7 +125,7 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
   ).toBe("completed");
   expect(
     (
-      await page.request.post(`/api/v1/capture/jobs/${rerun.id}/cancel`, {
+      await page.request.post(`/api/v1/stream/jobs/${rerun.id}/cancel`, {
         headers: csrf,
       })
     ).ok(),
@@ -310,7 +156,7 @@ test("capture dashboard queue, intervention, screenshots, unified PDF preview an
     `/api/v1/capture/jobs/${job.id}/screenshots/0`,
   );
   expect(recovered.ok()).toBeTruthy();
-  expect(await recovered.body()).toEqual(jpeg);
+  expect((await recovered.body()).length).toBeGreaterThan(0);
   const regenerate = await page.request.post(
     `/api/v1/capture/jobs/${job.id}/pdf`,
     { headers: csrf },

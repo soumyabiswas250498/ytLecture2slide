@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { api, ApiError, getBackendOrigin } from "./api";
 import { configSchema, errorMessage, pairingStatusSchema } from "./contracts";
 
@@ -39,15 +38,4 @@ export async function connectionState(): Promise<ConnectionState> {
     pairing: pairing.success ? pairing.data.state : "idle",
     error: pairing.success ? (pairing.data.error ?? "") : "",
   };
-}
-export async function connectedCapacity(): Promise<number> {
-  if ((await connectionState()).state !== "connected")
-    throw new Error("Connect to Backend before starting workers");
-  const health = z
-    .object({
-      concurrent_limit: z.number().int().min(1).max(4),
-      max_workers: z.number().int().positive(),
-    })
-    .parse(await api("/health"));
-  return Math.min(health.concurrent_limit, health.max_workers, 4);
 }

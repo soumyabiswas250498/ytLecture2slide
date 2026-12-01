@@ -118,6 +118,33 @@ def test_invalid_and_storage_limits(stream_client: TestClient, kind: str) -> Non
     assert_clean(client)
 
 
+@pytest.mark.parametrize(
+    ("declared_size", "expected_status"),
+    [
+        (512 * 1024 * 1024 + 1, 422),
+        (615_212_053, 422),  # Actual lecture rejected by the former 512 MiB default.
+        (1024 * 1024 * 1024, 422),
+        (1024 * 1024 * 1024 + 1, 413),
+    ],
+)
+def test_default_upload_limit_boundaries(
+    stream_client: TestClient, declared_size: int, expected_status: int
+) -> None:
+    client = stream_client
+    auth, job = ready(client)
+    params = metadata(job).model_dump() | {"size": declared_size}
+    # A short body exercises admission and integrity checks without allocating a large video.
+    with patch("app.services.stream_upload.shutil.disk_usage") as disk_usage:
+        disk_usage.return_value.free = 10 * 1024 * 1024 * 1024
+        response = client.put(path(job), headers=auth, params=params, content=DATA)
+    assert response.status_code == expected_status, response.text
+    if expected_status == 422:
+        assert response.json()["error"]["message"] == "Upload size or SHA-256 mismatch"
+    assert not controller(client).get(job.id).receipt_id
+    assert not list(transfer(client).root.glob("*.video"))
+    assert_clean(client)
+
+
 def test_unauthorized_stale_paused_cancelled(stream_client: TestClient) -> None:
     client = stream_client
     auth, job = ready(client)

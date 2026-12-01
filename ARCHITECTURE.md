@@ -1,5 +1,26 @@
 # Architecture — ytLecture2slide
 
+## Phase 9.7 execution boundary
+
+Only stream jobs may be created: download → OPFS staging → complete-file upload → native
+FFprobe/FFmpeg extraction → verified PDF. Acquisition, hidden iframe/offscreen, QUIC diagnostics,
+1 GiB shared OPFS budget, worker leases and stream recovery are unchanged.
+
+`CaptureService` retains installation authentication/pairing, worker registration/idle heartbeat,
+settings, historical reads, screenshot recovery and PDF generation/cancellation. Canvas queue
+creation, claim, seeking/screenshot upload, instruction batching and failure retries are removed.
+`CaptureTransaction.save` updates existing historical records only; new Canvas records are rejected.
+`processing_mode`, identifiers, frame payloads, retry rows, tables and migrations remain intact.
+Canvas strategy values persist only for historical payload decoding. Unfinished historical records
+retain their recorded state and never acquire workers; operators may cancel and recapture as stream.
+
+The extension no longer builds a content capture script or ships worker-tab/group code. Removed
+permissions: `scripting`, `tabs`, `tabGroups`; `chrome.tabs.create` for pairing does not require the
+`tabs` permission, which grants access to sensitive tab properties. Existing host grants, framing
+rule, muted iframe script, offscreen/network APIs and optional backend-origin grants remain.
+No dependencies or architectural layers were introduced. Earlier phase sections below are historical;
+Canvas execution descriptions are superseded by this section.
+
 ## QUIC diagnostics follow-up
 
 The existing offscreen fetch adapter registers media request descriptors through a validated,
@@ -32,10 +53,10 @@ sample per second per attempt plus final counters. Existing trace-store limits r
 `--disable-quic` testing is an external browser comparison, not an extension transport override.
 See [verification and limitations](docs/QUIC_DOWNLOAD_REPORT.md).
 
-## Current integration — Phase 9.5
+## Current integration — Phase 9.7
 
 The modular monolith and approved stack remain. The primary dashboard uses the existing stream
-controller and native media pipeline; preserved Canvas UI is isolated behind Legacy history.
+controller and native media pipeline; historical artifact access is isolated behind Legacy history.
 StreamDashboard applies queue policy within serialized SQLite transactions, while
 StreamDashboardRepository owns paginated SQL/latest-video lookup and batched active worker/
 processing projections. Domain DTOs validate additions; routes reuse Admin authentication and CSRF.
@@ -58,7 +79,7 @@ in trusted local Chrome storage. Offscreen obtains them through its existing run
 claims at min(selectedWorkers, backend capacity), or zero when stopped. Occupied assignments keep
 polling and finish safely. Clear Connection uses the existing controller shutdown and drops only
 local ephemeral acquisition state. The stream path uses hidden iframes, with existing finally-block
-cleanup; it owns no regular Chrome tabs. Legacy ownership guards remain untouched.
+cleanup; it owns no regular Chrome tabs. Pairing still opens its dashboard approval page; acquisition creates no worker tabs.
 
 TanStack Query shares stream jobs/overview, polls active pages every two seconds and idle pages
 every fifteen seconds, cancels on unmount and deduplicates in-flight requests. PDF Library polls
@@ -111,7 +132,7 @@ before invoking this boundary. No media endpoint or executor exists in Phase 9.1
 extraction and PDF states/transitions are contracts for later phases, never simulated completion.
 See [API contracts, checks and limits](docs/PHASE9_1_REPORT.md).
 
-## Preserved Canvas architecture
+## Historical Canvas architecture (execution retired in Phase 9.7)
 
 
 Current architecture after Phase 8.2F automated hardening and screenshot retention. Earlier design/implementation evidence is preserved
@@ -486,3 +507,13 @@ retain them. Cleanup failures remain charged, coalesce retries and block new acq
 write/close/read errors remain explicit. No media recovery across offscreen sessions is supported.
 No dependencies, manifest permissions, backend schema or acquisition/network strategy changed.
 The existing push-based SABR SDK is outside this write-buffer bound; Chrome measurements gate rollout.
+
+## Phase 9.8 production boundary
+
+Production containers target linux/amd64, including native FFmpeg/FFprobe and PyMuPDF.
+Pull-only production Compose uses a dedicated bridge, unpublished backend, LAN-bound Nginx with
+source-CIDR allowlist, external persistent application-data volume, health checks and bounded logs.
+The modular monolith, SQLite transactions, durable receipts and acquisition mechanism are unchanged.
+Offline backup/restore infrastructure uses only the standard library and checks database/media/config
+as one bundle; restore refuses existing destinations. Deployment and GHCR publication are deferred.
+See [deployment decisions and limits](docs/HOMELAB.md).

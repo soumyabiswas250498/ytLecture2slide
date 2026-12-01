@@ -1,7 +1,12 @@
-import { getStreamOverview, listStreamJobs } from "@/services/stream";
+import {
+  getStreamOverview,
+  listStreamJobs,
+  recaptureLecture,
+} from "@/services/stream";
 vi.mock("@/services/stream", async (original) => ({
   ...(await original<typeof import("@/services/stream")>()),
   getStreamOverview: vi.fn(),
+  recaptureLecture: vi.fn(),
   listStreamJobs: vi.fn(),
 }));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,19 +18,15 @@ import { getAdminSession } from "@/services/extensions";
 import {
   controlCapture,
   getCaptureStats,
-  getCaptureWorkers,
   listCaptureJobs,
   captureJobSchema,
-  recaptureLecture,
 } from "@/services/capture";
 import { ProcessingJobsPage } from "./processing-jobs-page";
 vi.mock("@/services/extensions");
 vi.mock("@/services/capture", async (original) => ({
   ...(await original<typeof import("@/services/capture")>()),
   controlCapture: vi.fn(),
-  recaptureLecture: vi.fn(),
   getCaptureStats: vi.fn(),
-  getCaptureWorkers: vi.fn(),
   listCaptureJobs: vi.fn(),
 }));
 const job = captureJobSchema.parse({
@@ -98,7 +99,6 @@ beforeEach(() => {
     last_heartbeat_at: 1,
     last_error: index === 1 ? "Upload failed" : null,
   }));
-  vi.mocked(getCaptureWorkers).mockResolvedValue(workers);
   vi.mocked(getStreamOverview).mockResolvedValue({
     workers,
     assignments: [],
@@ -126,11 +126,10 @@ it("shows four workers independently, capture progress, and pause action", async
   expect(screen.getByText("Upload failed")).toBeInTheDocument();
   expect(screen.getByText(/capturing · 1\/2/)).toBeInTheDocument();
   expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
-  vi.mocked(controlCapture).mockResolvedValue({ ...job, status: "paused" });
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Pause capture" }),
-  );
-  expect(controlCapture).toHaveBeenCalledWith(job.id, "pause", undefined);
+  expect(
+    screen.queryByRole("button", { name: "Pause capture" }),
+  ).not.toBeInTheDocument();
+  expect(controlCapture).not.toHaveBeenCalled();
 });
 it("requires administrator session", async () => {
   vi.mocked(getAdminSession).mockResolvedValue({ authenticated: false });
@@ -147,11 +146,6 @@ it("queues a separate capture for a lecture without discovered metadata", async 
     page_size: 20,
     total_pages: 1,
   });
-  vi.mocked(recaptureLecture).mockResolvedValue({
-    ...completed,
-    id: "new-job",
-    status: "queued",
-  });
   renderPage();
   await userEvent.click(
     await screen.findByRole("button", { name: "Legacy history" }),
@@ -166,7 +160,7 @@ it("queues a separate capture for a lecture without discovered metadata", async 
   expect(recaptureLecture).toHaveBeenCalledWith(completed);
   expect(controlCapture).not.toHaveBeenCalled();
 });
-it("resumes intervention only on explicit action", async () => {
+it("keeps historical intervention read-only", async () => {
   vi.mocked(listCaptureJobs).mockResolvedValue({
     items: [
       {
@@ -184,14 +178,11 @@ it("resumes intervention only on explicit action", async () => {
   await userEvent.click(
     await screen.findByRole("button", { name: "Legacy history" }),
   );
+  expect(await screen.findByText(/awaiting user action/)).toBeInTheDocument();
   expect(
-    await screen.findByText("YouTube authentication required"),
-  ).toBeInTheDocument();
+    screen.queryByRole("button", { name: /resume capture/i }),
+  ).not.toBeInTheDocument();
   expect(controlCapture).not.toHaveBeenCalled();
-  await userEvent.click(
-    screen.getByRole("button", { name: "Issue resolved — resume capture" }),
-  );
-  expect(controlCapture).toHaveBeenCalledWith(job.id, "resume", undefined);
 });
 
 it.each(["cancelled", "failed"] as const)(

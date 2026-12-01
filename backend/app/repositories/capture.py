@@ -98,19 +98,6 @@ class CaptureTransaction:
             for record in self.session.scalars(statement)
         ]
 
-    def queued_candidates(self) -> Iterator[CaptureJob]:
-        """Stream candidates so a large queue does not load every schedule into memory."""
-        statement = (
-            select(CaptureJobRecord.payload)
-            .where(
-                CaptureJobRecord.status == "queued", CaptureJobRecord.processing_mode == "canvas"
-            )
-            .order_by(CaptureJobRecord.created_at, CaptureJobRecord.id)
-            .execution_options(yield_per=20)
-        )
-        for payload in self.session.scalars(statement):
-            yield CaptureJob.model_validate_json(payload)
-
     def active_job_count(self) -> int:
         return int(
             self.session.scalar(
@@ -135,23 +122,7 @@ class CaptureTransaction:
         record = self.session.get(CaptureJobRecord, job.id)
         payload = job.model_dump_json()
         if record is None:
-            self.session.add(
-                CaptureJobRecord(
-                    id=job.id,
-                    owner_id=owner,
-                    request_id=str(job.request.request_id),
-                    video_id=job.video_db_id,
-                    youtube_video_id=job.request.video_id,
-                    status=job.status,
-                    assigned_installation_id=job.assigned_installation_id,
-                    assigned_worker_id=job.assigned_worker_id,
-                    assignment_generation=job.assignment_generation,
-                    lease_expires_at=job.lease_expires_at,
-                    created_at=job.created_at,
-                    updated_at=job.updated_at,
-                    payload=payload,
-                )
-            )
+            raise CaptureError("Canvas acquisition is retired; queue a stream job", 409)
         else:
             record.video_id = job.video_db_id
             record.youtube_video_id = job.request.video_id
@@ -238,17 +209,6 @@ class CaptureTransaction:
             record.last_error = worker.last_error
             record.updated_at = now
 
-    def expired_workers(self, now: float) -> list[WorkerState]:
-        statement = select(CaptureWorkerRecord).where(
-            CaptureWorkerRecord.assigned_job_id.is_not(None),
-            CaptureWorkerRecord.lease_expires_at.is_not(None),
-            CaptureWorkerRecord.lease_expires_at < now,
-            CaptureWorkerRecord.assigned_job_id.in_(
-                select(CaptureJobRecord.id).where(CaptureJobRecord.processing_mode == "canvas")
-            ),
-        )
-        return [self._to_worker(row) for row in self.session.scalars(statement)]
-
     def _to_retry(self, record: CaptureFrameRetryRecord) -> FrameRetryState:
         return FrameRetryState(
             timestamp=record.timestamp,
@@ -268,40 +228,6 @@ class CaptureTransaction:
             .order_by(CaptureFrameRetryRecord.timestamp.asc())
         )
         return [self._to_retry(row) for row in self.session.scalars(statement)]
-
-    def get_retry_state(self, job_id: str, timestamp: int) -> FrameRetryState | None:
-        record = self.session.get(CaptureFrameRetryRecord, (job_id, timestamp))
-        return self._to_retry(record) if record is not None else None
-
-    def upsert_retry_state(self, job_id: str, state: FrameRetryState) -> None:
-        record = self.session.get(CaptureFrameRetryRecord, (job_id, state.timestamp))
-        if record is None:
-            self.session.add(
-                CaptureFrameRetryRecord(
-                    job_id=job_id,
-                    timestamp=state.timestamp,
-                    attempt_count=state.attempt_count,
-                    last_failure_reason=state.last_failure_reason,
-                    failure_category=state.failure_category,
-                    next_retry_at=state.next_retry_at,
-                    retryable=state.retryable,
-                    exhausted=state.exhausted,
-                    updated_at=state.updated_at,
-                )
-            )
-        else:
-            record.attempt_count = state.attempt_count
-            record.last_failure_reason = state.last_failure_reason
-            record.failure_category = state.failure_category
-            record.next_retry_at = state.next_retry_at
-            record.retryable = state.retryable
-            record.exhausted = state.exhausted
-            record.updated_at = state.updated_at
-
-    def delete_retry_state(self, job_id: str, timestamp: int) -> None:
-        record = self.session.get(CaptureFrameRetryRecord, (job_id, timestamp))
-        if record is not None:
-            self.session.delete(record)
 
     def create_pairing_request(
         self,

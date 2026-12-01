@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from app.domain.capture import SUPPORTED_CAPTURE_HEIGHTS, CaptureError
+from app.domain.capture import CaptureError
 
 
 def jpeg_dimensions(data: bytes, max_pixels: int) -> tuple[int, int]:
@@ -42,13 +42,6 @@ def jpeg_dimensions(data: bytes, max_pixels: int) -> tuple[int, int]:
             break
         offset += length
     raise CaptureError("Invalid or unsupported JPEG header", 422)
-
-
-def validate_supported_resolution(width: int, height: int) -> None:
-    if height not in SUPPORTED_CAPTURE_HEIGHTS or width < height:
-        raise CaptureError(
-            "Screenshot resolution must be native 360p, 480p, or 720p landscape", 422
-        )
 
 
 @lru_cache(maxsize=4096)

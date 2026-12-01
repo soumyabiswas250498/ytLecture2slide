@@ -110,62 +110,9 @@ export function listCaptureJobs(
   }
   return apiGet(`capture/dashboard/jobs?${query}`, jobPageSchema, signal);
 }
-export const getCaptureWorkers = (signal?: AbortSignal) =>
-  apiGet("capture/admin/workers", z.array(workerSchema), signal);
-export const queueCaptures = (ids: number[], regenerate = false) =>
-  apiPost(
-    "capture/jobs",
-    { videos: ids.map((video_db_id) => ({ video_db_id })), regenerate },
-    z.object({
-      created: z.array(captureJobSchema),
-      skipped: z.array(
-        z.object({ identifier: z.string(), reason: z.string() }),
-      ),
-    }),
-  );
-export const recaptureLecture = (job: CaptureJob) =>
-  apiPost(
-    "capture/jobs",
-    {
-      videos: [
-        {
-          youtube_video_id: job.request.video_id,
-          title: job.request.title,
-          duration: job.request.duration,
-          timestamps: job.timestamps,
-        },
-      ],
-      regenerate: true,
-    },
-    z.object({
-      created: z.array(captureJobSchema),
-      skipped: z.array(
-        z.object({ identifier: z.string(), reason: z.string() }),
-      ),
-    }),
-  ).then((result) => {
-    if (result.created.length === 0) {
-      throw new Error(
-        `Capture not queued: ${result.skipped[0]?.reason ?? "unknown reason"}`,
-      );
-    }
-    return result.created[0];
-  });
-export type JobAction = "pause" | "resume" | "cancel" | "retry-frames" | "pdf";
-export const controlCapture = (
-  id: string,
-  action: JobAction,
-  timestamps?: number[],
-) =>
-  apiPost(
-    `capture/jobs/${id}/${action}`,
-    action === "resume"
-      ? { access_confirmed: true }
-      : timestamps
-        ? { timestamps }
-        : {},
-    captureJobSchema,
-  );
+export type JobAction = "cancel" | "pdf";
+export const controlCapture = (id: string, action: JobAction) =>
+  apiPost(`capture/jobs/${id}/${action}`, {}, captureJobSchema);
 export const getScreenshotPage = (
   id: string,
   page: number,

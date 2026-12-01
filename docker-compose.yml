@@ -1,6 +1,7 @@
 name: ytlecture2slide
 services:
   backend:
+    platform: linux/amd64
     build: ./backend
     environment:
       APP_ENV: production
@@ -33,7 +34,7 @@ services:
       STREAM_READINESS_BASE_DELAY_SECONDS: ${STREAM_READINESS_BASE_DELAY_SECONDS:-300}
       STREAM_READINESS_MAX_DELAY_SECONDS: ${STREAM_READINESS_MAX_DELAY_SECONDS:-1800}
       STREAM_PROCESSING_LIMIT: ${STREAM_PROCESSING_LIMIT:-1}
-      STREAM_MAX_UPLOAD_BYTES: ${STREAM_MAX_UPLOAD_BYTES:-536870912}
+      STREAM_MAX_UPLOAD_BYTES: ${STREAM_MAX_UPLOAD_BYTES:-1073741824}
       STREAM_STORAGE_MAX_BYTES: ${STREAM_STORAGE_MAX_BYTES:-10737418240}
       STREAM_MIN_FREE_DISK_MB: ${STREAM_MIN_FREE_DISK_MB:-500}
       STREAM_UPLOAD_IDLE_SECONDS: ${STREAM_UPLOAD_IDLE_SECONDS:-30}
@@ -47,7 +48,6 @@ services:
       CAPTURE_CONCURRENT_LIMIT: ${CAPTURE_CONCURRENT_LIMIT:-1}
       CAPTURE_ENABLED: ${CAPTURE_ENABLED:-false}
       CAPTURE_ADMIN_TOKEN: ${CAPTURE_ADMIN_TOKEN:-}
-      CAPTURE_MAX_UPLOAD_BYTES: ${CAPTURE_MAX_UPLOAD_BYTES:-8388608}
       CAPTURE_MAX_PIXELS: ${CAPTURE_MAX_PIXELS:-3686400}
     volumes:
       - application-data:/data
@@ -58,6 +58,7 @@ services:
         max-file: "${DOCKER_LOG_MAX_FILES:-3}"
     restart: unless-stopped
   frontend:
+    platform: linux/amd64
     build:
       context: ./frontend
       args:
