@@ -164,12 +164,12 @@ then use its compatible image pair. Data created after the snapshot will not exi
 copy; preserve the failed volume for reconciliation. Do not assume Alembic downgrade is a production
 rollback plan. No automatic retention/deletion scheduler is added.
 
-## Phase 9.9 CI/CD contract (not implemented)
+## Phase 9.8 preparation record
 
-Existing Quality workflow runs tests/builds and AMD64 Docker integration. Phase 9.8 corrects missing
+At Phase 9.8, the Quality workflow ran tests/builds and AMD64 Docker integration. Phase 9.8 corrected missing
 FFmpeg setup, production test credentials and historical Docker fixture seeding; it removes the
 ARM Docker integration matrix. It does not publish, deploy, install a runner or select a production
-branch. Remaining future implementation:
+branch. The following requirements were deferred then; current implementation appears below:
 
 - Approved production-branch trigger → quality gates → build **both** images with
   `docker/build-push-action`, `platforms: linux/amd64`, and publish to GHCR with least-privilege
@@ -189,9 +189,12 @@ publication and actual homelab deployment checks. No release tag has been create
 
 `production.yml` runs exclusively on pushes to `production`. It calls Quality (including hosted
 Playwright), builds only linux/amd64 images, verifies architecture/native tools/non-root runtime,
-blocks HIGH/CRITICAL OS and dependency findings (including unfixed findings), then publishes full-SHA
+blocks fixable HIGH/CRITICAL OS and dependency findings, then publishes full-SHA
 tags and records digest references. Extension ZIP includes manifest version and full commit SHA.
-Both image records must name the tested commit before deployment. A failed check, scan, build or
+Both image records must name the tested commit before deployment.
+The user explicitly approved distribution-unfixed high/critical risks for this trusted LAN on
+2026-12-01. Full reports retain unfixed findings as workflow artifacts; the release is not
+vulnerability-free. Reassess this acceptance when changing exposure or media trust. A failed check, scan, build or
 extension package prevents deployment. GHCR publication uses job-scoped packages:write; deployment
 uses packages:read and temporary Docker credentials removed when the deployment process exits.
 A process kill can leave the private temporary directory; remove stale ytlecture-ghcr directories
