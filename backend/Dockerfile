@@ -1,10 +1,10 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-trixie
 COPY --from=ghcr.io/astral-sh/uv:0.11.1 /uv /uvx /bin/
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project && rm /bin/uv /bin/uvx
 COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations

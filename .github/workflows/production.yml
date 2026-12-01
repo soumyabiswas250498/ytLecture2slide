@@ -48,18 +48,34 @@ jobs:
         run: |
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
           if [ "$COMPONENT" = backend ]; then
-            docker run --rm --entrypoint python "$IMAGE" -c "import os, subprocess, pymupdf; assert os.getuid() != 0; subprocess.run(['ffmpeg', '-version'], check=True, stdout=subprocess.DEVNULL); subprocess.run(['ffprobe', '-version'], check=True, stdout=subprocess.DEVNULL)"
+            docker run --rm -i --entrypoint python "$IMAGE" - < backend/scripts/verify_native_runtime.py
           else
-            docker run --rm --entrypoint nginx "$IMAGE" -t
+            docker run --rm --add-host backend:127.0.0.1 --entrypoint nginx "$IMAGE" -t
           fi
-      - name: Scan OS and application dependencies before publication
+      - name: Report all OS and dependency vulnerabilities before publication
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          format: json
+          output: trivy-${{ matrix.component }}.json
+          scanners: vuln
+          exit-code: '0'
+          ignore-unfixed: false
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('trivy-*.json') != ''
+        with:
+          name: vulnerability-scan-${{ matrix.component }}-${{ github.sha }}
+          path: trivy-${{ matrix.component }}.json
+          if-no-files-found: error
+      - name: Block fixable high and critical vulnerabilities
+        # User approved documented distribution-unfixed risks for trusted LAN on 2026-12-01.
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           scanners: vuln
           severity: HIGH,CRITICAL
           exit-code: '1'
-          ignore-unfixed: false
+          ignore-unfixed: true
       - name: Publish verified image and record immutable digest
         env:
           IMAGE: ${{ steps.image.outputs.name }}

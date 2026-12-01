@@ -729,3 +729,8 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - Add persistent maintenance gate, conservative drain, offline full backup and schema-aware rollback.
 - Add dedicated runner installer/pre-job guard and deployment regression checks.
 - Production installation and full pipeline acceptance remain pending; see Phase 9.9 report.
+
+- Address confirmed image findings with Debian Trixie/native-package updates, removal of build-only
+  uv tools, supported Nginx and patched Alpine packages; retain non-root runtime.
+- Add target-image synthetic native/PDF verification and full vulnerability report artifacts.
+  User approved documented distribution-unfixed risks; fixable high/critical findings remain blocked.

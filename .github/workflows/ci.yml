@@ -23,6 +23,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      - run: uv run mypy scripts/verify_native_runtime.py
       - run: uv run pytest
       - name: Deployment safety checks
         working-directory: .
@@ -104,6 +105,8 @@ jobs:
         working-directory: frontend
         env:
           E2E_BASE_URL: http://127.0.0.1:8080
+      - name: Verify native synthetic pipeline in target image
+        run: docker compose exec -T backend python - < backend/scripts/verify_native_runtime.py
       - name: Verify persistent storage
         run: |
           docker compose exec -T backend python -c "from pathlib import Path; import sqlite3; Path('/data/pdfs/.ci-probe').write_text('retained'); c=sqlite3.connect('/data/database/app.db'); c.execute('PRAGMA user_version=101'); c.close()"
