@@ -1,13 +1,17 @@
 """Offline target-image smoke: synthetic video through native validation, extraction and PDF."""
 
+import hashlib
 import os
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pymupdf
 
 from app.domain.pdfs import PdfConfig, PdfDocumentMetadata, PdfImageInput
+from app.infrastructure.deployment_backup import backup, restore
 from app.infrastructure.native_video import NativeVideo
 from app.infrastructure.pdf_generator import PyMuPdfGenerator
 
@@ -52,7 +56,26 @@ def main() -> None:
         with pymupdf.open(pdf) as document:
             assert len(document) == 1 and document[0].get_images()
         assert video.exists()
-    print("Non-root native synthetic video-to-PDF smoke passed")
+        storage = root / "data"
+        (storage / "database").mkdir(parents=True)
+        database = storage / "database/app.db"
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("CREATE TABLE probe(value TEXT)")
+            connection.execute("INSERT INTO probe VALUES ('retained')")
+            connection.commit()
+        retained = storage / "synthetic.pdf"
+        retained.write_bytes(pdf.read_bytes())
+        config = root / "synthetic.env"
+        config.write_text("SYNTHETIC=true\n")
+        backup(storage, root / "bundle", [config], offline=True)
+        restore(root / "bundle", root / "recovery")
+        assert (
+            hashlib.sha256(retained.read_bytes()).digest()
+            == hashlib.sha256((root / "recovery/data/synthetic.pdf").read_bytes()).digest()
+        )
+        with closing(sqlite3.connect(root / "recovery/data/database/app.db")) as connection:
+            assert connection.execute("SELECT value FROM probe").fetchone() == ("retained",)
+    print("Non-root native video-to-PDF and isolated backup/restore smoke passed")
 
 
 if __name__ == "__main__":
