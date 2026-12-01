@@ -5,6 +5,8 @@
 - Remove standalone push and pull-request triggers from the reusable Quality workflow.
 - Retain production push-triggered quality checks and deployment through the Production workflow.
 - Ignore pushes to every other branch and pull-request events to avoid unnecessary Actions runs.
+- Remove the four pre-push required checks from production ruleset `28448931`, preserving
+  deletion/force-push protection and no bypass actors. Quality still gates publication/deployment.
 
 ## Added — discovery preferences and include keywords (2026-12-01)
 

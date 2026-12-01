@@ -5,6 +5,8 @@
 Restrict automatic workflow runs to pushes to `production`. Quality remains reusable and is
 called by Production before publication/deployment; standalone push and pull-request triggers
 are removed. No application, dependency or deployment-job changes. No next-phase work authorized.
+Removed conflicting pre-push required checks from production ruleset `28448931`; retained deletion
+and force-push protection with no bypass actors. Quality gates publication/deployment after push.
 
 ## Discovery preferences and include keywords — 2026-12-01
 

@@ -405,7 +405,9 @@ The subsequent automated deployment is documented below.
 Production workflow and operational status: [Phase 9.9 report](docs/PHASE9_9_REPORT.md).
 GitHub Actions runs automatically only for pushes to `production`; other branch pushes and
 pull requests do not trigger workflows. The Production workflow calls the reusable Quality
-workflow once before deployment. Quality gates precede AMD64 image scanning/publication,
+workflow once before deployment. Branch rules retain deletion and force-push protection; Quality
+checks gate publication/deployment after the push rather than blocking the push itself.
+Quality gates precede AMD64 image scanning/publication,
 versioned extension packaging and homelab deployment. See [HOMELAB](docs/HOMELAB.md) for runner,
 maintenance, backup and recovery details. The verified deployment is available at
 http://192.168.0.100:8080 on the trusted LAN. Private image digests, extension artifact, actual

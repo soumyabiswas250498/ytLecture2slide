@@ -209,8 +209,12 @@ Repository variables: `PRODUCTION_ORIGIN`, `PRODUCTION_ALLOW_LAN_HTTP`, `DEPLOYM
 Use the same origin in the server configuration and extension build. For this inspected homelab the
 deployed settings are `http://192.168.0.100:8080`, `true`, `/opt/ytlecture2slide`. These are deployment
 settings, not application constants. Production environment permits only the production branch.
-Protect production against deletion, force pushes and failing required Quality checks; promote only
-verified main commits. Workflow concurrency and host flock prevent simultaneous deployments.
+Protect production against deletion and force pushes. Do not require pre-push Quality status checks:
+Quality runs only after an accepted production push, and its success gates image publication and
+deployment. A failing commit can reach the production branch, but cannot be deployed by the workflow.
+Ruleset `28448931` retains deletion/non-fast-forward protection with no bypass actors; its four
+required status checks were removed on 2026-12-01 to support production-only Actions triggers.
+Workflow concurrency and host flock prevent simultaneous deployments.
 
 ### Dedicated runner provisioning
 
