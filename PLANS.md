@@ -1,5 +1,15 @@
 # Development plan — ytLecture2slide
 
+## Discovery preferences and include keywords — 2026-12-01
+
+Implement the requested title inclusion editor and persisted discovery lookback (1–30 days),
+reusing exclusion matching and the existing settings store. Preserve existing records/artifacts,
+apply exclusion precedence, and cover save/reload and both discovery routes with regression tests.
+See [completion report](docs/DISCOVERY_SETTINGS_REPORT.md) for validation and deployment status.
+Local Docker deployment completed on user request; port 8080 serves the new settings, readiness
+and settings endpoints return HTTP 200, and all 138 library videos remain present.
+No subsequent phase is authorized by this task.
+
 ## Release preparation — 2026-12-01
 
 Phase 9.1–9.8 implementation is committed on `experiment/stream-download-capture`.

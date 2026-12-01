@@ -33,7 +33,7 @@ class ExclusionMatchResult:
 
 
 @dataclass(frozen=True)
-class ExclusionSettings:
+class KeywordSettings:
     keywords: list[str]
     updated_at: datetime | None = None
 
@@ -113,6 +113,17 @@ def match_title(title: str, keywords: Sequence[str]) -> ExclusionMatchResult:
 def format_exclusion_reason(matched_keywords: Sequence[str]) -> str:
     """Build a human-readable explanation for an excluded video."""
     if not matched_keywords:
-        return "Video is excluded by configured exclusion keywords."
+        return "Video title does not match any configured include keyword."
     joined = ", ".join(matched_keywords)
     return f"Excluded by keyword(s): {joined}"
+
+
+def classify_title(
+    title: str, *, include_keywords: Sequence[str], exclude_keywords: Sequence[str]
+) -> ExclusionMatchResult:
+    """Exclusions take precedence; an empty include list imposes no restriction."""
+    exclusion = match_title(title, exclude_keywords)
+    if exclusion.excluded:
+        return exclusion
+    missing_include = bool(include_keywords) and not match_title(title, include_keywords).excluded
+    return ExclusionMatchResult(excluded=missing_include, matched_keywords=[])

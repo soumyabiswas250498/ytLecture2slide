@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.domain.channels import ChannelCreateInput
 from app.domain.exclusion import (
+    classify_title,
     deduplicate_keywords,
     match_title,
     normalize_keyword,
@@ -166,3 +167,65 @@ def test_exclusion_crud_reevaluation_and_enforcement(exclusion_client: TestClien
     vid_after = client.get(f"/api/v1/videos/{math_id}", headers=admin_headers(client)).json()
     assert vid_after["is_excluded"] is False
     assert vid_after["excluded_keywords"] == []
+
+
+def test_inclusion_matching_and_exclusion_precedence() -> None:
+    def classify(title: str, includes: list[str], excludes: list[str]) -> bool:
+        return classify_title(title, include_keywords=includes, exclude_keywords=excludes).excluded
+
+    assert not classify("WBPSC (ido) Geography", ["IDO"], [])
+    assert not classify("শিল্প উন্নয়ন ক্লাস", ["IDO", "শিল্প উন্নয়ন"], [])
+    assert classify("Clerkship History", ["IDO"], [])
+    assert classify("Idol worship", ["IDO"], [])
+    assert classify("IDO গণিত", ["IDO"], ["গণিত"])
+    assert not classify("Clerkship History", [], [])
+
+
+def test_include_crud_preserves_history_and_enforces_both_rules(
+    exclusion_client: TestClient,
+) -> None:
+    client = exclusion_client
+    gs_id, math_id = _seed_videos(client)
+    headers = admin_headers(client)
+    endpoint = "/api/v1/settings/inclusion-keywords"
+    assert client.get(endpoint, headers=headers).json()["keywords"] == []
+    for keywords in [[""], ["IDO", "ido"], ["x" * 121]]:
+        assert client.put(endpoint, headers=headers, json={"keywords": keywords}).status_code == 422
+    response = client.put(endpoint, headers=headers, json={"keywords": ["General Studies"]})
+    assert response.status_code == 200
+    assert response.json()["eligible_video_count"] == 1
+    service = client.app.state.exclusion_service  # type: ignore[attr-defined]
+    from app.domain.exclusion import VideoExcludedError
+
+    with pytest.raises(VideoExcludedError, match="include keyword"):
+        service.assert_video_eligible(math_id)
+    assert client.get("/api/v1/videos", headers=headers).json()["total"] == 2
+    video = client.get(f"/api/v1/videos/{math_id}", headers=headers).json()
+    assert video["is_excluded"] is True
+    assert video["excluded_keywords"] == []
+    assert video["processing_status"] == "pending"
+    # Updating exclusions must not accidentally undo the include rule.
+    client.put("/api/v1/settings/exclusion-keywords", headers=headers, json={"keywords": ["Math"]})
+    assert client.get(f"/api/v1/videos/{math_id}", headers=headers).json()["is_excluded"] is True
+    client.put(endpoint, headers=headers, json={"keywords": ["IDO"]})
+    assert client.get(f"/api/v1/videos/{math_id}", headers=headers).json()["excluded_keywords"] == [
+        "Math"
+    ]
+    client.put(endpoint, headers=headers, json={"keywords": []})
+    assert client.get(f"/api/v1/videos/{gs_id}", headers=headers).json()["is_excluded"] is False
+    assert client.get(f"/api/v1/videos/{math_id}", headers=headers).json()["is_excluded"] is True
+    client.put("/api/v1/settings/exclusion-keywords", headers=headers, json={"keywords": []})
+    assert client.get("/api/v1/videos/summary", headers=headers).json()["eligible"] == 2
+
+
+def test_include_preferences_persist(exclusion_client: TestClient) -> None:
+    from app.repositories.settings import SettingsRepository
+
+    client = exclusion_client
+    client.put(
+        "/api/v1/settings/inclusion-keywords",
+        headers=admin_headers(client),
+        json={"keywords": ["IDO", "শিল্প উন্নয়ন"]},
+    )
+    repo = SettingsRepository(client.app.state.sessions)  # type: ignore[attr-defined]
+    assert repo.get_inclusion_keywords().keywords == ["IDO", "শিল্প উন্নয়ন"]

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from app.domain.discovery_settings import DiscoveryPreferences
 from app.domain.exclusion import DEFAULT_SUGGESTED_KEYWORDS
 from app.domain.pdfs import (
     COMPRESSION_MODE_DESCRIPTIONS,
@@ -73,6 +74,34 @@ def update_exclusion_keywords(
     )
 
 
+@router.get("/inclusion-keywords", response_model=ExclusionKeywordsResponse)
+def get_inclusion_keywords(service: ExclusionServiceDep) -> ExclusionKeywordsResponse:
+    settings = service.get_inclusion_settings()
+    summary = service._video_repo.get_summary()  # noqa: SLF001
+    return ExclusionKeywordsResponse(
+        keywords=settings.keywords,
+        suggested_keywords=[],
+        updated_at=settings.updated_at,
+        excluded_video_count=summary.excluded,
+        eligible_video_count=summary.eligible,
+    )
+
+
+@router.put("/inclusion-keywords", response_model=ExclusionKeywordsResponse)
+def update_inclusion_keywords(
+    payload: ExclusionKeywordsUpdateRequest, service: ExclusionServiceDep
+) -> ExclusionKeywordsResponse:
+    result = service.update_keywords(payload.keywords, inclusion=True)
+    return ExclusionKeywordsResponse(
+        keywords=result.settings.keywords,
+        suggested_keywords=[],
+        updated_at=result.settings.updated_at,
+        reevaluated_count=result.reevaluated_count,
+        excluded_video_count=result.excluded_video_count,
+        eligible_video_count=result.eligible_video_count,
+    )
+
+
 class PdfCompressionOption(BaseModel):
     mode: PdfCompressionMode
     label: str
@@ -119,6 +148,18 @@ def _get_settings_repo(request: Request) -> SettingsRepository:
 
 
 SettingsRepoDep = Annotated[SettingsRepository, Depends(_get_settings_repo)]
+
+
+@router.get("/discovery", response_model=DiscoveryPreferences)
+def get_discovery_settings(request: Request, repo: SettingsRepoDep) -> DiscoveryPreferences:
+    return repo.get_discovery_settings(request.app.state.settings.discovery_lookback_days)
+
+
+@router.put("/discovery", response_model=DiscoveryPreferences)
+def update_discovery_settings(
+    payload: DiscoveryPreferences, repo: SettingsRepoDep
+) -> DiscoveryPreferences:
+    return repo.save_discovery_settings(payload)
 
 
 @router.get("/pdf", response_model=PdfSettingsResponse)

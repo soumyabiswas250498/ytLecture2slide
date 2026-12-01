@@ -623,9 +623,14 @@ export function VideosPage() {
                       {video.is_excluded && (
                         <span
                           className="text-xs"
-                          title={`Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`}
+                          title={
+                            video.excluded_keywords.length
+                              ? `Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`
+                              : "Title does not match any include keyword"
+                          }
                         >
-                          {video.excluded_keywords.join(", ")}
+                          {video.excluded_keywords.join(", ") ||
+                            "No include keyword matched"}
                         </span>
                       )}
                     </td>

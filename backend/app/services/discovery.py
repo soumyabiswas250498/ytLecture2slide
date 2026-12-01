@@ -28,6 +28,7 @@ from app.domain.videos import (
 )
 from app.infrastructure.youtube_client import YouTubeApiClient, next_quota_reset_utc
 from app.repositories.channels import ChannelRepository
+from app.repositories.settings import SettingsRepository
 from app.repositories.videos import VideoRepository
 from app.services.exclusion import VideoExclusionService
 
@@ -94,12 +95,14 @@ class DiscoveryService:
         video_repo: VideoRepository,
         settings: Settings,
         exclusion_service: VideoExclusionService | None = None,
+        settings_repo: SettingsRepository | None = None,
     ) -> None:
         self._yt = youtube_client
         self._channel_repo = channel_repo
         self._video_repo = video_repo
         self._settings = settings
         self._exclusion_service = exclusion_service
+        self._settings_repo = settings_repo
 
     # ------------------------------------------------------------------
     # Public API
@@ -113,6 +116,8 @@ class DiscoveryService:
         start_requests = self._yt.requests_made
         start_searches = self._yt.search_quota_used
         try:
+            if lookback_days is None:
+                lookback_days = self._lookback_days()
             channels = self._channel_repo.list_all(is_active=True)
             summary.channels_checked = len(channels)
             for channel in channels:
@@ -145,7 +150,7 @@ class DiscoveryService:
                 return summary
             summary.channels_checked = 1
             try:
-                self._discover_channel(channel, summary)
+                self._discover_channel(channel, summary, lookback_days=self._lookback_days())
             except QuotaExhaustedError as exc:
                 logger.warning("Quota exhausted: %s", exc)
                 summary.errors.append(str(exc))
@@ -160,6 +165,13 @@ class DiscoveryService:
     # ------------------------------------------------------------------
     # Channel-level discovery
     # ------------------------------------------------------------------
+
+    def _lookback_days(self) -> int:
+        if self._settings_repo is None:
+            return self._settings.discovery_lookback_days
+        return self._settings_repo.get_discovery_settings(
+            self._settings.discovery_lookback_days
+        ).lookback_days
 
     def _discover_channel(
         self,

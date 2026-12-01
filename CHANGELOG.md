@@ -1,5 +1,13 @@
 # Changelog
 
+## Added — discovery preferences and include keywords (2026-12-01)
+
+- Add reusable Include/Exclude keyword editors with title-only matching and exclusion precedence.
+- Reassess existing video eligibility on save while preserving records, jobs and PDFs.
+- Add persisted 1–30-day discovery lookback settings, used by both manual discovery routes.
+- Explain missing inclusion matches in the Videos table and processing rejection messages.
+- Add backend, frontend and browser regression coverage. No dependencies or schema migrations.
+
 ## Release preparation — 2026-12-01
 
 - Review Phase 9.1–9.8 branch history, fallback preservation, security and automated checks.

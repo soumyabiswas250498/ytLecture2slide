@@ -17,6 +17,7 @@ from app.domain.videos import (
 )
 from app.infrastructure.youtube_client import YouTubeApiClient
 from app.repositories.channels import ChannelRepository
+from app.repositories.settings import SettingsRepository
 from app.repositories.videos import VideoRepository
 from app.services.discovery import DiscoveryService
 
@@ -51,6 +52,7 @@ def _get_discovery_service(request: Request) -> DiscoveryService:
         video_repo=video_repo,
         settings=settings,
         exclusion_service=exclusion_service,
+        settings_repo=SettingsRepository(request.app.state.sessions),
     )
 
 

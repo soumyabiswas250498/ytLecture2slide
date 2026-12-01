@@ -117,6 +117,36 @@ in the backend environment. Installation pairing tokens remain separate from adm
 Sessions persist across backend restarts, default to seven days, and expire on logout or
 administrator-secret change. Existing extension pairing stays independent and durable.
 
+## Discovery and title filtering settings
+
+In **Settings → Discover Videos**, set **Look back (days)** to a whole number from 1 to 30.
+The saved database preference overrides `DISCOVERY_LOOKBACK_DAYS` for subsequent manual discovery
+runs, for both all channels and an individual channel. Until saved, the environment default applies
+(`7` days by default). Changing the window does not remove already saved videos.
+
+**Include Keywords** and **Exclude Keywords** accept English/Bengali words and phrases, with
+case-insensitive, Unicode-aware whole-word matching against video **titles only**. Any include
+keyword can match; an empty include list leaves titles unrestricted. Exclusion always wins.
+For example, include `IDO` and exclude `Math`: `IDO History` is eligible, `IDO Math` is excluded,
+and `Clerkship History` is excluded even if its description advertises an IDO course.
+Saving either list immediately reassesses existing videos. Nonmatching videos remain listed as
+excluded with processing disabled; their records, processing history and PDFs are preserved.
+Already running work is not cancelled by a rule change.
+
+Channel search keywords still control the YouTube query (`*` uses uploads). Include keywords are
+an additional local eligibility rule; they do not broaden YouTube search. Use the Videos eligibility
+filter to display only eligible results. All new preferences persist in the existing `app_settings`
+table; no database schema migration or new environment variable is required.
+
+Administrator-only API additions (same authentication/CSRF policy as other settings):
+
+- `GET/PUT /api/v1/settings/inclusion-keywords`: PUT `{ "keywords": ["IDO"] }`;
+  response includes keywords, suggestions, update time, reassessed count and eligible/excluded counts,
+  matching the existing exclusion settings response. Maximum 200 keywords, 120 characters each;
+  empty or duplicate keywords return HTTP 422.
+- `GET/PUT /api/v1/settings/discovery`: `{ "lookback_days": 3 }`; values outside integer 1–30 return
+  HTTP 422. Both responses contain the effective saved value (or environment default on GET).
+
 ## Authentication and trusted LAN deployment
 
 Every workspace API and media endpoint requires authentication, including historical Canvas APIs.

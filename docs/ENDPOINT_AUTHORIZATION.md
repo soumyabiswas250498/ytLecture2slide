@@ -59,6 +59,10 @@ Public session GET exposes only a boolean for the login guard; POST verifies the
 | GET | `/api/v1/pipeline/runs` | administrator |
 | GET | `/api/v1/pipeline/runs/{run_id}` | administrator |
 | GET | `/api/v1/ready` | public |
+| GET | `/api/v1/settings/inclusion-keywords` | administrator |
+| PUT | `/api/v1/settings/inclusion-keywords` | administrator |
+| GET | `/api/v1/settings/discovery` | administrator |
+| PUT | `/api/v1/settings/discovery` | administrator |
 | GET | `/api/v1/settings/exclusion-keywords` | administrator |
 | PUT | `/api/v1/settings/exclusion-keywords` | administrator |
 | GET | `/api/v1/settings/pdf` | administrator |

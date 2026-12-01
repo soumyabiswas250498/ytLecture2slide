@@ -156,13 +156,19 @@ class CaptureService:
                 reasons = ", ".join(video.excluded_keywords)
                 return (
                     True,
-                    f"Video excluded by keywords: {reasons}" if reasons else "Video excluded",
+                    f"Video excluded by keywords: {reasons}"
+                    if reasons
+                    else "Video title does not match any include keyword",
                 )
         if self.exclusion is not None:
             match = self.exclusion.classify_title(title)
             if match.excluded:
                 reasons = ", ".join(match.matched_keywords)
-                return True, f"Video excluded by keywords: {reasons}"
+                return True, (
+                    f"Video excluded by keywords: {reasons}"
+                    if reasons
+                    else "Video title does not match any include keyword"
+                )
         return False, None
 
     def _has_valid_completed_pdf(

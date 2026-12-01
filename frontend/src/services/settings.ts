@@ -27,3 +27,35 @@ export function updateExclusionKeywords(
     exclusionKeywordsSchema,
   );
 }
+
+export function getInclusionKeywords(
+  signal?: AbortSignal,
+): Promise<ExclusionKeywordsResponse> {
+  return apiGet("settings/inclusion-keywords", exclusionKeywordsSchema, signal);
+}
+
+export function updateInclusionKeywords(
+  keywords: string[],
+): Promise<ExclusionKeywordsResponse> {
+  return apiPut(
+    "settings/inclusion-keywords",
+    { keywords },
+    exclusionKeywordsSchema,
+  );
+}
+
+const discoverySettingsSchema = z.object({
+  lookback_days: z.number().int().min(1).max(30),
+});
+
+export function getDiscoverySettings(signal?: AbortSignal) {
+  return apiGet("settings/discovery", discoverySettingsSchema, signal);
+}
+
+export function updateDiscoverySettings(lookbackDays: number) {
+  return apiPut(
+    "settings/discovery",
+    { lookback_days: lookbackDays },
+    discoverySettingsSchema,
+  );
+}

@@ -7,11 +7,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.domain.exclusion import ExclusionSettings
+from app.domain.discovery_settings import DiscoveryPreferences
+from app.domain.exclusion import KeywordSettings
 from app.domain.pdfs import PdfCompressionMode, PdfConfig
 from app.infrastructure.models import AppSettingRecord, utc_now
 
 EXCLUSION_KEYWORDS_KEY = "video_exclusion_keywords"
+INCLUSION_KEYWORDS_KEY = "video_inclusion_keywords"
+DISCOVERY_SETTINGS_KEY = "video_discovery_settings"
 PDF_GENERATION_SETTINGS_KEY = "pdf_generation_settings"
 
 
@@ -27,29 +30,41 @@ class SettingsRepository:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
 
-    def get_exclusion_keywords(self) -> ExclusionSettings:
+    def get_exclusion_keywords(self) -> KeywordSettings:
+        return self._get_keywords(EXCLUSION_KEYWORDS_KEY)
+
+    def get_inclusion_keywords(self) -> KeywordSettings:
+        return self._get_keywords(INCLUSION_KEYWORDS_KEY)
+
+    def _get_keywords(self, key: str) -> KeywordSettings:
         with self._sessions() as session:
-            record = session.get(AppSettingRecord, EXCLUSION_KEYWORDS_KEY)
+            record = session.get(AppSettingRecord, key)
             if record is None:
-                return ExclusionSettings(keywords=[], updated_at=None)
+                return KeywordSettings(keywords=[], updated_at=None)
             try:
                 parsed = json.loads(record.value_json)
             except json.JSONDecodeError:
                 parsed = []
             keywords = [str(item) for item in parsed] if isinstance(parsed, list) else []
-            return ExclusionSettings(
+            return KeywordSettings(
                 keywords=keywords,
                 updated_at=_ensure_utc(record.updated_at),
             )
 
-    def save_exclusion_keywords(self, keywords: list[str]) -> ExclusionSettings:
+    def save_exclusion_keywords(self, keywords: list[str]) -> KeywordSettings:
+        return self._save_keywords(EXCLUSION_KEYWORDS_KEY, keywords)
+
+    def save_inclusion_keywords(self, keywords: list[str]) -> KeywordSettings:
+        return self._save_keywords(INCLUSION_KEYWORDS_KEY, keywords)
+
+    def _save_keywords(self, key: str, keywords: list[str]) -> KeywordSettings:
         now = utc_now()
         payload = json.dumps(keywords, ensure_ascii=False)
         with self._sessions() as session:
-            record = session.get(AppSettingRecord, EXCLUSION_KEYWORDS_KEY)
+            record = session.get(AppSettingRecord, key)
             if record is None:
                 record = AppSettingRecord(
-                    key=EXCLUSION_KEYWORDS_KEY,
+                    key=key,
                     value_json=payload,
                     updated_at=now,
                 )
@@ -59,10 +74,34 @@ class SettingsRepository:
                 record.updated_at = now
             session.commit()
             session.refresh(record)
-            return ExclusionSettings(
+            return KeywordSettings(
                 keywords=list(keywords),
                 updated_at=_ensure_utc(record.updated_at),
             )
+
+    def get_discovery_settings(self, default_days: int) -> DiscoveryPreferences:
+        with self._sessions() as session:
+            record = session.get(AppSettingRecord, DISCOVERY_SETTINGS_KEY)
+            if record is None:
+                return DiscoveryPreferences(lookback_days=default_days)
+            return DiscoveryPreferences.model_validate_json(record.value_json)
+
+    def save_discovery_settings(self, preferences: DiscoveryPreferences) -> DiscoveryPreferences:
+        with self._sessions() as session:
+            record = session.get(AppSettingRecord, DISCOVERY_SETTINGS_KEY)
+            if record is None:
+                session.add(
+                    AppSettingRecord(
+                        key=DISCOVERY_SETTINGS_KEY,
+                        value_json=preferences.model_dump_json(),
+                        updated_at=utc_now(),
+                    )
+                )
+            else:
+                record.value_json = preferences.model_dump_json()
+                record.updated_at = utc_now()
+            session.commit()
+        return preferences
 
     def get_pdf_settings(
         self, default_config: PdfConfig | None = None

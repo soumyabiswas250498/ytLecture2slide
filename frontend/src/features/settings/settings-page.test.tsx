@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +30,28 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe("SettingsPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(settingsApi.getDiscoverySettings).mockResolvedValue({
+      lookback_days: 7,
+    });
+    vi.mocked(settingsApi.updateDiscoverySettings).mockImplementation(
+      async (lookback_days) => ({ lookback_days }),
+    );
+    vi.mocked(settingsApi.getInclusionKeywords).mockResolvedValue({
+      keywords: [],
+      suggested_keywords: [],
+      reevaluated_count: 0,
+      excluded_video_count: 1,
+      eligible_video_count: 3,
+    });
+    vi.mocked(settingsApi.updateInclusionKeywords).mockImplementation(
+      async (keywords) => ({
+        keywords,
+        suggested_keywords: [],
+        reevaluated_count: 4,
+        excluded_video_count: 3,
+        eligible_video_count: 1,
+      }),
+    );
     vi.mocked(settingsApi.getExclusionKeywords).mockResolvedValue({
       keywords: ["Math", "গণিত"],
       suggested_keywords: [
@@ -72,7 +94,9 @@ describe("SettingsPage", () => {
     expect(screen.getByText("গণিত")).toBeInTheDocument();
 
     const input = screen.getByLabelText("Add exclusion keyword");
-    const addBtn = screen.getByRole("button", { name: /Add keyword/i });
+    const addBtn = within(
+      screen.getByRole("region", { name: "Exclude Keywords" }),
+    ).getByRole("button", { name: /Add keyword/i });
 
     // Reject empty keyword
     await user.click(addBtn);
@@ -111,7 +135,11 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "Reasoning" }));
 
     // Save changes
-    await user.click(screen.getByRole("button", { name: /Save changes/i }));
+    await user.click(
+      within(
+        screen.getByRole("region", { name: "Exclude Keywords" }),
+      ).getByRole("button", { name: /Save changes/i }),
+    );
     await waitFor(() =>
       expect(settingsApi.updateExclusionKeywords).toHaveBeenCalledWith([
         "Mathematics",
@@ -122,6 +150,57 @@ describe("SettingsPage", () => {
     expect(
       await screen.findByText(/Saved 3 exclusion keywords/i),
     ).toBeInTheDocument();
+  });
+
+  it("saves inclusion keywords independently and validates duplicates", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />, { wrapper });
+    const section = within(
+      await screen.findByRole("region", { name: "Include Keywords" }),
+    );
+    const input = await section.findByLabelText("Add inclusion keyword");
+    await user.type(input, "IDO");
+    await user.click(section.getByRole("button", { name: "Add keyword" }));
+    await user.type(input, "ido");
+    await user.click(section.getByRole("button", { name: "Add keyword" }));
+    expect(section.getByRole("alert")).toHaveTextContent(
+      "already in the inclusion list",
+    );
+    await user.click(section.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(settingsApi.updateInclusionKeywords).toHaveBeenCalledWith(["IDO"]),
+    );
+    expect(settingsApi.updateExclusionKeywords).not.toHaveBeenCalled();
+  });
+
+  it("validates and saves the discovery window and reports failures", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />, { wrapper });
+    const input = await screen.findByLabelText("Look back (days)");
+    await user.clear(input);
+    await user.type(input, "31");
+    expect(
+      screen.getByRole("button", { name: "Save discovery settings" }),
+    ).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, "3");
+    vi.mocked(settingsApi.updateDiscoverySettings).mockRejectedValueOnce(
+      new Error("Save failed"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Save discovery settings" }),
+    );
+    expect(await screen.findByText("Save failed")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Save discovery settings" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Discovery settings saved",
+    );
+    expect(settingsApi.updateDiscoverySettings).toHaveBeenCalledWith(
+      3,
+      expect.anything(),
+    );
   });
 
   it("does not render PDF compression dropdown on Settings page", async () => {
