@@ -369,3 +369,10 @@ Use the pull-only [production Compose](compose.production.yml),
 GitHub Actions GHCR publication and self-hosted deployment remain Phase 9.9 work.
 No homelab deployment has been performed. Actual validation and release blockers:
 [Phase 9.8 report](docs/PHASE9_8_REPORT.md).
+
+### Automated production deployment — Phase 9.9
+
+Production workflow and operational status: [Phase 9.9 report](docs/PHASE9_9_REPORT.md).
+Only pushes to `production` deploy. Quality gates precede AMD64 image scanning/publication,
+versioned extension packaging and homelab deployment. See [HOMELAB](docs/HOMELAB.md) for runner,
+maintenance, backup and recovery details. Current acceptance status is recorded in the report.

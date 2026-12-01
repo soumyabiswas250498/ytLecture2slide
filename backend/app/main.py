@@ -66,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             app.state.engine = engine
             app.state.sessions = sessions
+            app.state.maintenance_ready = inspect(engine).has_table("app_settings")
             app.state.storage = storage
             video_repo = VideoRepository(sessions)
             app.state.exclusion_service = VideoExclusionService(

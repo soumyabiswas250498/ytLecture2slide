@@ -721,3 +721,11 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - Investigated four-worker orchestration; live verification remains user-only. Acquisition, QUIC
   diagnostics, retry policy and 512 MiB memory limit are unchanged.
 - See `docs/PHASE9_5_CORRECTIONS_REPORT.md` for actual checks and manual verification.
+
+## Phase 9.9 — production deployment automation (in progress)
+
+- Merge manually accepted stream pipeline after passing latest PR CI; retain Canvas fallback.
+- Add production-only reusable Quality gates, scanned AMD64 GHCR image pair and extension artifact.
+- Add persistent maintenance gate, conservative drain, offline full backup and schema-aware rollback.
+- Add dedicated runner installer/pre-job guard and deployment regression checks.
+- Production installation and full pipeline acceptance remain pending; see Phase 9.9 report.

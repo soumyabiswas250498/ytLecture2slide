@@ -1,0 +1,157 @@
+name: Production
+on:
+  push:
+    branches: [production]
+permissions:
+  contents: read
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+jobs:
+  quality:
+    uses: ./.github/workflows/ci.yml
+  images:
+    needs: quality
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${COMPONENT}" >> "$GITHUB_OUTPUT"
+        env:
+          COMPONENT: ${{ matrix.component }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.component }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify target architecture and runtime
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          if [ "$COMPONENT" = backend ]; then
+            docker run --rm --entrypoint python "$IMAGE" -c "import os, subprocess, pymupdf; assert os.getuid() != 0; subprocess.run(['ffmpeg', '-version'], check=True, stdout=subprocess.DEVNULL); subprocess.run(['ffprobe', '-version'], check=True, stdout=subprocess.DEVNULL)"
+          else
+            docker run --rm --entrypoint nginx "$IMAGE" -t
+          fi
+      - name: Scan OS and application dependencies before publication
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+      - name: Publish verified image and record immutable digest
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .RepoDigests}}' > digests.json
+          python3 - <<'PY'
+          import json, os, re
+          image = os.environ['IMAGE']
+          references = json.load(open('digests.json'))
+          reference = next(r for r in references if r.startswith(image + '@'))
+          assert re.fullmatch(re.escape(image) + r'@sha256:[0-9a-f]{64}', reference)
+          json.dump({'revision': os.environ['GITHUB_SHA'], 'image': reference}, open(os.environ['COMPONENT'] + '.json', 'w'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.component }}-${{ github.sha }}
+          path: ${{ matrix.component }}.json
+          if-no-files-found: error
+  extension:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci
+        working-directory: extension
+      - name: Build production extension
+        working-directory: extension
+        env:
+          CAPTURE_BACKEND_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
+          CAPTURE_ALLOW_LAN_HTTP: ${{ vars.PRODUCTION_ALLOW_LAN_HTTP }}
+        run: |
+          test -n "$CAPTURE_BACKEND_ORIGIN"
+          npm run build
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('dist/manifest.json')).version")
+          cd dist
+          zip -qr "../lecture-stream-extension-$VERSION-$GITHUB_SHA.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-extension-${{ github.sha }}
+          path: extension/lecture-stream-extension-*.zip
+          if-no-files-found: error
+  release:
+    needs: [images, extension]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*-${{ github.sha }}
+          merge-multiple: true
+      - name: Bind matching image pair to tested commit
+        run: |
+          python3 - <<'PY'
+          import json, os
+          pair = {c: json.load(open(c + '.json')) for c in ('backend', 'frontend')}
+          assert all(v['revision'] == os.environ['GITHUB_SHA'] for v in pair.values())
+          json.dump({'revision': os.environ['GITHUB_SHA'], **{c: v['image'] for c, v in pair.items()}}, open('release.json', 'w'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-release-${{ github.sha }}
+          path: release.json
+          if-no-files-found: error
+  deploy:
+    needs: release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    environment: production
+    runs-on: [self-hosted, linux, x64, ytlecture2slide-production]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-release-${{ github.sha }}
+          path: release-input
+      - name: Deploy tested digest pair
+        env:
+          DEPLOYMENT_ROOT: ${{ vars.DEPLOYMENT_ROOT }}
+          PRODUCTION_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          test -n "$DEPLOYMENT_ROOT"
+          python3 deploy/homelab_deploy.py --root "$DEPLOYMENT_ROOT" --source "$GITHUB_WORKSPACE" --release release-input/release.json --revision "$GITHUB_SHA"

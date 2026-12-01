@@ -1,7 +1,9 @@
 name: Quality
 on:
   push:
+    branches-ignore: [production]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -22,6 +24,14 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest
+      - name: Deployment safety checks
+        working-directory: .
+        run: |
+          uv run --project backend ruff check --config backend/pyproject.toml deploy
+          uv run --project backend ruff format --config backend/pyproject.toml --check deploy
+          uv run --project backend mypy --config-file backend/pyproject.toml deploy
+          python3 -m unittest discover -s deploy -p 'test_*.py'
+          bash -n deploy/install-runner.sh deploy/runner-guard.sh
       - run: uv run alembic upgrade head && uv run alembic check
   frontend:
     runs-on: ubuntu-latest
