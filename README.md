@@ -357,8 +357,9 @@ cannot establish that a video is live. No success is reported until existing int
 ## Experimental branch release preparation
 
 Phase 9.1–9.8 merge preparation and automated verification are recorded in
-[the release preparation report](docs/RELEASE_PREPARATION_REPORT.md). Merge requires passing
-GitHub Actions and explicit user manual acceptance and merge approval. Phase 9.9 remains deferred.
+[the release preparation report](docs/RELEASE_PREPARATION_REPORT.md). The approved experimental PR
+was merged after passing GitHub Actions and user acceptance.
+Current deployment evidence is recorded in the [Phase 9.9 report](docs/PHASE9_9_REPORT.md).
 
 ## Homelab production preparation — Phase 9.8
 
@@ -366,13 +367,14 @@ Production targets **linux/amd64 only**, including builds from Apple Silicon.
 Use the pull-only [production Compose](compose.production.yml),
 [private environment template](deploy/production.env.example), and
 [homelab installation/backup/rollback guide](docs/HOMELAB.md).
-GitHub Actions GHCR publication and self-hosted deployment remain Phase 9.9 work.
-No homelab deployment has been performed. Actual validation and release blockers:
-[Phase 9.8 report](docs/PHASE9_8_REPORT.md).
+Phase 9.8 preparation evidence remains in the [Phase 9.8 report](docs/PHASE9_8_REPORT.md).
+The subsequent automated deployment is documented below.
 
 ### Automated production deployment — Phase 9.9
 
 Production workflow and operational status: [Phase 9.9 report](docs/PHASE9_9_REPORT.md).
 Only pushes to `production` deploy. Quality gates precede AMD64 image scanning/publication,
 versioned extension packaging and homelab deployment. See [HOMELAB](docs/HOMELAB.md) for runner,
-maintenance, backup and recovery details. Current acceptance status is recorded in the report.
+maintenance, backup and recovery details. The verified deployment is available at
+http://192.168.0.100:8080 on the trusted LAN. Private image digests, extension artifact, actual
+checks and accepted limitations are recorded in the report.

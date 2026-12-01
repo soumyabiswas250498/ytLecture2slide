@@ -202,10 +202,12 @@ only after verifying no active deployment owns them. New production packages use
 `-production-frontend`. CI verifies GHCR reports private visibility before producing a deployable
 manifest. The original code-only image packages were observed publicly accessible; the user
 requested replacement private names. Existing public packages are retained without deletion.
+Both replacement package settings were changed to Private with explicit user approval; anonymous pulls were independently denied (401).
+Do not assume repository visibility determines package visibility; verify each package before use.
 
 Repository variables: `PRODUCTION_ORIGIN`, `PRODUCTION_ALLOW_LAN_HTTP`, `DEPLOYMENT_ROOT`.
 Use the same origin in the server configuration and extension build. For this inspected homelab the
-planned settings are `http://192.168.0.100:8080`, `true`, `/opt/ytlecture2slide`. These are deployment
+deployed settings are `http://192.168.0.100:8080`, `true`, `/opt/ytlecture2slide`. These are deployment
 settings, not application constants. Production environment permits only the production branch.
 Protect production against deletion, force pushes and failing required Quality checks; promote only
 verified main commits. Workflow concurrency and host flock prevent simultaneous deployments.

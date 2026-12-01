@@ -6,8 +6,8 @@ Phase 9.1–9.8 implementation is committed on `experiment/stream-download-captu
 Current authorization permits release review, focused blocking fixes, commits, push and a PR
 targeting `main`, superseding historical commit/push restrictions below. See
 [verification and security findings](docs/RELEASE_PREPARATION_REPORT.md).
-Merge awaits passing GitHub Actions plus explicit user manual acceptance and merge approval.
-Phase 9.9, production branch creation and homelab deployment remain deferred.
+The approved experimental PR was merged after passing GitHub Actions and user acceptance.
+Phase 9.9 deployment status and remaining work are recorded at the end of this plan.
 
 ## Stream upload HTTP 413 correction — 2026-12-01
 
@@ -413,14 +413,20 @@ Current authorized scope supersedes earlier phase gates. Production is AMD64 onl
 Audit/regression, read-only ShellHub inspection, pull-only GHCR Compose, LAN restrictions and
 verified offline backup/isolated restore are prepared; see [actual status](docs/PHASE9_8_REPORT.md).
 Release candidate: v0.1.0, subject to documented blockers and manual acceptance.
-Phase 9.9 (GHCR publishing workflow, self-hosted runner and deployment automation) remains unimplemented
-and requires explicit approval. No server deployment, commit, push or merge is authorized in 9.8.
+At Phase 9.8 completion, Phase 9.9 remained unimplemented and required separate approval.
+That approval and subsequent deployment are recorded below; the Phase 9.8 report is historical.
 
-## Phase 9.9 — production automation (in progress)
+## Phase 9.9 — production automation (complete, 2026-12-01)
 
 - [x] Verify approved experimental PR CI, merge into main, retain Canvas fallback.
 - [x] Create feature/homelab-cicd; implement production-only workflow and maintenance/deployment safety.
-- [ ] Verify CI/CD PR checks and merge into main.
-- [ ] Install and verify dedicated trusted runner; protect production branch/environment.
-- [ ] Publish scanned AMD64 digest pair and production extension; complete first deployment.
-- [ ] Verify backup/rollback, LAN/auth/media health, and final Phase 9.9 report.
+- [x] Verify CI/CD PR checks and merge into main.
+- [x] Install and verify dedicated trusted runner; protect production branch/environment.
+- [x] Publish scanned AMD64 digest pair and production extension; complete first deployment.
+- [x] Complete requested private-image replacement and verified backed-up update.
+- [x] Verify actual update backup, rollback regression/isolated restore, LAN/auth/media health, and final report.
+
+Production `1e4a8933c470b30ace640efc6306e954691a8609` is healthy at
+http://192.168.0.100:8080. Both replacement images are private; all Production jobs passed.
+See [Phase 9.9 report](docs/PHASE9_9_REPORT.md) for digests, evidence and accepted limitations.
+No later phase started.

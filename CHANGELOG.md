@@ -722,13 +722,15 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
   diagnostics, retry policy and 512 MiB memory limit are unchanged.
 - See `docs/PHASE9_5_CORRECTIONS_REPORT.md` for actual checks and manual verification.
 
-## Phase 9.9 — production deployment automation (in progress)
+## Phase 9.9 — production deployment automation (2026-12-01)
 
 - Merge manually accepted stream pipeline after passing latest PR CI; retain Canvas fallback.
 - Add production-only reusable Quality gates, scanned AMD64 GHCR image pair and extension artifact.
 - Add persistent maintenance gate, conservative drain, offline full backup and schema-aware rollback.
 - Add dedicated runner installer/pre-job guard and deployment regression checks.
-- Production installation and full pipeline acceptance remain pending; see Phase 9.9 report.
+- Install persistent guarded runner and protect production branch/environment. Complete automated
+  deployment and private-image update, including verified full backup and LAN/auth/database checks;
+  see `docs/PHASE9_9_REPORT.md` for actual results and accepted risks.
 
 - Address confirmed image findings with Debian Trixie/native-package updates, removal of build-only
   uv tools, supported Nginx and patched Alpine packages; retain non-root runtime.
@@ -738,3 +740,6 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - First protected production deployment passed all gates and LAN health checks.
 - Replace unexpectedly public code-only image packages with requested new private names and enforce
   package visibility before issuing a deployable digest manifest. Original packages remain retained.
+
+- Verify both replacement packages are private, deny anonymous pulls and complete all nine
+  Production jobs at `1e4a8933c470b30ace640efc6306e954691a8609`; runner returns online/idle.
