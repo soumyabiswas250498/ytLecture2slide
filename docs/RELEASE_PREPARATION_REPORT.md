@@ -58,8 +58,9 @@ records or homelab configuration touched. No containers started by this release 
 Existing `.github/workflows/ci.yml` Quality workflow reviewed: push/PR triggers, backend native
 FFmpeg setup and checks/migrations, frontend and extension checks/builds, isolated Docker integration
 and persistence checks. Both Compose services retain `linux/amd64`; integration asserts x86-64.
-The user explicitly permits existing GitHub-hosted CI Playwright tests. Workflow is unchanged by
-release preparation. Final PR/CI outcome is reported in the PR and completion report after push.
+The user explicitly permits existing GitHub-hosted CI Playwright tests. Release preparation adds
+FFmpeg installation to the integration runner, whose synthetic video tests need the native tool
+independently of the backend job. Final PR/CI outcome is reported in the PR and completion report.
 
 Manual browser acceptance belongs to the user. Merge requires all CI jobs passing and explicit
 user confirmation of manual acceptance and merge approval. Historical production-release blockers
@@ -80,8 +81,13 @@ label and queued work left by the historical compatibility test. Updated the sel
 Start processing action and explicitly cancelled only that test's newly queued fixture job, retaining
 queue assertions and preventing interference with later worker-claim tests.
 
+Run `46573801629` reached synthetic media generation and exposed missing runner FFmpeg
+(`spawnSync ffmpeg ENOENT`), with a subsequent active-lease readiness failure. Added explicit FFmpeg
+installation to the existing integration job; no deployment/publishing job or new package added.
+
 Files changed: `.gitignore`, `README.md`, `PLANS.md`, `CHANGELOG.md`; created this report.
 CI correction also creates `frontend/e2e/fixtures.ts` and updates seven `frontend/e2e/*.spec.ts` files.
+The existing `.github/workflows/ci.yml` integration job now installs its required native media tool.
 Architecture/API/runtime changes: none. Dependencies added: none. Existing fallback branch and POC
 preserved; no history rewritten. Required independent checks pass locally. GitHub CI must be verified
 on the final PR head; report conflicts or confirmed blocking failures before merge.

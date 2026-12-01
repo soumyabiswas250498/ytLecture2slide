@@ -9,6 +9,7 @@
   retain session-expiry assertions against the dedicated login page.
 - Align the stream E2E processing action label and clean up its predecessor's queued fixture work
   so later worker claims remain isolated.
+- Install FFmpeg in the existing CI integration job for synthetic media tests, matching backend setup.
 
 ## Prepared — Phase 9.8 (2026-12-01)
 

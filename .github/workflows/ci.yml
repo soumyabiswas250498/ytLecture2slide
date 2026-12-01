@@ -74,6 +74,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen --project backend
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci --prefix frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
