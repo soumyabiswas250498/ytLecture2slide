@@ -32,9 +32,12 @@ test("stream queue and historical screenshot/PDF compatibility", async ({
   expect(queuedJobs).toHaveLength(1);
   expect(
     (
-      await page.request.post(`/api/v1/stream/jobs/${queuedJobs[0].id}/cancel`, {
-        headers: csrf,
-      })
+      await page.request.post(
+        `/api/v1/stream/jobs/${queuedJobs[0].id}/cancel`,
+        {
+          headers: csrf,
+        },
+      )
     ).ok(),
   ).toBeTruthy();
   // Historical artifacts are installed by the isolated fixture seeder.
