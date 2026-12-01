@@ -7,6 +7,8 @@
 - Record merge gates and verification in `docs/RELEASE_PREPARATION_REPORT.md`; no runtime changes or dependencies.
 - Fix confirmed CI setup failures by signing protected E2E pages in through the current login form;
   retain session-expiry assertions against the dedicated login page.
+- Align the stream E2E processing action label and clean up its predecessor's queued fixture work
+  so later worker claims remain isolated.
 
 ## Prepared — Phase 9.8 (2026-12-01)
 

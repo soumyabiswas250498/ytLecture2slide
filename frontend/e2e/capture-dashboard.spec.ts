@@ -23,6 +23,20 @@ test("stream queue and historical screenshot/PDF compatibility", async ({
     path: testInfo.outputPath("videos.png"),
     fullPage: true,
   });
+  // Do not leave this test's queued work available to later worker-claim tests.
+  const queued = await page.request.get(
+    "/api/v1/stream/dashboard/jobs?search=Phase%208.2E%20capture%20fixture",
+  );
+  expect(queued.ok()).toBeTruthy();
+  const queuedJobs = (await queued.json()).items as { id: string }[];
+  expect(queuedJobs).toHaveLength(1);
+  expect(
+    (
+      await page.request.post(`/api/v1/stream/jobs/${queuedJobs[0].id}/cancel`, {
+        headers: csrf,
+      })
+    ).ok(),
+  ).toBeTruthy();
   // Historical artifacts are installed by the isolated fixture seeder.
   const response = await page.request.get(
     "/api/v1/capture/dashboard/jobs?search=Historical%20Canvas%20fixture",

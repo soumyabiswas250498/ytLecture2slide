@@ -75,6 +75,11 @@ Secret key form and asserts Logout; updated seven suites to use it. Session-expi
 check the dedicated login redirect/form. No authentication code or test skips changed. Validation
 uses local non-browser frontend checks and the authorized GitHub-hosted E2E rerun.
 
+Second integration run `46573497728` passed 15 of 17 tests, exposing an obsolete processing-button
+label and queued work left by the historical compatibility test. Updated the selector to the current
+Start processing action and explicitly cancelled only that test's newly queued fixture job, retaining
+queue assertions and preventing interference with later worker-claim tests.
+
 Files changed: `.gitignore`, `README.md`, `PLANS.md`, `CHANGELOG.md`; created this report.
 CI correction also creates `frontend/e2e/fixtures.ts` and updates seven `frontend/e2e/*.spec.ts` files.
 Architecture/API/runtime changes: none. Dependencies added: none. Existing fallback branch and POC

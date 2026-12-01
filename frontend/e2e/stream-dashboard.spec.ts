@@ -23,10 +23,10 @@ test("stream UI lifecycle through fixture upload, native processing, artifacts a
     }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Queue stream processing", exact: true }),
+    page.getByRole("button", { name: "Start processing", exact: true }),
   ).toHaveCount(1);
   await page
-    .getByRole("button", { name: "Queue stream processing", exact: true })
+    .getByRole("button", { name: "Start processing", exact: true })
     .click();
   await expect
     .poll(
