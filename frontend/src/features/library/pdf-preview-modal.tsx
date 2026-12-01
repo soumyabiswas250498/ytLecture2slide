@@ -5,12 +5,14 @@ import { pdfDownloadUrl, pdfPreviewUrl } from "@/services/pdfs";
 export function PdfPreviewModal({
   open,
   videoId,
+  captureJobId,
   title,
   filename,
   onClose,
 }: {
   open: boolean;
   videoId: number | null;
+  captureJobId?: string | null;
   title: string;
   filename?: string | null;
   onClose: () => void;
@@ -30,7 +32,7 @@ export function PdfPreviewModal({
               Original-resolution lossless PDF preview
             </span>
             <a
-              href={pdfDownloadUrl(videoId)}
+              href={pdfDownloadUrl(videoId, captureJobId)}
               download={filename ?? undefined}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-white px-3 text-xs font-medium text-foreground hover:bg-muted"
             >
@@ -40,7 +42,7 @@ export function PdfPreviewModal({
           </div>
           <iframe
             title={`PDF preview for ${title}`}
-            src={pdfPreviewUrl(videoId)}
+            src={pdfPreviewUrl(videoId, captureJobId)}
             className="min-h-[70vh] w-full flex-1 rounded-lg border border-border bg-muted/20"
           />
         </div>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lecture downloads</title>
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M5 5h14v14H5zM9 9l6 3-6 3V9Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <div>
+          <h1>Lecture downloads</h1>
+          <p class="subtitle">Browser extension</p>
+        </div>
+      </header>
+
+      <section class="connection-panel" aria-label="Backend connection">
+        <p id="connection" class="connection-status" role="status">
+          Checking backend…
+        </p>
+        <details id="connection-settings">
+          <summary>Connection settings</summary>
+          <section id="backend-config" class="input-section">
+            <label for="backend-url">Backend URL</label>
+            <input
+              id="backend-url"
+              type="url"
+              placeholder="http://localhost:8080"
+              autocomplete="off"
+            />
+            <button id="save-backend-url" type="button" class="btn">
+              Save URL
+            </button>
+          </section>
+          <section id="saved-backend" hidden>
+            <p id="saved-url"></p>
+            <div class="actions">
+              <button id="connect-dashboard" type="button" class="btn primary">
+                Connect to backend
+              </button>
+              <button id="clear-connection" type="button" class="btn">
+                Clear connection
+              </button>
+            </div>
+            <p class="notice">
+              Clearing disconnects this browser and releases locally retained
+              media.
+            </p>
+          </section>
+        </details>
+      </section>
+
+      <section class="worker-controls" aria-labelledby="downloads-heading">
+        <div class="worker-control-heading">
+          <h2 id="downloads-heading">Workers</h2>
+          <p id="worker-status" role="status">Checking workers…</p>
+        </div>
+        <button id="toggle-workers" type="button" class="btn primary" disabled>
+          Start workers
+        </button>
+      </section>
+
+      <section class="worker-section" aria-labelledby="downloads-heading">
+        <section class="queue-section" aria-label="Worker activity">
+          <div id="empty-state" class="empty">
+            <span class="empty-symbol" aria-hidden="true">↓</span
+            ><strong>No assignments yet</strong
+            ><span>Queued lectures will appear here.</span>
+          </div>
+          <ul id="workers" class="queue-list" aria-live="polite"></ul>
+        </section>
+        <p class="notice stop-note">
+          Current transfers finish safely when stopped.
+        </p>
+      </section>
+
+      <p id="error" role="alert"></p>
+      <footer class="footer">
+        <div class="worker-summary">
+          <p id="active-workers" class="summary" role="status"></p>
+          <p class="notice" title="Maximum download workers">
+            Worker count: Dashboard → Settings.
+          </p>
+        </div>
+        <p id="retention"></p>
+        <details class="logs-section">
+          <summary>Diagnostics</summary>
+          <div class="logs-actions">
+            <button id="copy-logs" type="button" class="btn small">
+              Copy full logs
+            </button>
+            <button id="clear-logs" type="button" class="btn small">
+              Clear logs
+            </button>
+          </div>
+          <pre id="logs" class="logs-box" role="log"></pre>
+        </details>
+      </footer>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>

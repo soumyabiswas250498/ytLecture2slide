@@ -26,7 +26,6 @@ def migrated_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "database" / "app.db"))
-    monkeypatch.setenv("TEMP_DIR", str(tmp_path / "jobs"))
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(alembic_cfg, "head")
     with TestClient(

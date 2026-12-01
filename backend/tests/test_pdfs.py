@@ -2,15 +2,13 @@
 
 import io
 import threading
-import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-import cv2
-import numpy as np
 import pymupdf
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -21,13 +19,6 @@ from app.domain.pdfs import (
     PdfDocumentMetadata,
     PdfError,
     PdfImageInput,
-)
-from app.domain.slides import (
-    FrameDecision,
-    Slide,
-    SlideConfig,
-    SlideManifest,
-    SlideQuality,
 )
 from app.domain.videos import LivestreamStatus
 from app.infrastructure.database import create_database_engine, session_factory
@@ -45,177 +36,101 @@ from app.repositories.videos import VideoRepository
 
 
 def _make_png(path: Path, width: int, height: int, color: tuple[int, int, int], label: str) -> None:
+    import random
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    img = np.full((height, width, 3), color, dtype=np.uint8)
-    cv2.putText(
-        img,
-        label,
-        (24, max(40, height // 2)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1.0,
-        (15, 15, 15),
-        2,
-        cv2.LINE_AA,
+    rng = random.Random(label)
+    samples = bytes(
+        max(0, min(255, color[i % 3] + rng.randrange(-15, 10))) for i in range(width * height * 3)
     )
-    assert cv2.imwrite(str(path), img)
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, False)
+    pixmap.save(str(path))
 
 
 def _setup_video_with_slides(
     tmp_path: Path,
     *,
     youtube_id: str = "vid_pdf_001",
-    title: str = "WBPSC IDO History Class 01",
+    title: str = "History Lecture",
     channel_name: str = "BSSEI Competitive",
     slide_count: int = 3,
     is_excluded: bool = False,
     include_uncertain: bool = False,
 ) -> tuple[Settings, int, Path]:
-    storage = tmp_path / "storage"
-    db_path = storage / "database" / "app.db"
-    settings = Settings(
-        app_env="test",
-        storage_dir=storage,
-        temp_dir=storage / "jobs",
-        database_path=db_path,
-        pdf_dir=storage / "pdfs",
-        pdf_min_free_disk_mb=0,
-    )
-    storage.mkdir(parents=True, exist_ok=True)
-    (storage / "database").mkdir(parents=True, exist_ok=True)
-    engine = create_database_engine(db_path)
     from app.infrastructure.database import Base
+    from app.infrastructure.models import utc_now
 
+    storage = tmp_path / "storage"
+    settings = Settings(_env_file=None, app_env="test", storage_dir=storage, pdf_min_free_disk_mb=0)
+    assert settings.database_path is not None
+    settings.database_path.parent.mkdir(parents=True, exist_ok=True)
+    engine = create_database_engine(settings.database_path)
     Base.metadata.create_all(engine)
     sessions = session_factory(engine)
-    channels = ChannelRepository(sessions)
-    videos = VideoRepository(sessions)
-
-    ch = channels.create(
+    channel = ChannelRepository(sessions).create(
         ChannelCreateInput(
             name=channel_name,
-            channel_url=f"https://www.youtube.com/@{channel_name.replace(' ', '')}",
+            channel_url="https://www.youtube.com/@historical",
             youtube_channel_id=None,
             sample_video_url=None,
-            search_keyword="IDO",
+            search_keyword="lecture",
             is_active=True,
         )
     )
-    video, _ = videos.create_or_skip(
-        channel_id=ch.id,
+    video, _ = VideoRepository(sessions).create_or_skip(
+        channel_id=channel.id,
         youtube_video_id=youtube_id,
         title=title,
-        description="Lecture description",
+        description="Historical lecture",
         video_url=f"https://www.youtube.com/watch?v={youtube_id}",
         thumbnail_url=None,
         duration_seconds=3600,
-        published_at=datetime(2026, 11, 20, 10, 0, tzinfo=UTC),
+        published_at=datetime(2026, 11, 20, tzinfo=UTC),
         livestream_status=LivestreamStatus.NONE,
-        discovered_at=datetime(2026, 11, 20, 12, 0, tzinfo=UTC),
+        discovered_at=utc_now(),
         is_excluded=is_excluded,
         excluded_keywords=["Math"] if is_excluded else None,
     )
-
-    assert settings.frame_dir is not None
-    assert settings.temp_dir is not None
-    ext_dir = settings.frame_dir / str(video.id) / "gen_ext_1"
-    slide_dir = settings.temp_dir / "slides" / str(video.id) / ("a" * 32)
-    ext_dir.mkdir(parents=True, exist_ok=True)
-    slide_dir.mkdir(parents=True, exist_ok=True)
-
-    slides: list[Slide] = []
-    decisions: list[FrameDecision] = []
+    slide_dir = storage / "jobs" / "slides" / str(video.id) / ("a" * 32)
+    slide_dir.mkdir(parents=True)
+    (slide_dir / "manifest.json").write_text('{"historical":true}')
+    images = []
     for idx in range(slide_count):
-        ts = float(idx * 60)
-        frame_name = f"frame_{int(ts * 1000):09d}.png"
-        slide_name = f"slide_{idx + 1:05d}.png"
-        _make_png(
-            ext_dir / frame_name,
-            320,
-            180,
-            (240 - idx * 15, 240, 245),
-            f"Q{idx + 1} t={int(ts)}s",
-        )
-        _make_png(
-            slide_dir / slide_name,
-            320,
-            180,
-            (240 - idx * 15, 240, 245),
-            f"Slide {idx + 1}",
-        )
-        uncertain = include_uncertain and idx == slide_count - 1
-        slides.append(
-            Slide(
-                slide_id=f"slide_{idx + 1:05d}",
-                source_frame_ids=[frame_name],
-                source_timestamps=[ts],
-                processed_image_path=slide_name,
-                cropped_image_path=frame_name,
-                original_image_path=frame_name,
-                board_coordinates=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
-                reconstruction_method="original",
-                quality=SlideQuality(
-                    obstruction_fraction=0.25 if uncertain else 0.01,
-                    unresolved_fraction=0.10 if uncertain else 0.0,
-                    sharpness=100.0,
-                    visible_coverage=0.75 if uncertain else 0.99,
-                    clarity_score=80.0,
-                    crop_reliability="full_frame",
-                    grouping_confidence="low" if uncertain else "high",
-                ),
-                quality_category="uncertain" if uncertain else "clear_original",
-                duplicate_group=f"grp_{idx + 1}",
-                fallback=False,
-                incomplete=uncertain,
-                manual_review=uncertain,
-            )
-        )
-        decisions.append(
-            FrameDecision(
-                frame_id=frame_name,
-                timestamp=ts,
-                action="retained",
-                slide_id=f"slide_{idx + 1:05d}",
-                reason="Distinct slide",
-            )
-        )
-
-    manifest = SlideManifest(
-        video_id=video.id,
-        extraction_directory=str(ext_dir),
-        configuration=SlideConfig(),
-        slides=slides,
-        decisions=decisions,
-        input_count=slide_count,
-        duplicate_count=0,
-        processing_duration=1.2,
-    )
-    (slide_dir / "manifest.json").write_text(manifest.model_dump_json())
-
+        path = slide_dir / f"slide_{idx + 1:05d}.png"
+        _make_png(path, 320, 180, (240, 240, 245), f"Slide {idx}")
+        images.append(PdfImageInput(image_path=path, timestamp_seconds=idx * 60))
     with sessions() as session:
         session.add(
             ExtractionRecord(
                 video_id=video.id,
-                status="extracted",
-                requested=False,
-                progress=100.0,
-                frame_count=slide_count,
-                frame_directory=str(ext_dir),
-                manifest_path=str(ext_dir / "manifest.json"),
+                frame_directory=str(storage / "jobs" / "frames"),
             )
         )
-        session.add(
-            SlideProcessingRecord(
-                video_id=video.id,
-                status="processed",
-                requested=False,
-                progress=100.0,
-                input_count=slide_count,
-                output_count=slide_count,
-                output_directory=str(slide_dir),
-            )
-        )
+        session.add(SlideProcessingRecord(video_id=video.id, output_directory=str(slide_dir)))
         session.commit()
-
+    filename = build_pdf_filename(
+        published_at=video.published_at,
+        channel_name=channel_name,
+        title=title,
+        youtube_video_id=youtube_id,
+    )
+    assert settings.pdf_dir is not None
+    result = PyMuPdfGenerator().generate(
+        images,
+        PdfDocumentMetadata(title=title, channel_name=channel_name),
+        settings.pdf_dir / filename,
+        config=PdfConfig(min_free_disk_mb=0),
+    )
+    PdfRepository(sessions).save(
+        video.id,
+        status="generated",
+        source_slide_generation=slide_dir.name,
+        pdf_path=str(result.output_path),
+        pdf_filename=filename,
+        page_count=result.page_count,
+        file_size_bytes=result.file_size_bytes,
+        completed_at=utc_now(),
+    )
     engine.dispose()
     return settings, video.id, slide_dir
 
@@ -277,11 +192,10 @@ def test_core_pdf_generator_lossless_chronology_metadata_and_footer(tmp_path: Pa
             assert rects[0].y1 <= expected_dims[i][1] + 0.5
 
         # Verify pixel-exact lossless preservation on page 1
-        orig_bgr = cv2.imread(str(img1), cv2.IMREAD_COLOR)
+        original = pymupdf.Pixmap(str(img1))
         ext1 = doc.extract_image(doc[0].get_images(full=True)[0][0])
-        decoded = cv2.imdecode(np.frombuffer(ext1["image"], dtype=np.uint8), cv2.IMREAD_COLOR)
-        assert orig_bgr is not None and decoded is not None
-        assert np.array_equal(orig_bgr, decoded)
+        decoded = pymupdf.Pixmap(ext1["image"])
+        assert original.samples == decoded.samples
 
 
 def test_core_pdf_generator_arbitrary_local_paths_and_bengali_text(tmp_path: Path) -> None:
@@ -370,33 +284,21 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         include_uncertain=True,
     )
     with TestClient(create_app(settings)) as client:
-        # 1. Generate PDF
-        res = client.post(f"/api/v1/videos/{video_id}/pdf", json={})
-        assert res.status_code == 202
-
-        # Poll until generated
-        deadline = time.monotonic() + 10.0
-        state = None
-        while time.monotonic() < deadline:
-            r = client.get(f"/api/v1/videos/{video_id}/pdf")
-            assert r.status_code == 200
-            state = r.json()
-            if state["status"] in {"generated", "failed"}:
-                break
-            time.sleep(0.05)
-
-        assert state is not None
+        state = client.get(f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client)).json()
         assert state["status"] == "generated"
-        assert state["page_count"] == 3  # includes uncertain/incomplete slide!
+        assert state["page_count"] == 3
         assert state["source_slide_generation"] == slide_dir.name
-        assert state["file_size_bytes"] > 0
-
-        # 2. Duplicate generation prevented without regenerate=True
-        dup = client.post(f"/api/v1/videos/{video_id}/pdf", json={})
-        assert dup.status_code == 409
+        assert (
+            client.post(
+                f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client), json={}
+            ).status_code
+            == 405
+        )
 
         # 3. Library listing, search, and metadata
-        lib = client.get("/api/v1/pdfs", params={"search": "Evaluation"})
+        lib = client.get(
+            "/api/v1/pdfs", headers=admin_headers(client), params={"search": "Evaluation"}
+        )
         assert lib.status_code == 200
         lib_data = lib.json()
         assert lib_data["total"] == 1
@@ -404,18 +306,18 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         assert lib_data["items"][0]["video_title"] == "Authorized Evaluation Lecture"
         assert lib_data["items"][0]["channel_name"] == "BSSEI Competitive"
 
-        meta = client.get(f"/api/v1/pdfs/{video_id}")
+        meta = client.get(f"/api/v1/pdfs/{video_id}", headers=admin_headers(client))
         assert meta.status_code == 200
         assert meta.json()["page_count"] == 3
 
         # 4. Preview & Individual download
-        prev = client.get(f"/api/v1/pdfs/{video_id}/preview")
+        prev = client.get(f"/api/v1/pdfs/{video_id}/preview", headers=admin_headers(client))
         assert prev.status_code == 200
         assert prev.headers["content-type"] == "application/pdf"
         assert "inline" in prev.headers["content-disposition"]
         assert prev.content[:4] == b"%PDF"
 
-        dl = client.get(f"/api/v1/pdfs/{video_id}/download")
+        dl = client.get(f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client))
         assert dl.status_code == 200
         assert "attachment" in dl.headers["content-disposition"]
         assert dl.content[:4] == b"%PDF"
@@ -423,6 +325,7 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         # 5. Bulk ZIP download (including an unavailable ID)
         zip_res = client.post(
             "/api/v1/pdfs/download-zip",
+            headers=admin_headers(client),
             json={"video_ids": [video_id, 99999]},
         )
         assert zip_res.status_code == 200
@@ -438,92 +341,19 @@ def test_api_pdf_lifecycle_library_zip_and_exclusion(tmp_path: Path) -> None:
         assert not list(settings.pdf_dir.glob("*.tmp.zip"))  # type: ignore[union-attr]
 
         # 6. Delete PDF preserves source slides & frames
-        del_res = client.delete(f"/api/v1/videos/{video_id}/pdf")
+        del_res = client.delete(f"/api/v1/videos/{video_id}/pdf", headers=admin_headers(client))
         assert del_res.status_code == 200
         assert del_res.json()["status"] == "pending"
         assert (slide_dir / "manifest.json").exists()
-        assert client.get("/api/v1/pdfs").json()["total"] == 0
-
-
-def test_excluded_video_enforcement_for_pdf(tmp_path: Path) -> None:
-    settings, video_id, _ = _setup_video_with_slides(
-        tmp_path,
-        youtube_id="excl_vid_01",
-        title="Math Practice Set",
-        is_excluded=True,
-    )
-    with TestClient(create_app(settings)) as client:
-        res = client.post(f"/api/v1/videos/{video_id}/pdf", json={})
-        assert res.status_code == 409
-
-        bulk = client.post("/api/v1/pdfs/bulk", json={"video_ids": [video_id]})
-        assert bulk.status_code == 202
-        assert bulk.json()["started_ids"] == []
-        assert len(bulk.json()["errors"]) == 1
-
-
-def test_failed_regeneration_preserves_previous_pdf_and_startup_recovery(tmp_path: Path) -> None:
-    settings, video_id, slide_dir = _setup_video_with_slides(
-        tmp_path,
-        youtube_id="regen_vid_01",
-        title="Regen Test Lecture",
-        slide_count=2,
-    )
-    with TestClient(create_app(settings)) as client:
-        assert client.post(f"/api/v1/videos/{video_id}/pdf", json={}).status_code == 202
-        for _ in range(100):
-            s = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if s["status"] == "generated":
-                break
-            time.sleep(0.05)
-        original_path = Path(s["pdf_path"])
-        original_bytes = original_path.read_bytes()
-
-        # Corrupt a slide image so regeneration fails
-        (slide_dir / "slide_00001.png").write_bytes(b"corrupted-png")
-        assert (
-            client.post(f"/api/v1/videos/{video_id}/pdf", json={"regenerate": True}).status_code
-            == 202
-        )
-        for _ in range(100):
-            s2 = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if s2["status"] == "failed":
-                break
-            time.sleep(0.05)
-        assert s2["status"] == "failed"
-        # Previous PDF bytes and metadata must remain intact
-        assert original_path.exists()
-        assert original_path.read_bytes() == original_bytes
-        assert client.get(f"/api/v1/pdfs/{video_id}/download").status_code == 200
-
-    # Restore valid slide image and simulate interrupted recovery on startup
-    _make_png(slide_dir / "slide_00001.png", 320, 180, (240, 240, 245), "Slide 1 Restored")
-    engine = create_database_engine(settings.database_path)  # type: ignore[arg-type]
-    repo = PdfRepository(session_factory(engine))
-    repo.save(video_id, status="pending", requested=True, retry_count=0)
-    engine.dispose()
-
-    with TestClient(create_app(settings)) as client2:
-        for _ in range(100):
-            s3 = client2.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if s3["status"] == "generated":
-                break
-            time.sleep(0.05)
-        assert s3["status"] == "generated"
-        assert s3["retry_count"] == 1
-        assert s3["page_count"] == 2
+        assert client.get("/api/v1/pdfs", headers=admin_headers(client)).json()["total"] == 0
 
 
 def test_all_compression_modes_preserve_dimensions_and_record_metadata(tmp_path: Path) -> None:
-    import numpy as np
 
-    rng = np.random.default_rng(42)
     img1 = tmp_path / "slide1.png"
     img2 = tmp_path / "slide2.png"
     for p, label in ((img1, "Question 1: Bengali & English"), (img2, "Question 2: Answer Tick")):
-        base = rng.integers(190, 245, size=(360, 640, 3), dtype=np.uint8)
-        cv2.putText(base, label, (30, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 30), 2)
-        assert cv2.imwrite(str(p), base)
+        _make_png(p, 640, 360, (220, 220, 220), label)
 
     generator = PyMuPdfGenerator()
     meta = PdfDocumentMetadata(
@@ -565,65 +395,6 @@ def test_all_compression_modes_preserve_dimensions_and_record_metadata(tmp_path:
     assert sizes["compact"] <= sizes["high_quality"] <= sizes["maximum_quality"] < sizes["lossless"]
 
 
-def test_pdf_settings_persistence_and_regeneration_override(tmp_path: Path) -> None:
-    import numpy as np
-
-    settings, video_id, slide_dir = _setup_video_with_slides(
-        tmp_path,
-        youtube_id="set_vid_01",
-        title="Settings Persistence Lecture",
-        slide_count=2,
-    )
-    rng = np.random.default_rng(7)
-    for idx in (1, 2):
-        arr = rng.integers(180, 245, size=(180, 320, 3), dtype=np.uint8)
-        cv2.putText(arr, f"Slide {idx}", (20, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (20, 20, 20), 2)
-        assert cv2.imwrite(str(slide_dir / f"slide_{idx:05d}.png"), arr)
-    with TestClient(create_app(settings)) as client:
-        # Default is compact (JPEG 85)
-        cfg_res = client.get("/api/v1/settings/pdf")
-        assert cfg_res.status_code == 200
-        assert cfg_res.json()["compression"] == "compact"
-        assert cfg_res.json()["default_compression"] == "compact"
-
-        # Generate initial compact PDF
-        assert client.post(f"/api/v1/videos/{video_id}/pdf", json={}).status_code == 202
-        for _ in range(100):
-            s1 = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if s1["status"] == "generated":
-                break
-            time.sleep(0.05)
-        assert s1["compression"] == "compact"
-        compact_size = s1["file_size_bytes"]
-        compact_bytes = Path(s1["pdf_path"]).read_bytes()
-
-        # Change persistent setting to high_quality -> existing PDF must NOT change
-        put_res = client.put("/api/v1/settings/pdf", json={"compression": "high_quality"})
-        assert put_res.status_code == 200
-        assert put_res.json()["compression"] == "high_quality"
-        assert Path(s1["pdf_path"]).read_bytes() == compact_bytes
-
-        # Regenerate with explicit override lossless (retained for backward compatibility)
-        regen = client.post(
-            f"/api/v1/videos/{video_id}/pdf",
-            json={"regenerate": True, "configuration": {"compression": "lossless"}},
-        )
-        assert regen.status_code == 202
-        for _ in range(100):
-            s2 = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if s2["status"] == "generated":
-                break
-            time.sleep(0.05)
-        assert s2["compression"] == "lossless"
-        assert s2["file_size_bytes"] > compact_size
-
-    # Persistence across restart
-    with TestClient(create_app(settings)) as client2:
-        cfg_after = client2.get("/api/v1/settings/pdf")
-        assert cfg_after.status_code == 200
-        assert cfg_after.json()["compression"] == "high_quality"
-
-
 def test_channel_metadata_preserved_after_deletion_and_unknown_fallback(tmp_path: Path) -> None:
     settings, video_id, _ = _setup_video_with_slides(
         tmp_path,
@@ -650,38 +421,36 @@ def test_channel_metadata_preserved_after_deletion_and_unknown_fallback(tmp_path
     engine.dispose()
 
     with TestClient(create_app(settings)) as client:
-        # Generate PDF while channel exists
-        assert client.post(f"/api/v1/videos/{video_id}/pdf", json={}).status_code == 202
-        for _ in range(100):
-            st = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if st["status"] == "generated":
-                break
-            time.sleep(0.05)
+        # Previously generated PDF remains accessible while channel exists
+        assert (
+            client.get(
+                f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client)
+            ).status_code
+            == 200
+        )
 
         # Delete the channel via API
-        vid_row = client.get("/api/v1/videos").json()["items"]
+        vid_row = client.get("/api/v1/videos", headers=admin_headers(client)).json()["items"]
         linked_vid = next(v for v in vid_row if v["id"] == video_id)
         ch_id = linked_vid["channel_id"]
         assert ch_id is not None
-        assert client.delete(f"/api/v1/channels/{ch_id}").status_code == 204
+        assert (
+            client.delete(f"/api/v1/channels/{ch_id}", headers=admin_headers(client)).status_code
+            == 204
+        )
 
         # Video history and PDF Library must preserve "BSSEI Competitive" (never "Deleted channel")
-        lib = client.get("/api/v1/pdfs").json()
+        lib = client.get("/api/v1/pdfs", headers=admin_headers(client)).json()
         assert lib["total"] == 1
         assert lib["items"][0]["channel_name"] == "BSSEI Competitive"
         assert "BSSEI Competitive" in lib["items"][0]["pdf_filename"]
 
-        # Regenerate PDF after channel deletion -> still uses preserved "BSSEI Competitive"
         assert (
-            client.post(f"/api/v1/videos/{video_id}/pdf", json={"regenerate": True}).status_code
-            == 202
+            client.get(
+                f"/api/v1/pdfs/{video_id}/download", headers=admin_headers(client)
+            ).status_code
+            == 200
         )
-        for _ in range(100):
-            st2 = client.get(f"/api/v1/videos/{video_id}/pdf").json()
-            if st2["status"] == "generated":
-                break
-            time.sleep(0.05)
-        assert "BSSEI Competitive" in st2["pdf_filename"]
 
     # Unknown-channel fallback for unlinked video with NULL channel_name
     assert unlinked.channel_name is None

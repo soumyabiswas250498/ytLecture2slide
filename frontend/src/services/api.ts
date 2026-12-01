@@ -19,7 +19,14 @@ function buildApiUrl(path: string): string {
 
 async function rawFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(buildApiUrl(path), init);
+    const headers = new Headers(init?.headers);
+    if (init?.method && !["GET", "HEAD"].includes(init.method.toUpperCase()))
+      headers.set("X-CSRF-Protection", "1");
+    return await fetch(buildApiUrl(path), {
+      credentials: "include",
+      ...init,
+      headers,
+    });
   } catch (error) {
     if (
       (error instanceof Error || error instanceof DOMException) &&
@@ -31,6 +38,8 @@ async function rawFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 async function parseErrorResponse(response: Response): Promise<never> {
+  if (response.status === 401)
+    window.dispatchEvent(new Event("admin-session-expired"));
   const body: unknown = await response.json().catch(() => null);
   const parsed = errorSchema.safeParse(body);
   throw new ApiError(

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -127,6 +127,9 @@ class PdfState(BaseModel):
 class PdfLibraryItem(BaseModel):
     """Summary row for a generated PDF in the PDF Library."""
 
+    capture_job_id: str | None = None
+    screenshot_count: int = 0
+    status: str = "generated"
     video_id: int
     youtube_video_id: str
     video_title: str
@@ -152,3 +155,9 @@ class PdfLibraryPage(BaseModel):
     total_pages: int
     total_bytes: int
     total_pages_sum: int
+
+
+class CancellationSignal(Protocol):
+    """Cancellation contract shared by independent PDF callers."""
+
+    def is_set(self) -> bool: ...

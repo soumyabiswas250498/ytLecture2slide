@@ -10,7 +10,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.repositories.extractions import ExtractionState
+
+@dataclass
+class RetentionState:
+    """Minimal ownership state supplied by an explicit cleanup caller."""
+
+    video_id: int
+    requested: bool = False
+    status: str = "pending"
+    frame_directory: str | None = None
+
 
 logger = logging.getLogger(__name__)
 _GENERATION = re.compile(r"^[0-9a-f]{32}$")
@@ -47,7 +56,7 @@ class StorageCleanupService:
         self,
         root: Path,
         *,
-        state: Callable[[int], ExtractionState],
+        state: Callable[[int], RetentionState],
         active: Callable[[int], bool],
         media_lock: threading.RLock,
         retention_hours: float = 48,
@@ -120,7 +129,7 @@ class StorageCleanupService:
                     logger.warning("Cleanup failed for video_id=%d", video_id, exc_info=True)
 
     def _video(
-        self, video_fd: int, state: ExtractionState, cutoff: float, report: CleanupReport
+        self, video_fd: int, state: RetentionState, cutoff: float, report: CleanupReport
     ) -> None:
         # Failed jobs retain their newest incomplete attempt for explicit retry/inspection.
         with os.scandir(video_fd) as entries:

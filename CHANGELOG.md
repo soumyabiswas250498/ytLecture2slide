@@ -1,8 +1,458 @@
 # Changelog
 
+## Release preparation — 2026-12-01
+
+- Review Phase 9.1–9.8 branch history, fallback preservation, security and automated checks.
+- Exclude local credential files, screenshots, additional video formats, backups and temporary/build output.
+- Record merge gates and verification in `docs/RELEASE_PREPARATION_REPORT.md`; no runtime changes or dependencies.
+- Fix confirmed CI setup failures by signing protected E2E pages in through the current login form;
+  retain session-expiry assertions against the dedicated login page.
+- Align the stream E2E processing action label and clean up its predecessor's queued fixture work
+  so later worker claims remain isolated.
+- Install FFmpeg in the existing CI integration job for synthetic media tests, matching backend setup.
+
+## Prepared — Phase 9.8 (2026-12-01)
+
+- Target production Docker/Quality integration at linux/amd64; verify native media tools at build.
+- Add pull-only versioned GHCR Compose, private production environment template and Nginx LAN gate.
+- Add verified offline SQLite/media/configuration bundles and isolated restoration with regression tests.
+- Correct existing CI native FFmpeg prerequisite, production test authentication and Docker history seeding.
+- Document read-only homelab inventory, drain/backup/rollback procedure, AMD64-only future publishing
+  requirements, proposed v0.1.0 release and remaining validation blockers. No production deployment.
+
+
+## Fixed — stream upload HTTP 413 (2026-12-01)
+
+- Raise the configurable default video upload limit from 512 MiB to 1 GiB in backend settings,
+  Compose and the environment example, matching the extension staging budget.
+- Document explicit environment overrides and retry steps. Add allocation-free admission boundary
+  regressions while preserving integrity validation, quota checks and partial-file cleanup.
+
+
+## Changed — Phase 9.7 (2026-12-01)
+
+- Remove Canvas acquisition scripts, worker tabs/groups, seek/frame helpers, runtime contracts,
+  screenshot-upload/claim/instruction/failure/completion routes and their auth exceptions.
+- Remove Canvas queue creation/resume/frame-retry execution; reject new historical Canvas records.
+- Keep historical screenshots/PDFs, archive recovery, regeneration, cancellation and pairing/workers.
+  Confirmed historical recapture creates stream jobs with original timestamps.
+- Drop extension `scripting`, `tabs`, `tabGroups` permissions and the content build; retain stream
+  iframe/network grants, OPFS and QUIC behavior. Remove obsolete JPEG upload/batch/tolerance settings.
+- Adapt historical fixtures without retired APIs; update authorization inventory and operations.
+
+
+### Changed — temporary OPFS video staging (2026-12-01)
+
+- Replace the full-video chunk array with sequential OPFS writes and direct closed-File uploads.
+- Preserve the shared 1 GiB budget and same-session retries; purge old staging on cold offscreen
+  startup and remove files after receipt, cancellation, terminal failure or Clear Connection.
+- Report storage failures without RAM fallback. Keep failed deletions reserved, retry cleanup and
+  block new acquisitions until resolved; preserve credentials if Clear Connection cleanup fails.
+- Keep backend contracts, acquisition/QUIC behavior, pairing and UI layout intact. Add filesystem
+  and lifecycle tests plus a manual baseline/OPFS memory acceptance procedure. Actual Chrome
+  memory/throughput improvements remain pending user measurements.
+
+### Reliability — Phase 9.6
+
+- Recover durable uploads after expired leases and either publication rename boundary; preserve
+  pause/cancel state, revoked-installation restrictions and uncertain recovery bodies.
+- Isolate malformed/orphan receipts during startup; defer locked uploads and keep cleanup idempotent.
+- Reuse completed full-decode validation after source checksum verification and verified frames
+  after interruptions. Exclude downtime from processing attempt timeouts; remove pending PNGs.
+- Release obsolete assignment Blobs and upload handlers, weakly cache immutable Blob checksums,
+  coalesce slow diagnostic storage writes and bound pending diagnostic bytes.
+- Add configurable Docker log rotation without deleting historical media or backups.
+- Add synthetic recovery/stability regressions; preserve UI, authentication, acquisition and Canvas.
+
+### Fixed — YouTube thumbnails (2026-11-30)
+
+- Allow HTTPS images from `i.ytimg.com` and `img.youtube.com` in the production Nginx CSP,
+  fixing thumbnails blocked by the security header without allowing arbitrary external images.
+- Add an offline Playwright regression using the actual configured policy: both thumbnail
+  hosts load and an unrelated host is blocked. No dependency or API changes.
+
+### Security — Phase 9.5A (2026-11-30)
+
+- Add dedicated login, protected workspace routes, logout and global expiry/cache cleanup.
+- Persist seven-day administrator sessions in SQLite with secret-change invalidation, rotation,
+  Strict/HttpOnly cookies, HTTPS Secure cookies, CSRF checks and login throttling.
+- Deny API access by default, preserve worker-only installation credentials and administrator CLI
+  Bearers, protect all artifacts and disable public API documentation.
+- Add trusted hosts, explicit LAN HTTP configuration, Nginx security headers, endpoint inventory
+  and authorization regressions. Preserve existing data, environment and extension pairing.
+
+### Changed — compact Processing metrics (2026-11-30)
+
+- Set Processing content to 336px instead of filling remaining space.
+- Keep Speed, Elapsed and ETA together on one line; center Processing heading and content.
+
+### Changed — compact Video column (2026-11-30)
+
+- Cap Video at 240px, truncate titles with ellipsis and expose full titles on hover.
+- Give Processing remaining space with a 288px minimum; preserve equal cell padding.
+
+### Changed — Videos table spacing (2026-11-30)
+
+- Center PDF heading, controls and empty state. Use equal cell padding and content-sized
+  utility columns, with the Video column taking remaining width.
+
+### Changed — Videos table action placement (2026-11-30)
+
+- Place YouTube/details beside thumbnails, logs beside processing status and artifact controls in PDF.
+- Keep only applicable processing controls in Actions; preserve confirmations and screenshots without PDFs.
+- Reuse existing controls and APIs; no backend or extension changes.
+
+### Changed — browser media retention limit (2026-11-30)
+
+- Increase the shared active-download and retained-media budget from 512 MiB to 1 GiB
+  (1,073,741,824 bytes), preserving overflow rejection and existing cleanup behavior.
+
+### Changed — three-column popup header (2026-11-30)
+
+- Place the title, backend connection and worker status/Start–Stop controls in one top row.
+- Move active-worker counts, dashboard capacity and the worker-count settings hint to the footer.
+- Preserve the four-worker grid and existing behavior.
+
+### Changed — all four workers visible (2026-11-30)
+
+- Widen the extension popup to 760px and arrange worker cards in a two-by-two grid.
+- Remove the worker list height cap and scrollbar, compact card spacing and place connection
+  settings alongside the header and diagnostics alongside browser storage.
+- Preserve full lecture titles, transfer metrics, error messages and status dots.
+
+## Worker status indicator — 2026-11-30
+
+Added a green dot for running workers (active or idle), red for stopped, amber while
+starting/stopping and gray for disconnected/stale status. Status text remains available.
+No worker lifecycle changes or new dependencies.
+
+### Changed — minimal extension popup (2026-11-30)
+
+- Introduce a compact neutral layout, clear connection indicator and one primary worker action.
+- Collapse connection settings after connecting and tuck diagnostics into details.
+- Remove the popup About & notices section for personal use.
+- Separate worker identifiers, lecture titles, status and readable transfer metrics; preserve
+  full titles, errors, unknown progress, keyboard focus and reduced-motion support.
+- Keep dashboard-only worker counts and all existing acquisition/backend behavior.
+
+### Fixed — dashboard owns download worker count (2026-11-30)
+
+- Remove the extension popup worker-count selector and redundant capacity summaries.
+- Follow dashboard capacity directly, ignoring legacy extension counts; preserve Start/Stop,
+  safe draining, connection controls, progress and diagnostic logs.
+- Add dashboard settings guidance and improve popup spacing. No new dependencies or API changes.
+
+### Fixed — missing stream duration and recording readiness (2026-11-30)
+
+- Validate player video identity and detect active, upcoming and processing recordings.
+- Resolve missing stream duration from another format or fresh video-level duration.
+- Add persisted 12-hour readiness checks with bounded backoff and worker release, separate
+  from normal retry budgets; display waiting reasons, next check and deadline.
+- Keep integrity checks; provide manual retry after expiry and environment/Docker settings.
+
+### Fixed — POC request/session/error alignment (2026-11-30)
+
+- Dispatch native video fetch immediately while background tracking registers asynchronously.
+  Bound early request correlation and reject registrations arriving after acquisition cleanup.
+- Use the latest valid session until watch metadata is ready; serialize capture with resolver
+  lifecycle changes and clean up on cancellation/timeout while metadata remains pending.
+- Preserve safe SABR type/code in diagnostics and worker explanations; reject arbitrary messages
+  and prevent earlier recovered QUIC errors from describing newer requests.
+- Keep 480p/360p-only selection, existing retries, backend contracts and integrity validation.
+- Verification and limitations: [alignment report](docs/POC_ALIGNMENT_REPORT.md).
+
+### Fixed — POC segment recovery regression (2026-11-30)
+
+- Restore the POC limit of two SDK retries per failed segment with existing SDK backoff and
+  segment bookkeeping. Backend whole-download retries, leases and commands remain authoritative.
+- Compose SDK and acquisition abort signals; prevent requests after cancellation.
+- Clear stale current worker errors when automatic acquisition retries start; retain history.
+- Preserve strict completeness checks and add real-SDK synthetic UMP regression coverage.
+- Comparison, verification and live limitations: [POC recovery report](docs/POC_RECOVERY_REPORT.md).
+
+### Fixed — QUIC download diagnostic follow-up (2026-11-30)
+
+- Correlate trusted offscreen media requests with acquisition attempts and capture safe browser
+  transport diagnostics, including failures during body reads after HTTP 200.
+- Keep backend failure reasons, bounded retries and acquisition strategy unchanged; preserve
+  incomplete-download rejection, partial-media cleanup and complete-Blob upload retry.
+- Replace per-chunk/reservation trace flooding with one aggregate sample per second and terminal
+  counters. Keep lifecycle/failure evidence and existing credential redaction/storage bounds.
+- Clarify popup download errors and document a user-operated QUIC-disabled comparison; rebuild
+  extension without new permissions/dependencies or backend migration/deployment.
+- Automated results and remaining manual acceptance: [QUIC follow-up report](docs/QUIC_DOWNLOAD_REPORT.md).
+
+### Added — Phase 9.5 (2026-11-30)
+
+- Made stream processing the primary dashboard workflow, with transactional individual/bulk queueing,
+  exclusions/duplicate/PDF protection, full lifecycle metrics and stage-appropriate controls.
+- Separated download workers from backend processing; added persistent GUI processing capacity
+  beneath the operator environment ceiling and independent download capacity/sampling settings.
+- Restored persistent popup worker selection and Start/Stop controls around existing acquisition;
+  Stop drains occupied assignments, while Clear Connection preserves committed backend data.
+- Added centred metadata dialogs, compact lazy screenshot navigation/native-fit views and shared
+  artifact actions across Videos/Jobs/Library. Standardized HH:MM:SS runtime formatting.
+- Preserved legacy history/artifact access, existing indexed stream/video links and all data;
+  added storage measurement, session-expiry polling cleanup and synthetic regression/E2E coverage.
+- See [actual checks, deployment evidence and manual steps](docs/PHASE9_5_REPORT.md).
+  No new dependencies or schema migration. Live Chrome reliability remains user-assisted.
+
+### Added — Phase 9.4 (2026-11-30)
+
+- Native FFprobe/FFmpeg validation/extraction and verified PDF publication, independently limited
+  backend processing, retained-source retry and post-success source cleanup. Preserved library and
+  archived screenshots. See [Phase 9.4 evidence](docs/PHASE9_4_REPORT.md), including 81-page live-upload output.
+
+### Fixed — Phase 9.3 popup follow-up (2026-11-30)
+
+- Confirmed one user-operated live upload against the backend SHA-256 receipt: 116,724,688 bytes,
+  uploaded state, released worker and 0 B retained memory.
+- Corrected stale upload-pending footer and finished card stage; rebuilt extension with 214 tests,
+  lint, format, types and builds passing. Broader manual recovery/control tests remain pending.
+
+### Added — Phase 9.3 (2026-11-30)
+
+- Added complete-video streaming upload with installation/assignment validation, size/SHA-256
+  verification, configurable disk quotas, atomic publication and durable idempotent receipts.
+- Integrated direct retained-Blob upload, independent transfer metrics, backend-controlled
+  pause/retry without reacquisition, response-loss recovery and prompt memory/worker release.
+- Added restart cleanup/reconciliation, receipt verification API/CLI and unbuffered Nginx transfer.
+- Preserved existing volumes, database, pairing, Canvas and backend capacity during deployment.
+  No schema migration/dependency added. Verified videos stop at `uploaded` and remain preserved.
+- Added offline regression coverage and [manual test instructions/report](docs/PHASE9_3_REPORT.md).
+  Native Chrome/live YouTube testing remains user-assisted; Phase 9.4 is deferred.
+
+### Added — Phase 9.2 (2026-11-30)
+
+- Restored tested POC single-resolver iframe/SABR path and original framing/mute assets after user
+  feedback; removed experimental identity gates. Backend control/completeness/retention remain.
+- Added persistent, bounded detailed action/response tracing with correlation, safe redaction,
+  Copy Full Logs and Clear Logs; 191 extension tests pass. Live acquisition is still unverified.
+
+
+- Removed mandatory CLI `--authorized` flag (legacy compatible); exposed structured backend
+  conflict reasons. Administrator authentication remains; 27 relevant CLI/stream tests pass.
+
+
+- Session-timeout follow-up: bound player requests through proven offscreen navigation/frame
+  metadata without mandatory content-script handshake; distinguished timeout reasons from
+  security challenges and preserved released job cards. 182 extension tests pass; live retest pending.
+
+
+- Manual-test follow-up: reused POC service-worker watch metadata fetch and popup progress-card/
+  copyable-log UI; added safe acquisition phase diagnostics and context-based session registration.
+  174 extension tests pass; successful live acquisition remains unverified.
+
+
+- Integrated existing POC video-only SABR acquisition into backend-controlled extension workers;
+  hidden offscreen execution, 480p/360p selection, scoped bounded retention and integrity checks.
+- Replaced popup processing controls with connection/status/progress/logs; shared existing pairing.
+- Added authenticated stream operator CLI, focused lifecycle/media tests and Phase 9.2 report.
+- Corrected retained-media Resume acknowledgment to remain downloaded until upload starts.
+- Deployed backend on existing port 8080 after verified database backup; live Chrome acceptance
+  awaits user testing. Upload, extraction, stream dashboard and Canvas removal remain deferred.
+
+### Added — Phase 9.1 (2026-11-30)
+
+- Backend-controlled stream lifecycle, durable queue start/pause and atomic individual/bulk controls.
+- Reused capture pairing/authentication, job/worker storage, capacity, leases and generations;
+  preserved Canvas queries/payloads with an additive processing-mode migration and verified backup.
+- Separate validated download/upload progress, sampled writes, command acknowledgments/invalidation,
+  backend retry budgets/backoff, retained-media affinity and restart/expired-lease recovery.
+- Internal durable-receipt boundary; worker reports cannot authorize uploaded/completed states.
+- Simulated-worker regressions and architecture/requirements/API documentation. No dependencies,
+  media engine/transfer executor, UI change or live Chrome integration. See Phase 9.1 report.
+
+
+
+### Fixed / checkpointed — Manual acceptance (2026-11-30)
+
+- Constrained shared metadata popovers to viewport space with scrolling and bilingual wrapping.
+- Added bounded worker-only native chat closing, explicit saved/authenticated connection states,
+  safe local connection clearing and independently persisted 1–4 worker preference.
+- Removed duplicate cancelled-row capture actions; standardized action icons and shared link styles.
+- Added backend-confirmed cancellation/failure cleanup, protected retained-tab reconciliation,
+  and same-assignment read-only terminal instructions without extending mutation leases.
+- Added bounded muted playback recovery for a live-confirmed paused decoded-frame stall,
+  preserved strict decoded proof, removed the arbitrary quality nudge and guarded tab startup.
+- Checks: 213 backend, 55 frontend, 123 extension tests; 13+1 local and 14 Docker E2E passed.
+  Deployment at 8080 preserves the existing volume/pairing and all 95 original media hashes.
+- **Incomplete:** fresh background startup and missing-marker/non-normal-window cleanup. Two
+  controlled captures/PDFs succeeded; the final fresh-tab run failed. Workers are stopped at
+  the user's remaining-budget checkpoint. See `docs/MANUAL_TESTING_BUGFIX_REPORT.md`.
+
+
+### Changed — Phase 8.2F (2026-11-30)
+
+- Added verified manual screenshot retention, storage statistics/dry run/dashboard controls,
+  interruption-safe archive markers and exact JPEG recovery from PDFs; automatic deletion stays
+  disabled. Protected preview snapshots prevent races with concurrent cleanup.
+- Added cached all-upload (`*`) playlist discovery, batched unknown metadata, preserved normal
+  keyword/live/upcoming behavior, persistent app HTTP client, per-run quota deltas and validated
+  API response shapes. No discovery scheduler or live discovery experiment.
+- Added bounded file-identity JPEG verification caching, indexed active counts, composite query
+  indexes, SQLite WAL/FULL/busy-timeout settings and durable PDF/directory publication.
+- Defaulted extension slots to one, bounded in-flight heartbeats and pruned server session/limiter
+  state. Separated normal pairing polling from stricter creation/login rate limits; rejected
+  unsafe PDF symlinks and retained five-failure secret lockout.
+- Expanded backend, extension, dashboard and fixture E2E regressions; added repeatable simulated
+  worker and 300/500-page PDF benchmarks, operations guide and manual Chrome acceptance checklist.
+  Actual results, source/image sizes and deployment status are in `docs/PHASE8_2F_REPORT.md`.
+- Manual Chrome acceptance remains deferred; capacity stays 1 and production readiness is pending.
+  No dependency, Chrome permission, historical-media deletion or commit/push/merge was added.
+
 Record actual changes to ytLecture2slide here. Maintain a chronological development history. Do not record proposed work as implemented or claim tests that were not executed.
 
 ## [Unreleased]
+
+### Checkpoint — Phase 8.2D paused by user (2026-11-29)
+
+- Preserve collapse during additions/retries; avoid unnecessary regrouping. Retain uncertain
+  ownership records and fail startup safely instead of creating replacement tabs after restart.
+- Reuse the initial validated frame and wait past queued stale callbacks within the original
+  deadline. Remove the unverified playback experiment; paused decoded proof remains required.
+- Verify final extension: 81 tests, lint, types, formatting and build pass. Recheck all 255
+  original hashes unchanged. No dependencies, migrations or backend contracts added.
+- Record bounded 1/2/4 observations (17/15/7 frames; no completed lecture/PDF), backend
+  restart/recreation preservation, Chrome ownership failure, cancellation and tab-close evidence.
+  Full acceptance remains incomplete. Earlier current-status statements below are historical.
+- Stop workers, restore concurrency 1, verify no queued/active jobs and retain artifacts/tabs.
+  No commit/push/merge or Phase 8.2F. See docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+### Changed — Phase 8.2D worker lifecycle (2026-11-29)
+
+- Add native blue Lecture Capture grouping, serialized creation, persistent tab-session ownership
+  and safe group recovery. Preserve collapse/focus and unrelated tabs. Add `tabGroups`, remove
+  unused `activeTab`; no dependencies or backend contracts changed.
+- Initialize decoded playback at zero for new jobs or first missing backend timestamp on resume.
+  Close completed owned tabs after backend screenshot acknowledgment, independently of PDFs;
+  preserve intervention tabs and distinguish intentional closure from worker failure.
+- Complete separate 45-frame/45-page jjs recapture and independent foreground reference. All 19
+  suspect positions match pixels exactly; corrected hashes are 45 unique versus original 27.
+  Verify 255 original JPEG/PDF file hashes unchanged.
+- Verify 186 backend, 75 extension and 49 frontend tests; 13 local and 13 Docker E2E; lint/types,
+  builds, migrations and Compose checks pass. Retain capacity 1: unattended background startup
+  failed, live benchmarks/recovery are incomplete and Chrome window control became unavailable.
+- Keep three intermediate duplicate test groups pending approval after automatic review rejected
+  synced deletion across devices. No cleanup bypass, original deletion, commit or Phase 8.2F.
+  Current evidence and pending work: docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+### Fixed — Phase 8.2D acceptance stabilization (2026-11-29)
+
+- Persist bounded startup failure count/backoff and skip delayed claims; explicit resume resets
+  budget. Share timestamp/startup backoff calculation; remove extension preparation retry loops.
+- Require decoded callback media-time proof in all tabs; remove unsafe background seeked/yield
+  shortcut. Missing callbacks fail safely; live background throughput remains unverified.
+- Add confirmed separate-job recapture through existing dashboard/API, preserving original
+  artifacts and saved job-row schedules. Restore invalid-resolution regression coverage.
+- Inspect original four PDFs: 251 pages preserve JPEG bytes and chronological labels. Original
+  jjs has 19 identical frames spanning 1560–2640s; fresh foreground near 1920s shows a different
+  question. Exact timestamp recapture and complete live acceptance remain pending.
+- Keep production capacity 1; no new dependency, permission, schema migration or Phase 8.2F.
+  Actual test evidence and remaining work: docs/PHASE8_2D_STABILIZATION_REPORT.md.
+
+
+### Fixed — Single dashboard deployment (2026-11-29)
+
+- Upgraded the original port 8080 stack with its existing runtime configuration and volume;
+  stopped temporary 18083/18082 stacks without deleting their volumes.
+- Created and integrity-checked a SQLite backup; verified unchanged pairing credentials,
+  63 video records, historical PDF metadata and all three existing PDF file hashes.
+- Clarified that dashboard and extension use the same 8080 URL, and administrator sign-in
+  is separate from the existing extension pairing. No application logic or dependencies changed.
+
+
+### Changed — Phase 8.2E dashboard integration (2026-11-29)
+
+- Added backend capture statistics and bounded searchable job summaries, batch video summaries,
+  worker metadata/independent heartbeat status and paginated authenticated screenshot access.
+- Replaced legacy Jobs UI with capture controls; added video selection, individual/bulk queue,
+  pause/resume/cancel/retry and one-image native screenshot navigation with keyboard controls.
+- Unified historical/capture PDF listing without rewriting historical rows; added mixed ZIPs,
+  capture preview/download, regeneration/deletion and automatic library refresh.
+- Persisted GUI capture capacity/interval settings without changing existing schedules; extended
+  HttpOnly administrator sessions with explicit cookie-mutation CSRF protection and PDF access.
+- Removed retired frontend pipeline client and unused progress component. No dependencies added.
+- Fixed completion diagnosis rollback, stale worker visibility, PDF regeneration cancellation
+  and long-filename action clipping. Previous PDF survives cancelled regeneration.
+- Actual checks and outstanding live Chrome acceptance are recorded in `docs/PHASE8_2E_REPORT.md`.
+  No Phase 8.2F work, commit, push or merge.
+
+### Added / Changed / Removed — Simplified Chrome Extension Pairing & Stabilization (2026-11-29)
+
+- **Dashboard-Based Extension Pairing & Admin Sessions**: Replaced manual `CAPTURE_PAIRING_KEY`
+  entry and `POST /api/v1/capture/register` with a one-click **Connect to Dashboard** flow:
+  - Backend: Added `capture_pairing_requests` and `capture_installations` lifecycle columns
+    (Alembic revision `f1a2b3c4d5e6`), 5-minute single-use pairing requests with SHA-256-hashed
+    verification secrets, rate-limited polling, server-side `HttpOnly` admin sessions
+    (`/api/v1/capture/admin/session`), and extension approve/reject/revoke endpoints.
+  - Frontend: Added **Connected Extensions** section under Settings
+    (`frontend/src/features/settings/connected-extensions-section.tsx`) for admin sign-in,
+    pending request approval/rejection, active worker/heartbeat visibility, and connection
+    revocation.
+  - Extension: Removed manual pairing-key inputs and file upload from `popup.html`/`popup.ts`;
+    added **Connect to Dashboard** button and background polling in `worker.ts` (never placing
+    secrets or tokens in URLs).
+  - Config: Removed `CAPTURE_PAIRING_KEY` from `Settings`, `.env.example`, and
+    `docker-compose.yml` while preserving existing valid `capture_installations` tokens.
+- **Alembic & Background-Tab Stabilization (8.2D)**: Added forward migration `e1a2b3c4d5e6`
+  dropping retired `apscheduler_jobs` and orphaned `_alembic_tmp_videos` so local and Docker
+  `alembic check` pass; fixed background-tab `seek()` in `content.ts` (`seeked` event when
+  `hidden`) and per-job abort isolation + video-readiness polling + `autoDiscardable: false` in
+  `worker.ts`.
+
+### Added / Changed / Removed — Phase 8.2C & 8.2D (2026-11-29)
+
+- **Removed IndexedDB & Extension-Side Orchestration (8.2C)**: Removed `persistence.ts`,
+  `offscreen.ts`, `offscreen.html`, `jobs.ts`, `state.ts`, `controller.ts`, `browser.ts`, and
+  `fake-indexeddb`; simplified the Chrome extension into a lightweight capture worker uploading
+  JPEG quality 85 bytes directly to `/api/v1/capture/*` with only one unacknowledged image in
+  memory per worker.
+- **Removed Legacy POC API (8.2C)**: Removed `/api/v1/capture-poc/*` endpoints, `PocCaptureJobView`,
+  `PocCaptureStatus`, `to_poc_status`/`from_poc_status`, `CaptureUpdate`, and `create`/`update`
+  compatibility methods while preserving existing credentials, jobs, screenshots, and PDFs.
+- **Secured Management Endpoints (8.2C)**: Added `CAPTURE_ADMIN_TOKEN` (distinct from
+  `CAPTURE_PAIRING_KEY` and installation worker tokens), `Origin`/`Referer` cross-origin CSRF
+  protection, production HTTPS enforcement for remote origins, and per-IP sliding-window rate
+  limiting on `POST /api/v1/capture/register`.
+- **Non-Blocking PDF Generation (8.2C)**: Moved lossless PyMuPDF generation onto a dedicated
+  single-worker `ThreadPoolExecutor` (`CAPTURE_PDF_CONCURRENT_LIMIT=1`) so `/complete` releases
+  capture workers immediately, prevents duplicate PDF generation, and automatically resumes
+  interrupted `generating_pdf` jobs on startup without recapturing frames.
+- **Four Parallel Chrome Workers & Recovery Verification (8.2D)**: Implemented 1–4 independent
+  Chrome worker tab loops (`worker-1`..`worker-4`) with background-tab `rAF` throttling
+  mitigation in `content.ts`, verified Docker backend restart and container recreation recovery
+  with active jobs, and recorded 300/500-frame PDF and 1/2/4-worker benchmarks in
+  `docs/PHASE8_2C_REPORT.md` and `docs/PHASE8_2D_REPORT.md`.
+
+### Added / Changed — Phase 8.2B (2026-11-29)
+
+- Added Alembic revision `d9e2f3a4b5c6` extending `capture_jobs` (nullable `owner_id`/`request_id`,
+  `video_id`, `youtube_video_id`, `status`, worker assignment/lease columns) and creating
+  `capture_workers` and `capture_frame_retries` while preserving and backfilling existing jobs.
+- Added backend-controlled capture orchestration under `/api/v1/capture/*`: individual and bulk
+  job queueing with exclusion/duplicate/valid-PDF checks, deterministic schedule generation,
+  atomic worker registration/claim/heartbeat/lease recovery, missing-frame detection and bounded
+  instruction batches, centralized per-timestamp exponential-backoff retries and intervention
+  classification, pause/resume/cancel/retry-frames controls, automatic lossless PDF generation on
+  completion, and startup recovery.
+- Retained `/api/v1/capture-poc/*` as a temporary compatibility adapter for the Phase 8.1A
+  extension until Phase 8.2C.
+- Recorded verification results and known limitations in `docs/PHASE8_2B_REPORT.md`.
+
+### Removed / Changed — Phase 8.2A (2026-11-29)
+
+- Removed legacy download/FFmpeg/OpenCV image-processing services, executors, lifecycle
+  recovery, scheduling, corresponding endpoints, UI controls, configuration and dependencies.
+- Restricted new/resumed extension capture to Canvas; removed experimental tab/visible
+  capture and selection/fallback. Preserved IndexedDB recovery, pairing and capture contracts.
+- Kept historical PDF Library/download/ZIP behavior and read-only processing history without
+  invoking removed slide services. Retained migration history/schema and all historical media.
+- Added verified SQLite backups before pending schema migration; failure aborts migration.
+- Updated Docker/CI, current product/architecture/setup docs and phase report. No new runtime
+  dependency, future worker architecture, commit, push or merge. Actual verification and
+  limitations are recorded in `docs/PHASE8_2A_REPORT.md`.
+
 
 ### Added — Phase 8 Automated Pipeline, Scheduling and Storage Cleanup (2026-11-27)
 
@@ -233,3 +683,41 @@ For subsequent completed tasks, use Added, Changed, Fixed, Removed, Security, Do
 - Added meaningful quality categories (`clear_original`, `improved_original`, `reconstructed`, `incomplete`, `uncertain`) and separate `crop_reliability`, `visible_coverage`, and `grouping_confidence` indicators; updated frontend Zod schemas and `SlidePreview`.
 - Reduced intermediate output storage by referencing immutable Phase 5 frames for unmodified originals, avoiding duplicate crop/slide copies, and making diagnostic masks opt-in (`save_diagnostics=False` by default).
 - Verified 245 backend tests (1 opt-in skipped), Ruff lint/format, strict mypy (56 source files), 40 frontend Vitest tests, ESLint/Prettier/`tsc -b`/Vite build, and 11 local Playwright E2E tests. Authorized 86-minute lecture benchmark (`vqYNwaqFPJM`): 87 inputs → 76 slides (11 duplicates excluded, 0 distinct questions lost), 65 distributed adaptive samples, 58 manual reviews (down from 86), 152.6 MB output (down from 351.8 MB, -56.6%). See `docs/PHASE6_REPORT.md`.
+
+## 2026-11-29 — Phase 8.1A implementation prepared; live validation pending
+
+- Added a separate regular-Chrome Manifest V3 extension with strict TypeScript/Vite, canvas/tabCapture/visible-tab strategies, paused seeks, full-frame geometry crop, one JPEG 85 encode, local IndexedDB pending uploads, minimal controls and explicit interruption recovery.
+- Added default-disabled authenticated `/api/v1/capture-poc` endpoints, installation ownership, additive isolated SQLite tables, retry-safe bounded JPEG uploads, completeness/integrity checks, exact JPEG embedding through the existing PDF generator and measurement exports.
+- Added POC Docker configuration and nginx upload handling, automated regression tests and a report with installation instructions, API/security details, limitations and pending real-world acceptance. Legacy processing and outputs are preserved; no replacement or future phase is accepted.
+
+## 2026-11-29 — Chrome capture resolution support
+
+- Allow decoded 360p and 480p playback alongside 720p at start/resume and after seeking. Preserve native screenshot dimensions without upscaling; retain JPEG quality 85.
+- Centralize supported heights/output cap, add regression tests for accepted/rejected resolutions and native-size rendered captures, and update popup guidance and POC documentation. No new dependencies or backend contracts.
+
+## 2026-11-29 — Chrome capture 409 recovery
+
+- Diagnose rejected Start while an existing capture awaited user action with 66/81 screenshots saved after a stale-frame check.
+- Show validated backend capture errors, recover unfinished job status/progress before creating a new job, preserve active tab/generation and screenshots, and guide explicit Resume/Cancel. Clear superseded new-job request metadata when resuming/recovering; retain the IndexedDB screenshot outbox.
+- Add regression tests for actionable errors, safe fallback errors, recovery without automatic capture, running-job identity and completed/cancelled/failed jobs.
+
+## Phase 9.4 — 2026-11-30
+
+- Automatically process durable stream uploads with native FFprobe/full FFmpeg decoding, SHA-256
+  validation, interval screenshots, exact JPEG quality 85 and the existing lossless PDF pipeline.
+- Separate backend capacity; preserve frames on controls/restart; expose processing metrics and CLI
+  status/regeneration. Publish stream PDFs through existing library/preview routes.
+- Verify exact screenshot/PDF correspondence before durable completion and recoverable video cleanup;
+  retain receipts, failed sources, historical screenshots and PDFs. Add synthetic native regressions.
+
+
+## 2026-11-30 — Phase 9.5 manual-testing corrections
+
+- Added transactionally persisted, paginated per-video stream execution history and Copy Logs.
+- Scoped active errors and progress to the current execution stage.
+- Added observed contextual worker controls and stopped-worker availability heartbeats.
+- Derived dashboard waiting reasons from backend queue, retries and expiring availability.
+- Added an additive migration with existing verified pre-migration backup protection.
+- Investigated four-worker orchestration; live verification remains user-only. Acquisition, QUIC
+  diagnostics, retry policy and 512 MiB memory limit are unchanged.
+- See `docs/PHASE9_5_CORRECTIONS_REPORT.md` for actual checks and manual verification.

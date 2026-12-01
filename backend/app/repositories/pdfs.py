@@ -1,21 +1,20 @@
-"""Transactional PDF generation claims, durable state, and PDF Library queries."""
+"""Historical PDF state and PDF Library queries."""
 
 from datetime import UTC, datetime
 from math import ceil
 from typing import Any, Literal, cast
 
-from sqlalchemy import ColumnElement, func, inspect, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import ColumnElement, func, literal, select, union_all
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.pdfs import (
     PdfCompressionMode,
     PdfConfig,
-    PdfConflict,
     PdfLibraryItem,
     PdfLibraryPage,
     PdfState,
 )
+from app.infrastructure.capture_models import CaptureJobRecord
 from app.infrastructure.models import ChannelRecord, PdfGenerationRecord, VideoRecord, utc_now
 
 
@@ -87,61 +86,6 @@ class PdfRepository:
             session.refresh(row)
             return self._to_state(row)
 
-    def claim(
-        self,
-        video_id: int,
-        configuration: PdfConfig,
-        *,
-        total_pages: int,
-        source_slide_generation: str,
-    ) -> PdfState:
-        now = utc_now()
-        try:
-            with self.sessions() as session:
-                if session.get(PdfGenerationRecord, video_id) is None:
-                    session.add(
-                        PdfGenerationRecord(video_id=video_id, created_at=now, updated_at=now)
-                    )
-                    session.flush()
-                changed = session.execute(
-                    update(PdfGenerationRecord)
-                    .where(
-                        PdfGenerationRecord.video_id == video_id,
-                        PdfGenerationRecord.requested.is_(False),
-                        PdfGenerationRecord.status != "generating",
-                    )
-                    .values(
-                        requested=True,
-                        status="pending",
-                        progress=0.0,
-                        completed_pages=0,
-                        total_pages=total_pages,
-                        source_slide_generation=source_slide_generation,
-                        error=None,
-                        retry_count=0,
-                        started_at=None,
-                        configuration=configuration.model_dump_json(),
-                        updated_at=now,
-                    )
-                )
-                if changed.rowcount != 1:  # type: ignore[attr-defined]
-                    raise PdfConflict("PDF generation is already queued or active.")
-                session.commit()
-        except IntegrityError as exc:
-            raise PdfConflict("Another request claimed PDF generation.") from exc
-        return self.get(video_id)
-
-    def recoverable(self) -> list[PdfState]:
-        with self.sessions() as session:
-            if not inspect(session.get_bind()).has_table("pdf_generations"):
-                return []
-            return [
-                self._to_state(row)
-                for row in session.scalars(
-                    select(PdfGenerationRecord).where(PdfGenerationRecord.requested.is_(True))
-                )
-            ]
-
     def list_library(
         self,
         *,
@@ -156,84 +100,114 @@ class PdfRepository:
         page: int = 1,
         page_size: int = 20,
     ) -> PdfLibraryPage:
-        with self.sessions() as session:
-            filters: list[ColumnElement[bool]] = [
-                PdfGenerationRecord.pdf_path.is_not(None),
-                PdfGenerationRecord.pdf_filename.is_not(None),
-                PdfGenerationRecord.page_count > 0,
-            ]
-            if search and search.strip():
-                pattern = f"%{_escape_like(search.strip())}%"
-                filters.append(VideoRecord.title.ilike(pattern, escape="\\"))
-            if channel_id is not None:
-                filters.append(VideoRecord.channel_id == channel_id)
-            if published_after is not None:
-                filters.append(VideoRecord.published_at >= published_after)
-            if published_before is not None:
-                filters.append(VideoRecord.published_at <= published_before)
-
-            agg_stmt = (
-                select(
-                    func.count(PdfGenerationRecord.video_id),
-                    func.coalesce(func.sum(PdfGenerationRecord.file_size_bytes), 0),
-                    func.coalesce(func.sum(PdfGenerationRecord.page_count), 0),
-                )
-                .select_from(PdfGenerationRecord)
-                .join(VideoRecord, VideoRecord.id == PdfGenerationRecord.video_id)
-                .where(*filters)
+        # Read both durable sources as one SQL view; historical rows/files stay untouched.
+        historical = (
+            select(
+                literal(None).label("capture_job_id"),
+                PdfGenerationRecord.video_id.label("video_id"),
+                VideoRecord.youtube_video_id,
+                VideoRecord.title.label("video_title"),
+                VideoRecord.channel_id,
+                func.coalesce(
+                    ChannelRecord.name, VideoRecord.channel_name, "Unknown Channel"
+                ).label("channel_name"),
+                VideoRecord.published_at,
+                func.coalesce(
+                    PdfGenerationRecord.completed_at, PdfGenerationRecord.updated_at
+                ).label("generated_at"),
+                PdfGenerationRecord.page_count,
+                PdfGenerationRecord.file_size_bytes,
+                PdfGenerationRecord.pdf_filename,
+                PdfGenerationRecord.configuration,
+                PdfGenerationRecord.source_slide_generation,
+                VideoRecord.is_excluded,
+                literal(0).label("screenshot_count"),
             )
-            agg_row = session.execute(agg_stmt).one()
-            total = int(agg_row[0] or 0)
-            total_bytes = int(agg_row[1] or 0)
-            total_pages_sum = int(agg_row[2] or 0)
-            total_pages = max(1, ceil(total / page_size)) if total > 0 else 1
-
-            sort_col_map = {
-                "generated_at": PdfGenerationRecord.completed_at,
-                "published_at": VideoRecord.published_at,
-                "title": VideoRecord.title,
-                "page_count": PdfGenerationRecord.page_count,
-                "file_size_bytes": PdfGenerationRecord.file_size_bytes,
-            }
-            sort_col = sort_col_map[sort_by]
-            order_expr = sort_col.asc() if sort_order == "asc" else sort_col.desc()
-
-            rows_stmt = (
-                select(PdfGenerationRecord, VideoRecord, ChannelRecord.name)
-                .join(VideoRecord, VideoRecord.id == PdfGenerationRecord.video_id)
-                .outerjoin(ChannelRecord, ChannelRecord.id == VideoRecord.channel_id)
+            .join(VideoRecord, VideoRecord.id == PdfGenerationRecord.video_id)
+            .outerjoin(ChannelRecord, ChannelRecord.id == VideoRecord.channel_id)
+            .where(PdfGenerationRecord.pdf_path.is_not(None), PdfGenerationRecord.page_count > 0)
+        )
+        payload = CaptureJobRecord.payload
+        captured = func.json_array_length(func.json_extract(payload, "$.captured"))
+        captures = (
+            select(
+                CaptureJobRecord.id.label("capture_job_id"),
+                func.coalesce(CaptureJobRecord.video_id, 0).label("video_id"),
+                CaptureJobRecord.youtube_video_id,
+                func.json_extract(payload, "$.request.title").label("video_title"),
+                VideoRecord.channel_id,
+                func.coalesce(
+                    ChannelRecord.name, VideoRecord.channel_name, "Unknown Channel"
+                ).label("channel_name"),
+                func.coalesce(
+                    VideoRecord.published_at,
+                    func.datetime(CaptureJobRecord.created_at, "unixepoch"),
+                ).label("published_at"),
+                func.datetime(CaptureJobRecord.updated_at, "unixepoch").label("generated_at"),
+                captured.label("page_count"),
+                func.json_extract(payload, "$.pdf_size").label("file_size_bytes"),
+                (literal("capture-") + CaptureJobRecord.id + literal(".pdf")).label("pdf_filename"),
+                literal('{"compression":"lossless"}').label("configuration"),
+                literal(None).label("source_slide_generation"),
+                func.coalesce(VideoRecord.is_excluded, False).label("is_excluded"),
+                captured.label("screenshot_count"),
+            )
+            .outerjoin(VideoRecord, VideoRecord.id == CaptureJobRecord.video_id)
+            .outerjoin(ChannelRecord, ChannelRecord.id == VideoRecord.channel_id)
+            .where(
+                func.json_extract(payload, "$.pdf_size") > 0,
+                CaptureJobRecord.processing_mode.in_({"canvas", "stream"}),
+            )
+        )
+        library = union_all(historical, captures).subquery()
+        filters: list[ColumnElement[bool]] = []
+        if search and search.strip():
+            filters.append(
+                library.c.video_title.ilike(f"%{_escape_like(search.strip())}%", escape="\\")
+            )
+        if channel_id is not None:
+            filters.append(library.c.channel_id == channel_id)
+        if published_after is not None:
+            filters.append(library.c.published_at >= published_after)
+        if published_before is not None:
+            filters.append(library.c.published_at <= published_before)
+        sort_column = library.c.video_title if sort_by == "title" else library.c[sort_by]
+        order = sort_column.asc() if sort_order == "asc" else sort_column.desc()
+        with self.sessions() as session:
+            total, total_bytes, pages = session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.sum(library.c.file_size_bytes), 0),
+                    func.coalesce(func.sum(library.c.page_count), 0),
+                ).where(*filters)
+            ).one()
+            rows = session.execute(
+                select(library)
                 .where(*filters)
-                .order_by(order_expr, VideoRecord.id.desc())
+                .order_by(order, library.c.video_id, library.c.capture_job_id)
                 .offset((page - 1) * page_size)
                 .limit(page_size)
-            )
-            rows = session.execute(rows_stmt).all()
-            items = [
-                PdfLibraryItem(
-                    video_id=pdf.video_id,
-                    youtube_video_id=video.youtube_video_id,
-                    video_title=video.title,
-                    channel_id=video.channel_id,
-                    channel_name=channel_name or video.channel_name or "Unknown Channel",
-                    published_at=_ensure_utc(video.published_at),
-                    generated_at=_ensure_utc(pdf.completed_at or pdf.updated_at),
-                    page_count=pdf.page_count,
-                    file_size_bytes=pdf.file_size_bytes,
-                    pdf_filename=pdf.pdf_filename or "",
-                    compression=_parse_compression(pdf.configuration),
-                    source_slide_generation=pdf.source_slide_generation,
-                    is_excluded=video.is_excluded,
+            ).mappings()
+            items = []
+            for row in rows:
+                values = dict(row)
+                configuration = values.pop("configuration")
+                values["compression"] = _parse_compression(configuration)
+                values["published_at"] = _ensure_utc(
+                    datetime.fromisoformat(str(values["published_at"]))
                 )
-                for pdf, video, channel_name in rows
-            ]
+                values["generated_at"] = _ensure_utc(
+                    datetime.fromisoformat(str(values["generated_at"]))
+                )
+                items.append(PdfLibraryItem.model_validate(values))
             return PdfLibraryPage(
                 items=items,
                 total=total,
                 page=page,
                 page_size=page_size,
-                total_pages=total_pages,
+                total_pages=max(1, ceil(cast(int, total) / page_size)),
                 total_bytes=total_bytes,
-                total_pages_sum=total_pages_sum,
+                total_pages_sum=pages,
             )
 
     def get_library_item(self, video_id: int) -> PdfLibraryItem | None:

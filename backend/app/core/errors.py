@@ -5,6 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from app.domain.capture import CaptureError
 from app.domain.channels import (
     ChannelError,
     ChannelNotFoundError,
@@ -12,22 +13,14 @@ from app.domain.channels import (
     DuplicateChannelError,
     InvalidCsvError,
 )
-from app.domain.downloads import (
-    DownloadAlreadyCompletedError,
-    DownloadAlreadyInProgressError,
-    DownloadError,
-    InsufficientDiskSpaceError,
-    InvalidDownloadStateError,
-    VideoNotFoundError,
-)
 from app.domain.exclusion import VideoExcludedError
-from app.domain.extraction import ExtractionConflict, ExtractionError
 from app.domain.pdfs import PdfConflict, PdfError, PdfNotFoundError
-from app.domain.pipeline import PipelineConflictError, PipelineError, PipelineNotFoundError
+from app.domain.pipeline import PipelineError, PipelineNotFoundError
 from app.domain.videos import (
     DiscoveryAlreadyRunningError,
     QuotaExhaustedError,
     VideoDiscoveryError,
+    VideoNotFoundError,
 )
 
 logger = logging.getLogger("app.errors")
@@ -49,13 +42,9 @@ def _format_validation_message(exc: RequestValidationError) -> str:
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    @app.exception_handler(ExtractionConflict)
-    async def extraction_conflict(request: Request, exc: ExtractionConflict) -> JSONResponse:
-        return error_response(409, "extraction_conflict", str(exc))
-
-    @app.exception_handler(ExtractionError)
-    async def extraction_error(request: Request, exc: ExtractionError) -> JSONResponse:
-        return error_response(422, "extraction_error", str(exc))
+    @app.exception_handler(CaptureError)
+    async def capture_error(request: Request, exc: CaptureError) -> JSONResponse:
+        return error_response(exc.status_code, "capture_error", str(exc))
 
     @app.exception_handler(PdfConflict)
     async def pdf_conflict(request: Request, exc: PdfConflict) -> JSONResponse:
@@ -68,10 +57,6 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(PdfError)
     async def pdf_error(request: Request, exc: PdfError) -> JSONResponse:
         return error_response(422, "pdf_error", str(exc))
-
-    @app.exception_handler(PipelineConflictError)
-    async def pipeline_conflict(request: Request, exc: PipelineConflictError) -> JSONResponse:
-        return error_response(409, "pipeline_conflict", str(exc))
 
     @app.exception_handler(PipelineNotFoundError)
     async def pipeline_not_found(request: Request, exc: PipelineNotFoundError) -> JSONResponse:
@@ -122,34 +107,6 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(VideoExcludedError)
     async def video_excluded(request: Request, exc: VideoExcludedError) -> JSONResponse:
         return error_response(409, "video_excluded", str(exc))
-
-    @app.exception_handler(DownloadAlreadyInProgressError)
-    async def download_already_in_progress(
-        request: Request, exc: DownloadAlreadyInProgressError
-    ) -> JSONResponse:
-        return error_response(409, "download_in_progress", str(exc))
-
-    @app.exception_handler(DownloadAlreadyCompletedError)
-    async def download_already_completed(
-        request: Request, exc: DownloadAlreadyCompletedError
-    ) -> JSONResponse:
-        return error_response(409, "download_already_completed", str(exc))
-
-    @app.exception_handler(InvalidDownloadStateError)
-    async def invalid_download_state(
-        request: Request, exc: InvalidDownloadStateError
-    ) -> JSONResponse:
-        return error_response(409, "invalid_download_state", str(exc))
-
-    @app.exception_handler(InsufficientDiskSpaceError)
-    async def insufficient_disk_space(
-        request: Request, exc: InsufficientDiskSpaceError
-    ) -> JSONResponse:
-        return error_response(507, "insufficient_disk_space", str(exc))
-
-    @app.exception_handler(DownloadError)
-    async def download_error(request: Request, exc: DownloadError) -> JSONResponse:
-        return error_response(422, "download_error", str(exc))
 
     @app.exception_handler(ValueError)
     async def value_error(request: Request, exc: ValueError) -> JSONResponse:

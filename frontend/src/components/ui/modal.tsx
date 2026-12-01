@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export type ModalSize = "sm" | "md" | "lg" | "xl" | "fullscreen";
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "fullscreen" | "metadata";
 
 const SIZE_CLASSES: Record<ModalSize, string> = {
+  metadata: "max-h-[85vh] w-full max-w-4xl",
   sm: "max-h-[90vh] w-full max-w-md",
   md: "max-h-[90vh] w-full max-w-xl",
   lg: "max-h-[90vh] w-full max-w-4xl",

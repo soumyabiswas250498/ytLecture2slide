@@ -1,5 +1,9 @@
+import { useCaptureSession } from "@/features/capture/use-capture-session";
+import { CaptureSessionNotice } from "@/features/capture/capture-session";
+import { getCaptureStats } from "@/services/capture";
+import { StatCard } from "@/components/shared/stat-card";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, CircleCheck } from "lucide-react";
+import { CircleCheck } from "lucide-react";
 import { getHealth } from "@/services/api";
 import { PageContainer } from "@/components/shared/page-container";
 import { PageHeader } from "@/components/shared/page-header";
@@ -15,35 +19,43 @@ export function Dashboard() {
     queryKey: ["health"],
     queryFn: ({ signal }) => getHealth(signal),
   });
+  const session = useCaptureSession();
+  const stats = useQuery({
+    queryKey: ["capture", "stats"],
+    queryFn: ({ signal }) => getCaptureStats(signal),
+    enabled: session.data?.authenticated === true,
+    refetchInterval: 5000,
+    retry: false,
+  });
   return (
     <PageContainer>
       <PageHeader
         eyebrow="YOUR WORKSPACE"
         title="Dashboard"
-        description="A home for your lectures. Local video discovery, frame extraction, and smartboard processing."
+        description="A home for your lectures. Video discovery, Chrome lecture capture, and PDF downloads."
       />
-      <section
-        className="rounded-xl bg-primary p-5 text-primary-foreground sm:p-6"
-        aria-labelledby="intro-title"
-      >
-        <span className="rounded-full border border-white/30 px-2.5 py-0.5 text-xs">
-          Local-first workspace
-        </span>
-        <h2
-          id="intro-title"
-          className="mt-3 max-w-xl text-xl font-semibold leading-snug sm:text-2xl"
+      <CaptureSessionNotice>
+        <section
+          aria-label="Capture overview"
+          className="grid grid-cols-2 gap-3 lg:grid-cols-5"
         >
-          From long lectures to lasting knowledge.
-        </h2>
-        <p className="mt-2 max-w-2xl text-sm leading-5 text-white/80">
-          Turn educational videos into clean slide collections, with all video
-          and image processing running locally on your server.
-        </p>
-        <div className="mt-4 flex items-center gap-1.5 text-xs text-white/80">
-          <ArrowUpRight size={14} aria-hidden="true" />
-          Manage channels and process lecture videos from the sidebar.
-        </div>
-      </section>
+          {stats.data &&
+            Object.entries({
+              "Discovered videos": stats.data.discovered,
+              "Eligible unprocessed": stats.data.eligible_unprocessed,
+              "Queued videos": stats.data.queued,
+              "Active captures": stats.data.active,
+              "Completed videos": stats.data.completed,
+              "Needs attention": stats.data.attention,
+              "Available PDFs": stats.data.pdfs,
+              "Connected extensions": stats.data.connected_extensions,
+              "Active workers": `${stats.data.active_workers}/${stats.data.capacity}`,
+            }).map(([label, value]) => (
+              <StatCard key={label} label={label} value={value} />
+            ))}
+          {stats.error && <p role="alert">{stats.error.message}</p>}
+        </section>
+      </CaptureSessionNotice>
       <section
         className="rounded-lg border border-border bg-white p-4"
         aria-labelledby="connection-title"
@@ -82,10 +94,12 @@ export function Dashboard() {
           </div>
         )}
       </section>
-      <EmptyState
-        title="Your lecture library starts here"
-        description="Channel management and video processing are available in Channels and Videos."
-      />
+      {stats.data?.discovered === 0 && (
+        <EmptyState
+          title="Your lecture library starts here"
+          description="Discover lectures in Channels, then queue them from Videos."
+        />
+      )}
     </PageContainer>
   );
 }

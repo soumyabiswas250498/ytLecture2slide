@@ -55,11 +55,13 @@ export function DetailsPopover({
             {title}
           </p>
           {visibleItems.length > 0 && (
-            <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+            <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-1 text-xs">
               {visibleItems.map((item) => (
                 <div key={item.label} className="contents">
-                  <dt className="text-muted-foreground">{item.label}</dt>
-                  <dd className="text-right font-medium tabular-nums text-foreground">
+                  <dt className="min-w-0 text-muted-foreground">
+                    {item.label}
+                  </dt>
+                  <dd className="min-w-0 whitespace-pre-wrap text-left font-medium text-foreground">
                     {item.value}
                   </dd>
                 </div>

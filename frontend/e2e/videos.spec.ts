@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 test.describe("Videos page", () => {
   test.beforeEach(async ({ page }) => {
@@ -16,7 +16,7 @@ test.describe("Videos page", () => {
     await expect(summary.getByText("Total videos")).toBeVisible();
     await expect(summary.getByText("Eligible")).toBeVisible();
     await expect(summary.getByText("Excluded")).toBeVisible();
-    await expect(summary.getByText("Pending")).toBeVisible();
+    await expect(summary.getByText("Pending", { exact: true })).toHaveCount(0);
   });
 
   test("renders Discover Videos button", async ({ page }) => {
@@ -47,8 +47,7 @@ test.describe("Videos page", () => {
       page.getByRole("searchbox", { name: /search/i }),
     ).toBeVisible();
     await expect(page.getByLabel("Filter by channel")).toBeVisible();
-    await expect(page.getByLabel("Filter by processing status")).toBeVisible();
-    await expect(page.getByLabel("Filter by download status")).toBeVisible();
+    await expect(page.getByLabel("Filter by processing status")).toHaveCount(0);
     await expect(page.getByLabel("Filter by eligibility")).toBeVisible();
     await expect(page.getByLabel("Published after")).toBeVisible();
     await expect(page.getByLabel("Published before")).toBeVisible();
@@ -64,7 +63,7 @@ test.describe("Videos page", () => {
     ).toBeVisible();
   });
 
-  test("renders unified bulk toolbar and avoids horizontal overflow across 1280, 1440, and 1920 viewports", async ({
+  test("avoids horizontal overflow across 1280, 1440, and 1920 viewports", async ({
     page,
   }) => {
     for (const width of [1280, 1440, 1920]) {
@@ -80,7 +79,7 @@ test.describe("Videos page", () => {
 
       await page.goto("/videos");
       await expect(
-        page.getByRole("region", { name: "Bulk actions" }),
+        page.getByRole("heading", { name: "Videos", exact: true }),
       ).toBeVisible();
       const videosOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
@@ -98,7 +97,7 @@ test.describe("Videos page", () => {
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(page.getByText("Local by design")).toHaveCount(0);
 
-    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Exclude Keywords" }),
     ).toBeVisible();
@@ -108,4 +107,56 @@ test.describe("Videos page", () => {
     await page.getByRole("button", { name: "Expand sidebar" }).click();
     await expect(page.getByText("Local by design")).toBeVisible();
   });
+});
+
+test("long bilingual metadata stays inside desktop and narrow viewports", async ({
+  page,
+}) => {
+  await page.route(/\/api\/v1\/videos\?/, async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.items[0].description = (
+      "বাংলা শিক্ষামূলক আলোচনা English https://example.com/" +
+      "long".repeat(80) +
+      "\n"
+    ).repeat(50);
+    await route.fulfill({ response, json: data });
+  });
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto("/videos");
+    await page
+      .getByRole("button", { name: /^View details for / })
+      .first()
+      .click();
+    const popup = page.getByRole("dialog", { name: "Video metadata" });
+    await expect(popup).toBeVisible();
+    await expect
+      .poll(async () =>
+        popup.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.left >= 0 &&
+            r.top >= 0 &&
+            r.right <= innerWidth &&
+            r.bottom <= innerHeight
+          );
+        }),
+      )
+      .toBe(true);
+    const content = popup.getByRole("region", {
+      name: "Video metadata content",
+    });
+    expect(
+      await content.evaluate((el) => el.scrollHeight > el.clientHeight),
+    ).toBe(true);
+    expect(
+      await content.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await content.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    expect(await content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+  }
 });

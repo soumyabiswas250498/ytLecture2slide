@@ -1,305 +1,519 @@
 # Architecture — ytLecture2slide
 
-Status: Phase 1 foundation, Phase 2 channel management, Phase 3 video discovery, Phase 4 video acquisition, and Phase 5 frame extraction implemented; Phase 6 smartboard processing implemented; later pipeline architecture remains proposed. Verification evidence is in docs/PHASE1_REPORT.md, docs/PHASE2_REPORT.md, docs/PHASE3_REPORT.md, docs/PHASE4_REPORT.md, docs/PHASE5_REPORT.md, and docs/PHASE6_REPORT.md.
+## Phase 9.7 execution boundary
 
-## 1. Architecture decision
+Only stream jobs may be created: download → OPFS staging → complete-file upload → native
+FFprobe/FFmpeg extraction → verified PDF. Acquisition, hidden iframe/offscreen, QUIC diagnostics,
+1 GiB shared OPFS budget, worker leases and stream recovery are unchanged.
 
-Use a modular monolith: one React UI, one FastAPI backend, a persistent SQLite-backed job queue and locally executed processing modules. Prefer explicit composition and dependency injection over microservices, message brokers or speculative abstractions. Run a single scheduler/worker owner initially to avoid duplicate execution. The API must remain responsive while heavy processing runs outside request handlers.
+`CaptureService` retains installation authentication/pairing, worker registration/idle heartbeat,
+settings, historical reads, screenshot recovery and PDF generation/cancellation. Canvas queue
+creation, claim, seeking/screenshot upload, instruction batching and failure retries are removed.
+`CaptureTransaction.save` updates existing historical records only; new Canvas records are rejected.
+`processing_mode`, identifiers, frame payloads, retry rows, tables and migrations remain intact.
+Canvas strategy values persist only for historical payload decoding. Unfinished historical records
+retain their recorded state and never acquire workers; operators may cancel and recapture as stream.
 
-## 2. Logical flow
+The extension no longer builds a content capture script or ships worker-tab/group code. Removed
+permissions: `scripting`, `tabs`, `tabGroups`; `chrome.tabs.create` for pairing does not require the
+`tabs` permission, which grants access to sensitive tab properties. Existing host grants, framing
+rule, muted iframe script, offscreen/network APIs and optional backend-origin grants remain.
+No dependencies or architectural layers were introduced. Earlier phase sections below are historical;
+Canvas execution descriptions are superseded by this section.
+
+## QUIC diagnostics follow-up
+
+The existing offscreen fetch adapter registers media request descriptors through a validated,
+trusted runtime bridge without awaiting acknowledgment; native fetch starts immediately.
+Background TransportRegistry binds Chrome request IDs only to an exact URL/method and verified
+offscreen document. Personal
+Chrome tabs, other documents and ambiguous requests remain unassociated. Descriptors are in-memory,
+limited to 64 entries with 120-second expiry. Up to 64 early offscreen request identities
+are buffered with a 5-second expiry for events preceding registration; they contain only
+URL/method/document/frame/request identifiers and safe terminal status, never request bodies.
+Late matching requires the same exact URL/method and verified document, with ambiguous matches
+left unknown. Up to 64 finished-assignment identifiers expire after 120 seconds to reject late
+registration after cleanup. Terminal matched network events discard their URL, and
+acquisition cleanup/Clear Connection removes entries. Service-worker loss may remove diagnostics
+without changing acquisition or backend authority. Diagnostic RPC waits are capped at 500 ms
+and are not awaited on the video request path. Failure lookup accepts only the current request
+identifier, so a recovered earlier transport failure cannot describe a later SABR failure.
+
+Acquisition catches response-body errors separately from the earlier HTTP-header response. It
+records a fixed SDK/application category, reading/validation boundary, received bytes, latest
+request status, available opaque Chrome error description and bounded SABR error type/code.
+Only the strict SDK error shape is parsed; arbitrary messages and sensitive text remain omitted.
+It waits at most 250 ms for a late Chrome terminal event before using unknown evidence.
+Signed URLs, arbitrary exception messages,
+credentials and media bytes never enter exported results. Browser error descriptions do not control
+retry policy. HTTP APIs, failure reason strings, job records and retry budgets remain unchanged.
+
+Chunk/reservation activity is aggregated before runtime transport/storage: at most one periodic
+sample per second per attempt plus final counters. Existing trace-store limits remain. Manual
+`--disable-quic` testing is an external browser comparison, not an extension transport override.
+See [verification and limitations](docs/QUIC_DOWNLOAD_REPORT.md).
+
+## Current integration — Phase 9.7
+
+The modular monolith and approved stack remain. The primary dashboard uses the existing stream
+controller and native media pipeline; historical artifact access is isolated behind Legacy history.
+StreamDashboard applies queue policy within serialized SQLite transactions, while
+StreamDashboardRepository owns paginated SQL/latest-video lookup and batched active worker/
+processing projections. Domain DTOs validate additions; routes reuse Admin authentication and CSRF.
+No separate job-state machine, WebSocket, schema migration or dependency is introduced.
+
+Successful dashboard queueing explicitly starts the acquisition queue. Exclusions, unfinished
+stream/Canvas work and existing PDFs are checked before creating jobs. Confirmed recapture creates
+a separate record with the saved schedule. Older stream payloads resolve discovered metadata by
+YouTube identity; saving them preserves existing indexed video/library links.
+
+Existing app_settings capture configuration gains processing_jobs. STREAM_PROCESSING_LIMIT is
+both default and hard operator ceiling (1–4); a saved processing preference is clamped to it on
+startup. Older settings retain the environment default. Acquisition preferences respect
+CAPTURE_MAX_WORKERS. Scheduler threads are provisioned up to the operator ceiling and check the
+current GUI limit before new jobs; active jobs finish on reduction. Independent persistent inode
+locks continue to enforce processing exclusivity. New stream requests freeze their interval.
+
+The popup keeps the existing secure pairing states. selectedWorkers and acquisitionEnabled persist
+in trusted local Chrome storage. Offscreen obtains them through its existing runtime bridge and
+claims at min(selectedWorkers, backend capacity), or zero when stopped. Occupied assignments keep
+polling and finish safely. Clear Connection uses the existing controller shutdown and drops only
+local ephemeral acquisition state. The stream path uses hidden iframes, with existing finally-block
+cleanup; it owns no regular Chrome tabs. Pairing still opens its dashboard approval page; acquisition creates no worker tabs.
+
+TanStack Query shares stream jobs/overview, polls active pages every two seconds and idle pages
+every fifteen seconds, cancels on unmount and deduplicates in-flight requests. PDF Library polls
+at thirty seconds. A protected 401 invalidates the shared administrator session and disables job
+polling. Queries use persisted metadata, never media hashes. Storage inspection is explicitly
+on-demand and protects stream originals from legacy screenshot deletion.
+
+Shared dashboard duration formatting uses HH:MM:SS; wall-clock dates use a distinct timezone-aware
+formatter. Extension transfer displays reuse formatTime. Python PDF labels, processing and the
+standalone CLI share domain/time_format. Historical numeric APIs/database values/PDFs are unchanged.
+Shared artifact actions serve Videos/Jobs/PDF Library; screenshot metadata is paged and one image
+loads at a time. Metadata dialogs reuse the existing centred Modal at an 85vh maximum.
+
+See [implementation, contracts, verification and limits](docs/PHASE9_5_REPORT.md).
+The sections below preserve earlier architectural decisions and their phase-specific constraints;
+references to absent FFmpeg/stream executors describe historical Canvas-only operation.
+
+
+## Phase 9.1 stream orchestration
+
+The backend controls the stream lifecycle; the extension is an execution worker. Domain contracts
+and the explicit transition graph live in `app/domain/stream.py`; `StreamService` applies commands,
+leases, retry budgets/backoff and progress rules; `StreamRepository` reuses capture transactions,
+workers and jobs. Thin REST routes reuse pairing, installation Bearer authentication, administrator
+sessions and CSRF/origin validation. No dependency or external orchestration service is added.
+
+An additive `capture_jobs.processing_mode` discriminator defaults existing rows to `canvas`.
+Stream JSON is validated independently; Canvas repository, dashboard, storage and PDF queries
+remain isolated. No historical payload, table or migration is rewritten. Existing Alembic backup
+logic verifies a SQLite snapshot before upgrading an existing database. WAL, FULL synchronization,
+busy timeout and `BEGIN IMMEDIATE` preserve serialization and assignment safety.
+
+The durable `app_settings.stream_queue_running` flag starts false. Shared worker assignment counts
+bound both modes to `CAPTURE_CONCURRENT_LIMIT` (default 1, maximum 4). A stream worker remains
+assigned across download/upload and in-place retries. Pause requests require worker acknowledgment;
+cancellation immediately revokes mutation authority while retaining exact-command delivery.
+Expired commands are explicitly invalidated; obsolete generations cannot mutate progress or work.
+Restart preserves live leases and reconciles expired/orphaned assignments on startup and polling.
+
+Complete extension media is identified by an opaque installation-scoped token. Upload retry/resume
+keeps that token; another installation cannot claim the retained artifact. Missing-media reports
+let the backend authorize a fresh download under its retry budget. Incomplete downloads restart
+from zero. No byte-resume capability is claimed. Progress snapshots are sampled at configurable
+intervals, with immediate stage/result/command persistence and bounded heartbeat/last-seen writes.
+
+Only a trusted internal transfer integration may acknowledge verified durable media receipt and
+release the slot into `uploaded`; worker `upload_complete` reports are rejected. The transfer
+implementation must validate, atomically publish/fsync, and durably record an idempotent receipt
+before invoking this boundary. No media endpoint or executor exists in Phase 9.1. Validation,
+extraction and PDF states/transitions are contracts for later phases, never simulated completion.
+See [API contracts, checks and limits](docs/PHASE9_1_REPORT.md).
+
+## Historical Canvas architecture (execution retired in Phase 9.7)
+
+
+Current architecture after Phase 8.2F automated hardening and screenshot retention. Earlier design/implementation evidence is preserved
+in `docs/PHASE1_REPORT.md` through `docs/PHASE8_2B_REPORT.md` and the Chrome POC report.
+
+The application remains a modular monolith: React dashboard, FastAPI backend and SQLite.
+A separate regular-Chrome Manifest V3 extension captures lectures. No scheduler, download
+executor, extraction executor or slide-processing executor is registered at application startup.
 
 ```mermaid
-flowchart TD
-    UI[React dashboard] --> API[FastAPI]
-    API --> APP[Application services]
-    S[Daily scheduler] --> APP
-    APP --> DB[(SQLite)]
-    APP --> W[Job worker / orchestrator]
-    W --> D[Video discovery adapter]
-    D --> Q[Eligibility and deduplication]
-    Q --> A[Authorized acquisition / local input]
-    A --> F[FFmpeg frame extraction]
-    F --> C[Smartboard crop and slide grouping]
-    C --> R[Obstruction reduction and adaptive sampling]
-    R --> U[Conservative slide deduplication]
-    U --> P[PDF generation and validation]
-    P --> O[Published PDF storage]
-    O --> API
+flowchart LR
+    Dashboard --> API[FastAPI routes]
+    API --> Channels[Channel and discovery services]
+    Channels --> YouTube[YouTube Data API]
+    API --> Library[Historical PDF Library]
+    Extension[Chrome 1-4 worker tabs] --> Capture[Authenticated capture API]
+    Capture --> Service[CaptureService]
+    Service --> JPEG[Atomic JPEG storage]
+    Service --> PDF[Async PyMuPDF executor concurrency=1]
+    PDF --> Published[Capture PDFs]
+    API --> History[Read-only processing history]
+    Channels --> DB[(SQLite)]
+    Library --> DB
+    History --> DB
+    Service --> DB
 ```
 
-Discovery is a batch-level operation; acquisition through publication is a per-video operation. Local video jobs enter at acquisition/input validation and bypass discovery. The diagram shows logical dependencies, not separate deployed services.
+## Boundaries
 
-## 3. Proposed project layout
+- Presentation: `backend/app/api/` validates HTTP inputs and maps responses. Frontend features
+  own pages; Zod-validated API clients are centralized under `frontend/src/services/`.
+- Domain: channel/video/exclusion/capture/PDF contracts and read-only historical run models.
+  Historical download status values remain with video metadata, without executable acquisition.
+  The independent PDF cancellation protocol now belongs to the PDF domain.
+- Application: channel management, manual discovery, keyword rules, capture orchestration and
+  historical PDF access. `main.create_app` composes services and session factories explicitly.
+- Infrastructure: SQLAlchemy models/SQLite, YouTube metadata client, JPEG validation/atomic
+  publication, PyMuPDF generator/validator, safe storage initialization and database backup.
+- Repositories isolate persistence. Historical processing repository supports only reads;
+  legacy download mutation/recovery helpers and slide/extraction repositories are removed.
 
-```text
-yt-lecture2slide/
-  AGENTS.md
-  README.md
-  REQUIREMENTS.md
-  ARCHITECTURE.md
-  PLANS.md
-  CHANGELOG.md
-  backend/
-    pyproject.toml
-    app/
-      api/             # HTTP routes and schemas
-      core/            # configuration, logging, errors
-      domain/          # entities and processing contracts
-      services/        # independent processing modules
-        discovery/
-        downloader/
-        frame_extraction/
-        image_processing/
-        deduplication/
-        pdf_generation/
-      pipelines/       # application orchestration
-      repositories/    # persistence contracts and adapters
-      infrastructure/  # subprocesses, filesystem, external APIs
-      scheduler/
-    tests/
-  frontend/
-    src/
-      components/shared/
-      features/
-      hooks/
-      services/
-      types/
-      utils/
-  storage/             # runtime data; ignored by Git
-  docs/
-  .github/workflows/
-  .env.example
-  docker-compose.yml
-```
+## Capture and storage
 
-Create directories only when needed. Keep domain/application logic independent of FastAPI, React and concrete external adapters. Infrastructure implements interfaces needed by application services. Avoid one interface per trivial function.
+Content scripts inspect the authorized watch page and its HTMLVideoElement, perform paused
+seeks and decoded `requestVideoFrameCallback` media-time validation in every tab, then
+draw native frames into Canvas and encode JPEG once at 0.85. Up to 4 independent worker tabs
+claim queued jobs, upload each JPEG directly, wait for backend acknowledgment, and release
+the image from memory without IndexedDB or offscreen documents. Stale frames and access
+failures are reported to the backend for centralized retry or user intervention.
 
-## 4. Module contracts (conceptual)
+Capture jobs have backend ownership, unique timestamp records, and renewable worker leases.
+SQLite `BEGIN IMMEDIATE` transactions serialize short metadata writes while non-blocking
+PyMuPDF generation runs on a dedicated single-worker `ThreadPoolExecutor` without holding DB
+write transactions. Interrupted `generating_pdf` jobs recover automatically on startup if all
+frames are valid. Captures live under `STORAGE_DIR/chrome-capture-poc`. Management endpoints accept either `CAPTURE_ADMIN_TOKEN` Bearer authentication or a server-side
+`HttpOnly` admin session cookie (`GET/POST/DELETE /api/v1/capture/admin/session`), with
+origin/CSRF validation and HTTPS enforcement for remote production origins. Extension pairing uses
+rate-limited, 5-minute single-use pairing requests (`/api/v1/capture/pairing/requests`) verified
+by a private client secret and approved in the dashboard Settings UI, with full connection
+revocation support.
 
-| Module | Input | Output |
-|---|---|---|
-| Discovery | channel identity, search policy, time window | candidate video metadata |
-| Eligibility | candidate metadata, processing history | eligible/skipped with reason |
-| Acquisition | authorized video reference or local path | local media descriptor |
-| Frame extraction | local media, timestamps or interval | timestamped frame descriptors |
-| Smartboard crop | frame, optional channel crop profile | crop or full-frame fallback |
-| Slide grouping | chronological frame descriptors | same-slide candidate groups |
-| Reconstruction | group, optional additional frames | selected/reconstructed image and quality flags |
-| Deduplication | chronological selected images | retained images and decision metadata |
-| PDF generation | selected images and source metadata | validated PDF descriptor |
-| Cleanup | job-owned paths and publication status | cleanup result |
+Historical PDFs use `PDF_DIR`. Their library/preview/download/ZIP paths remain bounded to this
+root and preserve saved metadata even after channel deletion. Capture PDFs remain owned by the
+capture API and appear in the unified dashboard library. Startup creates
+PDF/log/database directories only and never runs historical-media cleanup. The conservative,
+descriptor-based storage cleanup utility remains independently testable and unregistered.
 
-Use typed data structures for source IDs, timestamps, paths and quality flags. Pass dependencies explicitly. Image algorithms must be callable with local fixtures, without HTTP, database or YouTube access. Use subprocess argument arrays, not interpolated shell commands.
+## Database compatibility
 
-## 5. Persistence (proposed logical records)
+Alembic head is `a2f3b4c5d6e7` (additive capture status/creation and video/creation indexes),
+following `f1a2b3c4d5e6` (`extension_pairing_requests`, extending `capture_installations`
+with status/lifecycle columns and adding `capture_pairing_requests`, following `e1a2b3c4d5e6`
+which removed retired `apscheduler_jobs` and orphaned `_alembic_tmp_videos` tables, and
+`d9e2f3a4b5c6` `capture_orchestration`). All
+historical tables, columns, indexes and foreign keys remain intact for history and migration
+compatibility; existing `capture_jobs` and `capture_installations` rows are preserved and
+backfilled during upgrade.
 
-- Channels: internal ID, canonical provider channel ID (unique when resolved), display name, URL, sample URL, enabled state, timestamps.
-- Videos: provider video ID (unique per provider), channel, title, URL, publication time, duration, live status.
-- Runs: trigger type, start/end timestamps, state, counts and configuration snapshot.
-- Jobs: run/video reference, stage, state, attempt count, timestamps, error details and processing configuration snapshot. Enforce a unique active job per source video.
-- Artifacts: job, published path, page count, file size, created time, validation status.
-- Settings: typed persisted configuration with server-only secrets supplied separately.
+Online migration checks compare current and expected revisions. Before changing an existing
+database, SQLite's online backup API includes committed WAL data, validates integrity and
+atomically publishes a mode-0600 backup in `<database-parent>/backups`. Backup failure aborts
+migration. No automatic deletion of backups or original data is performed. Stop writers before
+production migration; migrations remain an operator/container startup action, not `create_all`.
 
-SQLite is authoritative for job state; files are authoritative for artifact bytes. Use migrations, transactions and appropriate uniqueness constraints. Store timestamps in UTC; interpret schedules and display dates in Asia/Kolkata by default. Use transactions for job claims and keep write transactions short.
+## Deployment and retained dependencies
 
-## 6. Execution and recovery
+Docker Compose runs a private non-root backend and non-root Nginx frontend with readiness
+checks and a persistent `/data` volume. HTTPS/access control remain deployment responsibilities.
+Removed FFmpeg/Deno/OpenCV/yt-dlp/EJS/APScheduler system/runtime dependencies are absent from
+the backend image. Playwright remains a frontend development dependency for E2E tests only.
 
-Suggested job states: queued, running, succeeded, failed, interrupted, skipped. Stage names are separate from lifecycle state. Worker claims one queued job at a time by default; prevent overlapping daily/manual batch runs using persistent coordination. On restart reconcile stale running jobs and validate existing outputs before resuming or retrying. Do not mark success until the artifact is validated and published. Reconciliation must handle crashes between filesystem publication and DB updates. Use bounded retry for transient failures; do not retry permanent authorization or invalid input errors automatically.
+Direct backend dependencies: FastAPI/Uvicorn (HTTP), Pydantic/pydantic-settings (validated
+contracts/configuration), SQLAlchemy/Alembic (persistence/migrations), tzdata (IANA zones),
+python-multipart (CSV uploads), httpx/isodate (YouTube HTTP/durations), PyMuPDF (JPEG/PDF work).
+Dev dependencies: Pytest, Ruff, mypy and httpx2 (Starlette TestClient/capture response types).
+Frontend runtime dependencies remain used by retained React/UI/query/router/schema/style code.
+Extension runtime Zod validates messages/API/storage; its dev tools support packaging and
+strict checks (`fake-indexeddb` and offscreen processing removed). No new dependency is added.
 
-Storage layout (logical): `storage/jobs/<job-id>/` for temporary data and `storage/pdfs/` for published outputs. Resolve all paths inside configured roots. Write PDFs to temporary files and atomically rename on the same filesystem. Never delete user-supplied local originals. Cleanup is restricted to files created by the job. Bulk ZIP uses validated artifact paths and safe unique archive names.
+## Dashboard capture integration (Phase 8.2E)
 
-## 7. Image processing strategy
+- The existing TanStack Query/REST client polls live job pages every 2 seconds and inactive
+  pages every 15 seconds; PDF Library refreshes every 10 seconds. Background polling follows
+  Query visibility defaults. Session state is shared across pages; no WebSocket or second
+  frontend job state machine is introduced.
+- `api/capture_dashboard.py` is a thin authenticated adapter. `repositories/capture_dashboard.py`
+  performs bounded SQL search/status/page queries and batched latest-job lookup for video IDs.
+  Timings and estimates originate in the backend. Worker summaries join assigned metadata in
+  one batch and independently mark stale heartbeats offline.
+- Existing capture list/get methods serve committed state without inspecting every JPEG.
+  Lease recovery, retry, completion and PDF generation retain full integrity checks. A failed
+  completion commits its integrity diagnosis before returning a conflict.
+- PDF Library uses a SQL UNION ALL view of existing `pdf_generations` and capture job payloads.
+  No parallel permanent library or historical-record rewrite is introduced. A nullable
+  `capture_job_id` distinguishes rows for the same video. Existing PDF services still handle
+  bounded on-disk ZIP generation; capture entries use their existing file resolver.
+- Capture PDFs generate into unique pending files, then atomically replace the published file
+  only while the job remains generating. Cancellation signals stop generation and preserve
+  an earlier published PDF. Completion callbacks release finished executor references.
+- `app_settings.capture_dashboard_settings` persists validated capacity/interval overrides;
+  no new schema revision is necessary. Existing jobs retain their saved schedules. The
+  historical orchestration migration gained a type guard for malformed non-text payloads;
+  no historical schema or valid-row behavior changes.
+- Shared session-cookie authentication protects capture and, when capture is enabled, PDF
+  library operations. Cookie mutations require a custom CSRF header, alongside origin and
+  fetch-metadata checks. Extension Bearer authentication remains separate. Sessions are
+  in-memory and expire across server restarts; installation credentials remain durable.
 
-Start with 60-second PNG samples at up to 720p. Detect crop/perspective only when supported by evidence. Group same-slide frames using visual similarity robust to moderate movement; request additional nearby frames at 5-second intervals only when necessary. Align frames before median/fusion; mask foreground when reliable. Evaluate results conservatively: if image processing introduces artifacts or quality is uncertain, retain usable original screenshots. Deduplicate only confidently redundant slides; preserve meaningful annotations, timestamps and ordering. MOG2, SSIM and perceptual hashes are candidate techniques, not guarantees. Tune using representative fixtures and ground truth during Phase 6.
+## Decisions and deferred work
 
-## 8. API/UI boundaries
+Preserve historical API records, tables, files and source references while removing the
+superseded frontend history client and unused progress component. Retain production capacity
+1 until actual authorized four-tab Chrome verification supports raising it. No new dependency,
+acquisition technology, scheduler, destructive migration or automatic media cleanup is added.
+Phase 8.2F was explicitly authorized with manual Chrome checks deferred. See `docs/PHASE8_2E_REPORT.md` for acceptance limits.
 
-Planned resource groups: channels, settings, runs, jobs, artifacts, health. Use validated request/response contracts and centralized typed API access. Polling for job status/logs is sufficient initially; avoid WebSockets unless a measured need arises. Report actual counts and stages rather than invented percentages. Use feature-based UI and shared loading/error/empty components. Exact API schemas are established in the relevant phases.
+## Phase 8.2D stabilization boundaries
 
-## 9. Deployment and operational constraints
+`extension/src/decoded-frame.ts` requires a callback for every requested seek, even when the
+clock is unchanged. Background `seeked` and elapsed-time shortcuts are removed. Callback
+media time must match the backend timestamp; absent evidence times out and reports failure.
+This protects accuracy without claiming reliable hidden/minimized throughput before live tests.
 
-Docker Compose on Ubuntu, persistent mounts for DB and artifacts, writable job workspace, restricted network exposure, no secrets in frontend bundles. External requests limited to metadata and authorized media access. Use a single scheduler/worker owner in the initial deployment; scaling beyond this requires explicit design. Dependency choices: Python/uv, FastAPI/Pydantic, yt-dlp, FFmpeg, OpenCV/NumPy, scikit-image/ImageHash, PyMuPDF, APScheduler, React/TypeScript/Vite, Tailwind/shadcn. Pin compatible versions during implementation; do not assume versions or successful integration now.
+The existing capture-job JSON payload persists `startup_failure_count` and
+`startup_next_retry_at`, with backward-compatible defaults and no schema migration. Backend
+claims skip backoff-delayed jobs; `CAPTURE_MAX_RETRIES` bounds reported startup failures.
+Timestamp and startup delays share `capture_recovery.retry_delay`. Explicit resume/failed
+recovery resets startup budget. Extension preparation/quality retry loops are removed.
+Lease expiry/restart reconciliation remains separate from reported startup failure counting.
 
-## 10. Validation and open risks
+Confirmed dashboard recapture uses the existing regeneration contract to create new jobs;
+original files remain immutable. Job-row recapture passes the existing timestamp schedule and
+source metadata, including orphan/direct jobs. No new acquisition stack, API route, scheduler,
+dependency or Chrome permission. Capacity remains 1 pending live acceptance.
 
-Unit-test algorithms with synthetic images and short videos; test API/database/job behavior with temporary isolated storage; use mocked external adapters in routine CI. Integration-test full local media-to-PDF flow. Main unresolved risks: authorized acquisition, search recall, board readability, obstruction and false-positive deduplication, plus real throughput and disk usage. No guaranteed content recovery or performance claim until evaluated.
+## Worker tab lifecycle follow-up (Phase 8.2D)
 
-## 11. Phase 1 implementation decisions
+`extension/src/worker-tabs.ts` isolates native tab ownership/grouping/release from backend job
+orchestration. A serialized tab-management queue prevents concurrent group creation; group
+identity is recovered from proven owned tabs, never a title search. The existing trusted local
+storage records job/video ownership and an opaque marker; the tab sessionStorage holds only
+that marker. Recovery revalidates the video and marker through scripting before accepting new
+tab/group IDs. Missing proof preserves tabs for review. User group collapse and active focus
+are never changed. Mixed user groups are not adopted. Only `tabGroups` permission is added;
+unused `activeTab` is removed. No dependency or backend contract changes.
 
-- `backend/app/api` contains versioned HTTP health routes; `core` contains settings, JSON logging and centralized error translation; `infrastructure` owns SQLite and filesystem operations. `main.create_app` composes dependencies and manages lifespan. Engine/session factory instances are scoped to the application, disposed on shutdown and injectable through application state.
-- Domain, application orchestration, repositories, scheduler and processing service directories are deferred until real contracts or behavior exist. The proposed layout explicitly requires directories only when needed. No empty services or speculative feature models were added.
-- SQLite uses SQLAlchemy 2.x with short-lived connection/session contexts, a bounded five-second connection timeout and connection validation. Alembic shares the configured database path and empty declarative metadata. No feature schema is created in Phase 1.
-- Storage defaults to `storage/jobs/{videos,frames,slides}`, `storage/pdfs`, `storage/logs` and `storage/database`. Separate typed temporary/database paths are supported. This establishes base locations only; job-owned subdirectories and path validation for user-selected inputs belong to their feature phases. Startup performs non-destructive write probes and never removes existing media.
-- Frontend presentation uses React Router, TanStack Query and a typed fetch client with Zod validation. The dashboard is the first feature; shared UI states and an adapted shadcn-style Button use Tailwind v4, Radix Slot and class variance utilities. `components.json` configures subsequent shadcn additions. There are no frontend processing workflows.
-- Development uses Vite's `/api` proxy; production uses an unprivileged Nginx container with the same-origin proxy. The backend has no published Docker port. An application-data volume persists all runtime data, and Compose health-gates frontend startup on database readiness.
-- Existing documents place persistence and migrations in Phase 2 as well as foundation work in Phase 1. This task establishes tooling/connectivity only; Phase 2 retains feature models, revisions and channel behavior. The supplied Phase 1 task requires full Docker verification even though the older plan says “where available”; evidence is reported against the stricter task criteria.
-- The initial schedule defaults and all video discovery/image-processing strategies remain future-phase requirements. Phase 1 requires no YouTube API key and installs no acquisition, OCR, AI, processing or scheduling dependencies.
+Worker preparation receives zero for a fresh job or the first missing backend timestamp for a
+resume, then uses the unchanged decoded media-time seek validation. Resolution recovery receives
+the current timestamp. Successful backend completion authorizes owned-tab removal before PDF
+completion; slot detachment prevents false onRemoved failures. Retained tabs restore layout and
+discardability. Persisted running-pool and intentional-closing state support service-worker
+wake/recovery without image storage, a second retry scheduler, or a new keep-alive mechanism.
+SessionStorage survival through actual Chrome restart is still a live acceptance requirement.
 
-## 12. Phase 2 implementation decisions
+Preparation's validated snapshot supplies the first matching backend timestamp, avoiding a
+redundant paused seek. Stale queued callbacks are discarded within the same deadline; valid
+paused decoded evidence remains mandatory. Adding tabs preserves an existing group's collapse;
+unnecessary regrouping is skipped. Recovery stages records until proof is verified; matching
+lecture tabs with unavailable proof block startup rather than opening replacements.
 
-- `backend/app/domain/channels.py` isolates YouTube channel/sample-video URL normalization, validation, identity extraction from `/channel/UC...` URLs, and domain exceptions from FastAPI and SQLAlchemy.
-- `backend/app/infrastructure/models.py` defines `ChannelRecord` (`channels` table) with unique constraints on normalized `channel_url` and nullable `youtube_channel_id`, managed via Alembic revision `5876ef767cd0_create_channels_table.py`. SQLite enables `PRAGMA foreign_keys=ON` on connect.
-- `backend/app/repositories/channels.py` encapsulates SQLAlchemy queries, `LIKE`-escaped search over `name` and `search_keyword`, active/inactive filtering, pagination, and global summary counts.
-- `backend/app/services/channels.py` orchestrates CRUD, duplicate detection, UTF-8 (including BOM and Bengali) CSV import with per-row independent validation, CSV export, and CSV template generation, using `settings.default_search_keyword` instead of hardcoded exam keywords.
-- `backend/app/api/channels.py` exposes `/api/v1/channels` REST and CSV endpoints with Pydantic validation; `app/core/errors.py` maps domain errors to structured 404/409/422 responses and formats Pydantic field errors without echoing raw input values.
-- `backend/Dockerfile` runs `alembic upgrade head` prior to starting Uvicorn so fresh container volumes initialize schema automatically without `create_all`; `CORS_ORIGINS` middleware permits `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- `frontend/src/services/api.ts` and `frontend/src/services/channels.ts` centralize Zod-validated fetch/upload/download calls; `frontend/src/features/channels/` implements summary cards, search/filter, pagination, Add/Edit/Delete/Import modals, and TanStack Query cache invalidation. No external YouTube network calls are performed during channel registration.
-
-## 13. Phase 3 implementation decisions
-
-- `backend/app/domain/videos.py` defines `LivestreamStatus`, `ProcessingStatus`, `VideoEntity`, `VideoSummary`, `VideoPage`, `DiscoveryRunSummary`, and discovery domain exceptions (`VideoDiscoveryError`, `QuotaExhaustedError`, `ChannelResolutionError`, `DiscoveryAlreadyRunningError`).
-- `backend/app/infrastructure/youtube_client.py` implements a lightweight, synchronous `YouTubeApiClient` using `httpx` (avoiding `google-api-python-client` SDK bloat) with bounded exponential backoff retries on 429/5xx/network timeouts, internal quota tracking (`search.list`=100, `channels.list`=1, `videos.list`=1 per 50-item batch), and `__repr__` key masking.
-- `backend/app/infrastructure/models.py` adds `VideoRecord` (`videos` table) with unique `youtube_video_id` and nullable `channel_id` foreign key (`ON DELETE SET NULL`) so channel deletion never destroys video processing history, managed via Alembic revision `f4fbd26e2e58_create_videos_table.py`.
-- `backend/app/repositories/videos.py` provides `create_or_skip` (preserving existing `processing_status` on repeat discovery), filtered/sorted/paginated listing, and summary queries (`total`, `pending`, `today`, `latest_discovery_at`).
-- `backend/app/services/discovery.py` orchestrates channel ID resolution (`/channel/UC...`, `/@handle`, `/user/name`, `/c/name`), persists newly resolved IDs on `ChannelRecord`, applies the 7-day UTC lookback window, ISO 8601 duration filter (`> 1201s` via `isodate`), ownership verification, upcoming/live livestream deferral, and an in-process thread lock to prevent overlapping discovery runs.
-- `backend/app/api/videos.py` exposes `/api/v1/videos` and `/api/v1/discovery` routes; `app/core/errors.py` maps `QuotaExhaustedError` (503), `DiscoveryAlreadyRunningError` (409), `VideoDiscoveryError` (422), and missing `YOUTUBE_API_KEY` `ValueError` (422).
-- `frontend/src/services/videos.ts` and `frontend/src/features/videos/videos-page.tsx` implement Zod-validated video/discovery API calls, summary cards, IST (`Asia/Kolkata`) timestamp formatting, duration formatting, status badges, search/status/sort/pagination controls, and manual "Discover Videos" triggering with TanStack Query cache invalidation.
-
-## 14. Phase 4 implementation decisions
-
-- `backend/app/domain/downloads.py` defines `DownloadStatus` (`pending`, `downloading`, `downloaded`, `failed`, `cancelled`), `DownloadProgress`, `MediaProbeResult`, `DownloadRequest`, `DownloadResult`, `BulkDownloadSummary`, `VideoDownloaderAdapter`, `MediaProbeValidator`, and download domain exceptions.
-- `backend/app/infrastructure/ytdlp_downloader.py` isolates `yt_dlp.YoutubeDL` behind `VideoDownloaderAdapter`, enforcing video-only streams capped at `DOWNLOAD_MAX_RESOLUTION` (default 720p), disabling playlists/subtitles/metadata files, sanitizing YouTube IDs against path traversal, supporting `.part` resume (`continuedl=True`), distinguishing connect/inactivity/optional-total timeouts, and honoring separate user cancellation vs. shutdown interruption events in progress hooks.
-- `backend/app/infrastructure/media_probe.py` implements `FFprobeValidator` using cancellation-aware subprocess argument arrays (stabilized in Phase 5) to verify video stream presence, resolution bounds (`height <= max_resolution`), positive duration, codec metadata, non-zero file size, and absence of audio streams.
-- `backend/app/infrastructure/models.py` and Alembic revisions `91dda657a047_add_video_download_columns.py` and `b0f3f4fb90a4_add_download_byte_tracking_and_recovery_.py` extend `videos` with `download_status`, `local_video_path`, `actual_resolution`, `file_size_bytes`, `video_codec`, `download_progress`, `downloaded_bytes`, `total_bytes`, `download_requested`, `download_started_at`, `download_completed_at`, `download_retry_count`, and `download_error`, keeping `download_status` independent of `processing_status`.
-- `backend/app/services/downloader.py` (`VideoDownloadService`) executes downloads asynchronously on a bounded `ThreadPoolExecutor` (`DOWNLOAD_CONCURRENT_LIMIT=1`), throttles SQLite progress/byte updates, marks transient live speed/ETA separately from persisted progress (`is_live`), prevents concurrent operations on the same video and duplicate downloads, checks disk space before and during downloads, performs bounded exponential-backoff retries on transient errors, deletes invalid files if FFprobe validation fails, preserves `.part` files on `SIGTERM`/shutdown and automatically recovers interrupted/pending downloads on startup (without restarting cancelled downloads), and safely deletes local files inside `DOWNLOAD_DIR`.
-- `backend/app/api/videos.py` exposes non-blocking `POST /api/v1/videos/{id}/download`, `POST /api/v1/videos/downloads/bulk`, `GET /api/v1/videos/{id}/download/progress`, `GET /api/v1/videos/downloads/active`, `POST /api/v1/videos/{id}/download/cancel`, `POST /api/v1/videos/{id}/download/retry`, and `DELETE /api/v1/videos/{id}/download`.
-- `frontend/src/features/videos/videos-page.tsx` adds row/bulk selection, download/cancel/retry/delete-with-confirmation actions, actual resolution and file size display, error display, and TanStack Query polling (`1500ms`) active only while downloads are running.
-
-
-## 15. Phase 5 implementation decisions
-
-- Extraction domain contracts are independent of FastAPI, YouTube, SQLite and React.
-  `FFmpegFrameExtractor` accepts local paths, ranges or explicit timestamps, a callback
-  and a cancellation signal. The adapter reuses FFprobe source validation.
-- Sparse input seeking is the default following an authorized lecture benchmark:
-  35.15 seconds versus 276.33 seconds for sequential decoding of the same 5179-second
-  AV1 lecture. Both produced 87 original-resolution frames. Sequential decoding remains
-  configurable for dense sampling; very large explicit expressions fall back to seeking
-  to avoid OS argument limits. Source PTS is derived from integer ticks and rational
-  time base rather than rounded FFmpeg log timestamps or assumed requested times.
-- Each generation is isolated under the database video ID. Exclusive output ownership,
-  source identity checks, streamed PNG CRC/decompression validation and an atomic
-  manifest prevent silent overwrite or false success. A validated older generation
-  remains intact if a later attempt fails. Interrupted generations are preserved.
-- The `extractions` table has a video-ID primary key and independent lifecycle fields;
-  it does not change download or processing status. SQL conditional updates claim jobs.
-  Alembic revision `6ca8f2d915ab` owns the new table. Progress writes are throttled.
-- A bounded executor uses the Phase 4 persistent requested/recovery pattern. Shutdown
-  terminates subprocesses and keeps pending intent; startup respects retry limits and
-  reconciles complete manifests before decoding. Explicit cancellations clear intent.
-  Transient OS resource errors use bounded exponential backoff. Incomplete generations
-  are retained and extraction restarts in a new generation rather than appending files.
-- Download start/deletion and extraction operations share a reentrant media-operation
-  lock, closing the validation/deletion race in the supported single-owner deployment.
-  Multiple independent backend owners remain unsupported, as in Phase 4.
-- Frontend extraction services use Zod and the centralized API client. Row controls use
-  TanStack Query and poll only requested jobs. The reusable preview paginates 12 lazy
-  screenshots with requested/actual timestamps and original-resolution links.
-- Compose places frames in the existing persistent application-data volume. No new
-  runtime dependencies, processing frameworks, scheduler or later-phase algorithms
-  were introduced. Benchmarks and verification details are in docs/PHASE5_REPORT.md.
-
-## 16. Phase 5 stabilization decisions
-
-- The backend image contains digest-pinned Deno 2.5.6 for Linux ARM64/AMD64 and locked
-  `yt-dlp-ejs==0.8.0` matching yt-dlp 2026.11.23. Runtime selection/path are typed settings
-  passed explicitly to the acquisition adapter; remote components are disabled. The
-  [official EJS documentation](https://github.com/yt-dlp/yt-dlp/wiki/EJS) explains the missing
-  runtime/solver dependency behind the earlier Docker compatibility gap. Upstream errors
-  are translated to actionable messages without exposing signed URLs or credentials.
-- `infrastructure.processes` factors the existing FFmpeg termination behavior into a shared
-  process-group lifecycle. FFprobe uses polled communication with timeout, cancellation and
-  shutdown checks; both media tools terminate gracefully then forcibly and are reaped.
-  Download validation receives distinct cancellation/shutdown signals. Extraction uses its
-  combined signal and the service retains the existing cancellation/recovery distinction.
-- `services.storage_cleanup.StorageCleanupService` receives authoritative state/active
-  callbacks and the owner's shared reentrant lock. Startup and extraction completion run
-  it synchronously without a scheduler or schema/API changes. It opens all directory
-  components with `O_NOFOLLOW`, scans only numeric video IDs and UUID generations, refuses
-  unknown content, and removes files via directory descriptors. Per-file accounting is
-  streamed; database state is read once per video without cleanup writes.
-- Default retention is 48 hours for abandoned intermediates. Active/requested jobs,
-  published manifests, referenced output and the newest failed attempt are protected.
-  Dry-run returns predicted counts/bytes; applied cleanup reports actual unlinked logical
-  bytes, file and generation counts plus errors. Successful output and source retention
-  take priority over reclaiming maximum space.
-- Incremental incomplete-generation recovery is deferred intentionally: no persistent
-  frame checkpoint associates each partial PNG with verified PTS and source/configuration
-  identity. Introducing that protocol for seek and sequential paths is disproportionate
-  to the measured roughly 30-second restart cost. Complete validated manifests remain
-  reusable; mismatched/corrupt/incomplete generations cannot be mixed into a result.
-- The single backend owner, throttled progress, sparse seeking, PNG output, SQLite claims
-  and existing HTTP contracts remain unchanged. No Phase 6 processing is implemented.
-
-## Phase 6 implementation
-
-The existing monolith now includes `domain/slides.py` (validated configuration, state,
-manifest and decisions), `services/imaging/` (board geometry, complementary similarity,
-foreground hypotheses, observed-pixel reconstruction and independent processor),
-`repositories/slides.py` (conditional transactional claims), `services/slides.py` (bounded
-background jobs/recovery) and `api/slides.py` (HTTP/preview boundary). Composition remains in
-`main.py`; the FFmpeg adapter is injected into `SlideProcessor`. Modules run without HTTP,
-SQLAlchemy, YouTube or a worker. Persistence uses migration `ab61c4ea9012` and a separate
-`slide_processing` table. No overall video processing or download API status was repurposed.
-
-A shared media lock guards slide, extraction and download mutations. Slide intent is claimed
-before enqueueing; original extraction deletion and source mutations are blocked while queued
-or active. Bounded cancellation signals reach image loops and FFmpeg. Startup recovery has a
-retry cap and restarts into isolated generations; explicit cancellation clears durable intent.
-Only transient resource errors are retried with exponential backoff. Per-request overrides
-merge into validated channel/server defaults; the resulting configuration persists for retry.
-
-Images are processed incrementally, with at most five fusion observations by default.
-Candidates use SSIM, edge overlap, original-resolution change fraction and descriptive DCT
-hash distance. Groups are chronological candidates, never proof of semantic identity. Original
-and processed predecessors must both be near-identical to exclude a primary frame. Fusion
-also requires alignment and stable visible content/annotation evidence, then two agreeing
-visible observations per replacement. Median is an independently callable alternative;
-default fusion copies observed pixels. Small Gaussian smoothing is used only for the noise
-comparison gate, never to generate fused educational pixels. Full-frame/original fallbacks
-retain ambiguity. Every primary gets a retention/exclusion decision. No original is deleted.
-
-Atomic JSON is the generation completion marker; the database publication pointer changes
-only after PNG/manifest validation. Old successful generations survive failures. Previews
-carry generation IDs to reject stale listing/image combinations. Image filenames are schema
-restricted and API allowlisted. Recursive deletion uses no-follow directory validation and
-file-descriptor-relative, symlink-resistant removal; unknown video-directory entries abort
-removal. Sources and extraction generations live outside the deletion root.
-
-Known deliberate limits: masks do not verify teacher identity or permanent visibility; the
-current evaluated lecture has all outputs flagged for manual review. The bounded default
-budget is consumed early rather than promising whole-video adaptive coverage. No scene-cut
-search or dense full-video completeness scan is performed. Physical source PNG copies in the
-comparison generation cost storage but decouple successful previews from later frame deletion.
+The suspect lecture has two verified 45-page captures and exact agreement at 19 suspect times.
+Background startup/rendering remains unreliable. Chrome restart exposed missing ownership proof;
+the final fail-safe guard has regression coverage but still needs controlled live acceptance.
+Backend restart/recreation retained committed frames. Full live acceptance and completed 1/2/4
+benchmarks remain open. User requested checkpoint/stop; workers stopped, default capacity 1.
+See [the checkpoint report](docs/PHASE8_2D_STABILIZATION_REPORT.md).
 
 
-## Phase 6 Optimization & Stabilization
+## Phase 8.2F retention and resource decisions
 
-- Added `channel_board_profiles` table (Alembic revision `c3d8e1f2a4b5`) and `ChannelBoardProfileRepository` to persist normalized per-channel crop/perspective profiles, automatically reuse them on subsequent videos from that channel, and validate aspect ratio and edge structure before applying (falling back to full frame on layout changes).
-- Separated chronological slide segmentation (`compare_visible` in `services/imaging/similarity.py`) from representative selection: compares mutually visible board regions (excluding joint 2-frame foreground masks), inspects 4×4 grid cells, detects newly added annotation/answer strokes, and checks both segment anchor and previous frame to prevent transitive drift.
-- `select_best_or_reconstruct` (`services/imaging/reconstruction.py`) ranks candidates by visible board coverage and visible-region sharpness/contrast, selecting `clear_original` or `improved_original` directly when obstruction is below `clear_obstruction_threshold` (3%) and invoking observed-pixel fusion only when needed.
-- `backend/app/domain/exclusion.py`, `backend/app/services/exclusion.py`, `backend/app/repositories/settings.py`, and `backend/app/api/settings.py` implement persistent Unicode-aware English/Bengali video exclusion keywords (`app_settings` and `videos.is_excluded` / `matched_exclusion_keywords` via Alembic revision `d4e5f6a7b8c9`), automatic classification during discovery, reevaluation on keyword updates, and backend enforcement across downloads, extractions, slide processing, bulk requests, and startup recovery.
-- `SlideProcessor` and `SlideService` enforce full-frame processing (`full_frame_board`, `reliability="full_frame"`), ignoring saved `channel_board_profiles` and crop/perspective overrides while retaining the table for backward compatibility.
+`CaptureStorageService` implements on-demand inspection and explicit cleanup with the existing
+capture transaction boundary. `app_settings.capture_retention` holds a typed 30-day policy;
+automatic deletion is rejected. Capture JSON adds a backward-compatible `screenshots_archived`
+flag; no historical payload rewrite is needed. Cleanup verifies each embedded original JPEG and
+committed frame/page metadata, flushes the PDF/directory, commits the archive marker, then
+rechecks completed state under SQLite serialization before unlinking only known JPEGs. Partial
+cleanup remains recoverable. Preview restores one timestamp and snapshots bounded JPEG bytes
+under the transaction, preventing file-response races with cleanup. Regeneration and explicit
+PDF deletion restore all originals before replacing/removing the archive. Unknown/historical
+files and all non-completed jobs remain protected. No startup cleanup or scheduler exists.
 
-## Phase 7 — PDF generation and library
+JPEG verification uses a bounded 4,096-entry cache keyed by path, expected hash, device/inode,
+size and nanosecond modification/change times. Changed files are rehashed. Routine dashboard
+queries still use committed metadata only. SQLite connections use WAL, FULL synchronization
+and a five-second busy timeout. Active assignment counts use indexed SQL rather than loading
+all job JSON. Composite indexes avoid the queue-order temporary sort and support per-video
+latest-job queries. No historical table/index/migration is removed or rewritten.
 
-- `backend/app/domain/pdfs.py` defines `PdfConfig` (landscape orientation, 1 image per page, lossless compression, page numbers/timestamps outside the screenshot area, no cropping/cover/OCR/manual review), `PdfImageInput`, `PdfDocumentMetadata`, `PdfGenerationResult`, `PdfState`, `PdfLibraryItem`, `PdfLibraryPage`, and `PdfError`/`PdfConflict`/`PdfNotFoundError`/`PdfCancelled`.
-- `backend/app/infrastructure/pdf_generator.py` implements `PyMuPdfGenerator` using PyMuPDF (`pymupdf`) with zero dependency on FastAPI, SQLite, YouTube, or React. It embeds original-resolution images losslessly, draws `Timestamp: HH:MM:SS` and `Page N / M` in a dedicated footer strip outside the screenshot rectangle, writes to a temporary file, validates readability, page count, landscape geometry, and embedded image dimensions, and atomically replaces the target file. `build_pdf_filename` produces sanitized, collision-safe filenames containing publication date, channel name, video title, and YouTube video ID.
-- `backend/app/infrastructure/models.py` (`PdfGenerationRecord`, table `pdf_generations`, Alembic revision `e5f6a7b8c9d0`) and `backend/app/repositories/pdfs.py` (`PdfRepository`) persist independent PDF status, `source_slide_generation`, progress, page count, file size, configuration, timestamps, retry count, and durable `requested` intent.
-- `backend/app/services/pdfs.py` (`PdfService`) executes jobs on a bounded `ThreadPoolExecutor` (`PDF_CONCURRENT_LIMIT=1`) sharing `media_lock` with `SlideService` (`slide_service.pdf_guard = pdf_service.assert_inactive`), enforces video exclusion rules on new generation/retry/bulk jobs while keeping existing PDFs accessible, preserves previous successful PDFs if regeneration fails, recovers interrupted jobs on startup, and streams bulk ZIP archives on disk via `zipfile.ZipFile(..., ZIP_STORED)`.
-- `backend/app/api/pdfs.py` exposes `/api/v1/pdfs/*` (config, list/search/filter/sort/paginate, bulk generate, bulk ZIP download, metadata, inline preview, attachment download, delete) and `/api/v1/videos/{video_id}/pdf*` (status, generate, cancel, retry, delete).
-- `frontend/src/services/pdfs.ts`, `frontend/src/features/videos/pdf-controls.tsx`, `frontend/src/features/videos/unified-bulk-toolbar.tsx`, `frontend/src/features/library/pdf-library-page.tsx`, and `frontend/src/features/library/pdf-preview-modal.tsx` implement row/bulk PDF generation on the Videos page and the full PDF Library page at `/library`.
+Discovery keeps one app-owned HTTP client, closes it at shutdown and reuses daily local quota
+counters between manual runs; summaries report per-run deltas. Counters reset on backend restart;
+Google remains authoritative. Normal keyword queries retain server search semantics. Explicit
+`*` channels use cached upload playlist IDs in app_settings, rolling-window playlist pagination
+and batched metadata only for unknown IDs. Live/upcoming event searches are retained in this
+mode. Deferred streams are not cached as completed videos and are retried on later manual runs.
+API JSON list shapes are validated with Pydantic; malformed responses become sanitized errors.
 
-## Phase 7 Stabilization and PDF Optimization
+The extension defaults to one worker. A pending heartbeat suppresses overlapping heartbeats;
+401/409 abort the superseded assignment. Existing timers, owned-tab release and screenshot
+acknowledgment behavior remain. Pairing polling has a separate 180-request/minute/IP budget
+for up to four installations polling every two seconds; failed secrets still lock out after
+five failures. Administrative sessions and idle limiter buckets are pruned. No new dependency,
+permission, acquisition strategy, keep-alive mechanism or extension retry scheduler is added.
 
-- `PdfConfig.compression` (`backend/app/domain/pdfs.py`) supports `compact` (JPEG 85, default), `high_quality` (JPEG 90), `maximum_quality` (JPEG 95), and `lossless` (original PNG). `PyMuPdfGenerator` encodes lossy modes in a single pass from the original uncompressed PNG source without downscaling, cropping, or repeated lossy re-encoding, and records `compression=<mode>` in PDF metadata `creator`.
-- `SettingsRepository` (`pdf_generation_settings` key in `app_settings`) and `GET`/`PUT /api/v1/settings/pdf` (`backend/app/api/settings.py`) retain compression configuration support internally for backward compatibility without modifying existing PDFs; the Videos and Settings pages omit compression selection dropdowns.
-- `VideoRecord` (`backend/app/infrastructure/models.py`, Alembic revision `f6a7b8c9d0e1`) persists `channel_name` and `youtube_channel_id` independently of `channel_id`, backfilling existing linked videos from `channels` without fabricating missing values. `ChannelRepository.update` and `ChannelRepository.delete` snapshot channel metadata onto videos before deletion, and `PdfRepository`/`PdfService` resolve `channel_name` with an explicit `"Unknown Channel"` fallback when unrecoverable (replacing `"Deleted channel"`).
+[Operations](docs/OPERATIONS.md), [automated evidence](docs/PHASE8_2F_REPORT.md) and
+[remaining manual acceptance](docs/MANUAL_ACCEPTANCE_CHECKLIST.md) define the current boundaries.
 
-## Phase 8 — Automated Pipeline, Scheduling and Storage Cleanup
 
-- `backend/app/domain/pipeline.py`, `backend/app/infrastructure/models.py` (`PipelineRunRecord`, `PipelineRunVideoRecord`, `videos.intermediates_cleaned`, `videos.intermediates_cleaned_at`, Alembic revision `b2c3d4e5f6a7`), and `backend/app/repositories/pipeline.py` persist end-to-end pipeline runs, per-video stage outcomes, retry metadata, and execution logs.
-- `backend/app/services/pipeline.py` (`PipelineOrchestrator`) coordinates `DiscoveryService`, `VideoExclusionService`, `VideoDownloadService`, `ExtractionService`, `SlideService`, `PdfService`, and `PipelineCleanupService` across all 8 stages without duplicating stage logic. It rechecks video exclusion rules before every stage, reuses valid completed outputs, skips videos with already-valid PDFs unless `reprocess_existing=True`, enforces bounded concurrency (`pipeline_concurrent_limit=1` default) and disk-space thresholds (`min_free_disk_mb=500`), isolates per-video failures, supports cancellation and bounded retries, and resumes incomplete runs on startup.
-- `backend/app/services/pipeline_cleanup.py` (`PipelineCleanupService`) validates PDF existence, readability, page count, embedded images, and `source_slide_generation` match via PyMuPDF before removing managed intermediates (`download_dir`, `frame_dir`, `temp_dir/slides`) under `media_lock`, setting explicit `cleaned` status across download/extraction/slide states while preserving PDFs, metadata, statistics, and logs.
-- `backend/app/services/scheduler.py` (`PipelineSchedulerService`) wraps APScheduler `BackgroundScheduler` + `SQLAlchemyJobStore` + timezone-aware `CronTrigger` (`03:00` `Asia/Kolkata` default, `coalesce=True`, `max_instances=1`, `misfire_grace_time=3600`), synced with `app_settings` (`pipeline_settings` key).
-- `backend/app/api/pipeline.py` and `backend/app/api/settings.py` expose `/api/v1/pipeline/*` and `/api/v1/settings/pipeline`; `frontend/src/features/jobs/processing-jobs-page.tsx`, `frontend/src/features/settings/settings-page.tsx`, and `frontend/src/features/videos/unified-bulk-toolbar.tsx` (`Process All Stages`) provide the compact UI.
+## Manual acceptance bug-fix checkpoint (2026-11-30)
+
+Connection state is derived by a focused extension helper: saved URL precedes secure dashboard
+approval, and authenticated backend validation precedes worker startup. Local worker preference
+is independent of credentials; actual pool size is bounded by backend capacity. Shared ActionLink
+and DetailsPopover components centralize dashboard action styling and viewport containment.
+
+Releasing a job clears its mutation lease but retains the last assignment identity. Only that
+installation/worker/generation may read inactive instructions, with no assigned batch; writes
+still require a live lease. WorkerTabs owns terminal cleanup and retained-tab reconciliation,
+with session-marker verification before deletion. No schema or response-shape change is needed.
+
+Decoded seeks allow one bounded muted playback window when paused presentation stalls. A finite,
+in-tolerance decoded media timestamp and stable paused video remain mandatory before capture.
+No extension retry scheduler or weak currentTime-only fallback was introduced. Fresh background
+startup and missing-marker/non-normal-window grouping remain unaccepted; see
+`docs/MANUAL_TESTING_BUGFIX_REPORT.md`. Workers are stopped at this checkpoint.
+
+## Current bounded segment recovery
+
+The POC comparison identified a recovery regression: the integration disabled the SDK
+segment retries that the POC bounded at two. Acquisition now restores that limit using
+googlevideo 4.1.1 bookkeeping and exponential backoff (500 ms, then 1,000 ms). This is
+recovery inside an active stream, not an independent job scheduler. Backend whole-download
+budgets, leases/generations, commands and backoff remain authoritative. Existing 12-second
+first-byte and 25-second media-stall watchdogs cap recovery, including server-directed waits.
+The fetch adapter composes SDK/request and acquisition abort signals and refuses to issue a
+request after cancellation. EOF/exact-byte/container/native-metadata checks remain mandatory;
+98% partial success remains forbidden. Fresh acquisition clears the current worker error
+without removing diagnostic history. See [comparison and evidence](docs/POC_RECOVERY_REPORT.md).
+
+## Phase 9.2 acquisition boundary
+
+`extension/src/stream` adapts the existing standalone POC SABR engine. The service worker owns
+Chrome APIs/pairing, frame document identities and trusted runtime configuration/status messages;
+the offscreen document uses only chrome.runtime and owns backend polling, downloads and retained
+Blobs. Backend leases/generations/commands/backoff remain authoritative. No extension job queue
+or acquisition retry scheduler exists. Active chunks and retained media share a 512 MiB logical
+budget; accepted media is never evicted implicitly. Media is ephemeral across browser/offscreen
+restart, reported missing and reacquired only through backend instructions. EOF, exact bytes
+when known, container structure and native metadata guard completion. Downloaded workers keep
+heartbeats and retained media. Phase 9.3 now supplies the upload boundary below; upload
+execution still requires authoritative backend instructions. [Evidence/limitations](docs/PHASE9_2_REPORT.md).
+
+## Current POC acquisition and tracing follow-up
+
+The user-requested tested path supersedes earlier experimental document/nonce gates: one assigned
+worker resolves through the original POC hidden iframe and service-worker SABR observer at a time;
+resolved streams run concurrently under backend capacity. A persisted single pending resolution,
+frame-zero/native-tab exclusion and cancellation cleanup isolate sessions. The original POC framing
+rule/mute helper are reused. Capture, navigation, registration and cleanup now share the
+observation queue. Valid session captures keep replacing pending data until watch metadata is
+ready, matching the POC; invalid, unrelated and post-cleanup messages do not replace it.
+Cancellation/timeout races the entire session-and-metadata wait, so an already-captured token
+does not delay iframe cleanup. There is no independent job or retry scheduler. Phase 9.2 completeness,
+retention and backend authority remain required adaptations.
+
+A shared structured trace has injected sinks: runtime transport in offscreen/popup, serialized
+trusted local storage in background. Records are redacted before transport and before storage,
+correlated by request/assignment identifiers and bounded to 5,000 events / approximately 2 MiB.
+Writes batch at 250 ms. Introspection avoids recursive writes. Display is the latest 200 records;
+copy exports full retained history with explicit older-event removal counts. Details and current
+acceptance status are in the Phase 9.2 report.
+
+
+## Phase 9.3 complete-video transfer
+
+`StreamUploadService` receives the raw request iterator through an installation-authenticated
+route, writes temporary files incrementally and validates assignment/generation, size and SHA-256.
+Per-job filesystem locks prevent duplicate concurrent transfers; a short storage lock serializes
+reservations/publication accounting. Declared sizes reserve quota/free space across four streams.
+The Nginx stream location disables request buffering. Stream writes, verification and publication run outside the ASGI loop.
+
+Verified files are fsynced and atomically published as UUID-named `.video` files. An atomic,
+fsynced JSON manifest records the durable receipt before `acknowledge_media_receipt` commits
+`uploaded` and releases the worker in SQLite. The manifest bridges the filesystem/database crash
+window without another schema/table. Restart cleans partials and reconciles eligible receipts;
+verified files always remain, including files awaiting reconciliation after control/lease changes.
+The existing application-data volume owns both temporary and verified storage.
+
+Offscreen workers retain the complete Blob, hash bounded slices and send the original Blob via
+XHR for native progress. Polling/heartbeats continue independently. Pause/cancel aborts the HTTP
+request; resume/retry restarts it from byte zero using retained media. Polling can recover a lost
+HTTP acknowledgment. Both receipt paths release memory; no extension queue/retry policy or
+Downloads-directory copy is added. The logical 512 MiB download/retention budget is unchanged.
+
+### Stream backend processing (Phase 9.4)
+
+`StreamProcessingService` schedules durable receipts independently of extension assignments, using
+persistent slot/job `flock` locks and serialized SQLite state updates. `NativeVideo` isolates native
+FFprobe inspection, complete FFmpeg decoding and cancellable extraction. Children inherit job locks
+so a killed parent cannot permit overlapping execution while its child still runs. Existing
+`CaptureFrameRecord` and capture directories hold chronological JPEGs; the existing PyMuPDF generator
+and exact JPEG archive verifier publish PDFs before completion commits. Capture preview/library
+adapters support stream artifacts without placing stream jobs in the legacy Canvas queue. Additive
+JSON payload fields retain compatibility; no SQL schema migration or new Python dependency is needed.
+Completion commits before source deletion; directory fsync and a cleanup marker make deletion
+idempotent/recoverable. Receipt manifests remain after source removal.
+
+
+### Stream execution history and availability (Phase 9.5 corrections)
+
+`StreamTransaction.save_stream` compares previous/current domain snapshots and writes only meaningful
+lifecycle changes to `stream_events` in the same SQLite transaction. Entries retain job/video identity;
+queries aggregate stream attempts by YouTube identity with ascending cursor pagination. Existing
+payloads are not backfilled. Fixed messages and allowlisted failure codes exclude upstream secrets.
+The dashboard/modal formats UTC epoch timestamps in the viewer's timezone.
+
+Authenticated installation heartbeats update `stream_availability` even with local workers stopped.
+Queue/retry state and fresh non-revoked installation availability produce transient dashboard waiting
+reasons, without new persistent job states. Backend capacity remains authoritative. Popup status
+compares requested admission with a fresh observed offscreen snapshot; Stop drains occupied slots.
+Acquisition and transport/retry mechanisms remain unchanged. Migration adds only the two tables;
+existing Alembic verified-backup protection applies.
+
+### Stream readiness scheduling
+
+The extension classifies fresh player metadata before acquisition and resolves missing format
+duration through validated alternatives. Readiness deferrals use dedicated safe reason codes;
+backend `StreamService` owns the persisted waiting deadline, backoff and assignment release.
+Readiness checks reuse the `retrying` state while keeping their count separate from ordinary
+failure retries. Optional fields in the existing job JSON preserve compatibility without a migration.
+The dashboard projects human-readable waiting reasons and deadline timestamps. Completed downloads
+clear waiting metadata; media completeness verification and durable upload remain unchanged.
+
+
+## Temporary OPFS staging — current extension
+
+The browser filesystem adapter is injected into the session media store. Native OPFS calls are
+confined to `extension/src/stream/opfs.ts`; controller/acquisition depend on the typed storage
+boundary. Production has no in-memory fallback. Cold offscreen initialization purges the dedicated
+staging directory once; identity changes/Clear Connection release tracked files without clearing
+pairing or unrelated storage. Browser service-worker restarts do not reset a live offscreen store.
+
+Acquisition sequentially writes at most 1 MiB views, closes the writer, obtains a File and performs
+existing container/metadata checks. The internal Blob-compatible acquisition result is narrowed
+to File; the controller continues assigning opaque media IDs with installation/job ownership.
+This preserves the independent acquisition/upload boundary without passing files over runtime
+messages or changing backend contracts. Upload reads bounded checksum slices and sends the File
+through existing XHR. Closed writer references are released; only handles, metadata and File
+snapshots are retained. A shared 1 GiB staging cap replaces the historical RAM-retention counter.
+
+Receipts/cancellation/terminal failures delete files after active I/O settles. Same-session retries
+retain them. Cleanup failures remain charged, coalesce retries and block new acquisitions; quota,
+write/close/read errors remain explicit. No media recovery across offscreen sessions is supported.
+No dependencies, manifest permissions, backend schema or acquisition/network strategy changed.
+The existing push-based SABR SDK is outside this write-buffer bound; Chrome measurements gate rollout.
+
+## Phase 9.8 production boundary
+
+Production containers target linux/amd64, including native FFmpeg/FFprobe and PyMuPDF.
+Pull-only production Compose uses a dedicated bridge, unpublished backend, LAN-bound Nginx with
+source-CIDR allowlist, external persistent application-data volume, health checks and bounded logs.
+The modular monolith, SQLite transactions, durable receipts and acquisition mechanism are unchanged.
+Offline backup/restore infrastructure uses only the standard library and checks database/media/config
+as one bundle; restore refuses existing destinations. Deployment and GHCR publication are deferred.
+See [deployment decisions and limits](docs/HOMELAB.md).

@@ -7,22 +7,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from auth_helpers import admin_headers
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.domain.channels import ChannelCreateInput
-from app.domain.downloads import DownloadStatus
 from app.domain.exclusion import (
     deduplicate_keywords,
     match_title,
     normalize_keyword,
 )
 from app.domain.videos import LivestreamStatus
-from app.infrastructure.database import create_database_engine, session_factory
 from app.main import create_app
 from app.repositories.channels import ChannelRepository
-from app.repositories.extractions import ExtractionRepository
-from app.repositories.slides import SlideRepository
 from app.repositories.videos import VideoRepository
 
 
@@ -121,18 +118,23 @@ def test_exclusion_crud_reevaluation_and_enforcement(exclusion_client: TestClien
     eligible_id, math_id = _seed_videos(client)
 
     # Initially empty
-    resp = client.get("/api/v1/settings/exclusion-keywords")
+    resp = client.get("/api/v1/settings/exclusion-keywords", headers=admin_headers(client))
     assert resp.status_code == 200
     assert resp.json()["keywords"] == []
     assert "Math" in resp.json()["suggested_keywords"]
 
     # Reject empty / duplicate via PUT
-    bad = client.put("/api/v1/settings/exclusion-keywords", json={"keywords": ["Math", "math"]})
+    bad = client.put(
+        "/api/v1/settings/exclusion-keywords",
+        headers=admin_headers(client),
+        json={"keywords": ["Math", "math"]},
+    )
     assert bad.status_code == 422
 
     # Save English + Bengali keywords -> reevaluates existing videos
     put = client.put(
         "/api/v1/settings/exclusion-keywords",
+        headers=admin_headers(client),
         json={"keywords": ["Math", "গণিত"]},
     )
     assert put.status_code == 200
@@ -142,116 +144,25 @@ def test_exclusion_crud_reevaluation_and_enforcement(exclusion_client: TestClien
     assert data["eligible_video_count"] == 1
 
     # Summary & eligibility filter reflect classification
-    summary = client.get("/api/v1/videos/summary").json()
+    summary = client.get("/api/v1/videos/summary", headers=admin_headers(client)).json()
     assert summary["eligible"] == 1
     assert summary["excluded"] == 1
 
-    excluded_list = client.get("/api/v1/videos?eligibility=excluded").json()
+    excluded_list = client.get(
+        "/api/v1/videos?eligibility=excluded", headers=admin_headers(client)
+    ).json()
     assert excluded_list["total"] == 1
     assert excluded_list["items"][0]["id"] == math_id
     assert excluded_list["items"][0]["is_excluded"] is True
     assert excluded_list["items"][0]["excluded_keywords"] == ["Math", "গণিত"]
 
-    # Backend enforcement: individual download, extraction, slides blocked
-    dl_resp = client.post(f"/api/v1/videos/{math_id}/download")
-    assert dl_resp.status_code == 409
-    assert dl_resp.json()["error"]["code"] == "video_excluded"
-
-    ext_resp = client.post(f"/api/v1/videos/{math_id}/extraction", json={})
-    assert ext_resp.status_code == 409
-
-    slide_resp = client.post(f"/api/v1/videos/{math_id}/slide-processing", json={})
-    assert slide_resp.status_code == 409
-
-    # Mixed bulk download skips excluded video with explanation
-    bulk_dl = client.post(
-        "/api/v1/videos/downloads/bulk",
-        json={"video_ids": [math_id, 999999]},
-    )
-    assert bulk_dl.status_code == 202
-    assert any(
-        item["video_id"] == math_id and "Math" in item["reason"]
-        for item in bulk_dl.json()["skipped"]
-    )
-
-    # Mixed bulk extraction & slides report excluded error
-    bulk_ext = client.post(
-        "/api/v1/videos/extractions/bulk",
-        json={"video_ids": [math_id, eligible_id]},
-    )
-    assert bulk_ext.status_code == 202
-    assert any(
-        item["video_id"] == math_id and "Excluded" in item["reason"]
-        for item in bulk_ext.json()["errors"]
-    )
-
-    bulk_slides = client.post(
-        "/api/v1/videos/slides/bulk",
-        json={"video_ids": [math_id, eligible_id]},
-    )
-    assert bulk_slides.status_code == 202
-    assert any(
-        item["video_id"] == math_id and "Excluded" in item["reason"]
-        for item in bulk_slides.json()["errors"]
-    )
-
     # Removing keywords restores eligibility
-    clear_resp = client.put("/api/v1/settings/exclusion-keywords", json={"keywords": []})
+    clear_resp = client.put(
+        "/api/v1/settings/exclusion-keywords", headers=admin_headers(client), json={"keywords": []}
+    )
     assert clear_resp.status_code == 200
     assert clear_resp.json()["excluded_video_count"] == 0
     assert clear_resp.json()["eligible_video_count"] == 2
-    vid_after = client.get(f"/api/v1/videos/{math_id}").json()
+    vid_after = client.get(f"/api/v1/videos/{math_id}", headers=admin_headers(client)).json()
     assert vid_after["is_excluded"] is False
     assert vid_after["excluded_keywords"] == []
-
-
-def test_pending_job_recovery_skips_excluded_videos_without_deleting_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from alembic import command
-    from alembic.config import Config
-
-    monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "recover.db"))
-    cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    command.upgrade(cfg, "head")
-
-    engine = create_database_engine(tmp_path / "recover.db")
-    sessions = session_factory(engine)
-    vid_repo = VideoRepository(sessions)
-    now = datetime.now(UTC)
-    v, _ = vid_repo.create_or_skip(
-        channel_id=None,
-        youtube_video_id="vid_rec_0001",
-        title="Math Recovery Test",
-        description="",
-        video_url="https://www.youtube.com/watch?v=vid_rec_0001",
-        thumbnail_url=None,
-        duration_seconds=3600,
-        published_at=now,
-        livestream_status=LivestreamStatus.NONE,
-        discovered_at=now,
-        is_excluded=True,
-        excluded_keywords=["Math"],
-    )
-    # Simulate pending recovery intent for download, extraction, and slides
-    vid_repo.update_download_state(
-        v.id,
-        download_status=DownloadStatus.DOWNLOADING,
-        download_requested=True,
-    )
-    ext_repo = ExtractionRepository(sessions)
-    ext_repo.claim(v.id, 60.0)
-    slide_repo = SlideRepository(sessions)
-    from app.domain.slides import SlideConfig
-
-    slide_repo.claim(v.id, SlideConfig())
-    engine.dispose()
-
-    # App startup recovery must cancel/block excluded jobs instead of running them
-    app = create_app(Settings())
-    with TestClient(app):
-        assert vid_repo.get_by_id(v.id) is not None
-        assert not vid_repo.get_by_id(v.id).download_requested  # type: ignore[union-attr]
-        assert not ext_repo.get(v.id).requested
-        assert not slide_repo.get(v.id).requested

@@ -1,54 +1,93 @@
 # ytLecture2slide
 
-Turn YouTube lectures into readable slides.
+A self-hosted workspace for discovering educational lectures, acquiring authorized videos through
+its Chrome extension, and creating timestamped screenshot PDFs locally. Channels and keywords are
+configurable across examinations. No LLM, OCR or paid AI API is used.
 
-## Overview
+Phase 9.5A protects the dashboard, APIs and artifacts with administrator sessions. The deployment
+URL is **http://127.0.0.1:8080**. See [Phase 9.5 results and manual steps](docs/PHASE9_5_REPORT.md).
+Live Chrome acquisition reliability remains a separate acceptance requirement. Earlier phase
+reports record historical behavior; the workflow below describes the current application.
 
-A local, self-hosted application that converts long educational videos into chronological, image-based PDFs. The initial use case is WBPSC IDO preparation, but channels, search keywords and processing parameters must be configurable for other examinations.
+Video thumbnails load directly from YouTube over HTTPS. The production Content Security Policy
+allows images from `i.ytimg.com` and `img.youtube.com`; other external image hosts remain blocked.
+After changing `frontend/nginx.conf`, rebuild the frontend with
+`docker compose up -d --build --no-deps frontend` and reload the dashboard.
 
-The application does not extract MCQs, perform OCR, transcribe audio or call an LLM. Users download the generated PDFs and process them separately using ChatGPT Plus or another tool of their choice.
+## Workflow
 
-## Intended workflow
+1. Open `/login` and enter the configured `CAPTURE_ADMIN_TOKEN`. The dashboard uses an
+   HttpOnly, SameSite=Strict cookie; it never persists that secret in browser storage.
+2. Manage channels in Channels, including UTF-8 CSV import/export. Discover Videos runs manually.
+   Keywords and exclusions are configurable. Excluded videos stay visible with processing disabled.
+3. Reload the existing unpacked **extension/dist** build in regular Chrome. Preserve the existing
+   installation and pairing. Save the backend URL, Connect to Backend and approve in Settings only
+   if the installation is not already connected. Compose uses `http://127.0.0.1:8080` for both.
+4. Queue an individual video, selected videos or all eligible filtered videos in Videos. Backend
+   transactions skip excluded videos, unfinished duplicates and existing PDFs. Explicit confirmed
+   Recapture creates a separate job and preserves previous screenshots/PDFs.
+5. Set **Maximum download workers** in **Dashboard → Settings** and click **Start workers** in
+   the extension popup. The dashboard is the only worker-count control; saved extension counts
+   no longer limit assignments. The popup shows the dashboard limit and active workers.
+   **Stop workers** prevents new assignments while current downloads/uploads finish safely.
+   The 760px-wide popup displays all four workers in a two-by-two grid without list scrolling.
+   The top row contains the title, backend connection and worker Start/Stop status. Active-worker
+   counts, dashboard limit and the settings hint appear in the footer.
+   Long titles and errors stay readable; expanded settings/logs or unusually long content may
+   increase the overall popup height. The popup shows worker activity first; Connection settings expand automatically during
+   setup and collapse after connection. Diagnostics are expandable; the popup has no About or notices section.
+   Worker status uses green for running, red for stopped, amber for transitions and gray when
+   disconnected; the text label remains visible.
+6. Monitor download/upload bytes, known percentages/speed/ETA, validation, native extraction and
+   PDF generation in Processing Jobs. Download workers and backend processing appear separately.
+   Unknown measurements show a dash or indeterminate progress. Pause, Resume, Cancel and bounded
+   Retry act on the existing backend lifecycle. Resolve access problems before resuming.
+7. In Videos, YouTube and metadata controls sit beside the thumbnail; logs sit beside processing
+   status. The PDF column groups screenshot, preview, download and applicable regeneration controls;
+   Video titles use a compact 240px column with ellipsis and a full-title tooltip; Processing
+   uses 336px of centered content width with Speed/Elapsed/ETA on one line. PDF headings and controls are centered; columns share equal horizontal padding.
+   Actions contains only state-appropriate processing controls. Historical PDFs without a capture job
+   retain preview/download access; screenshot regeneration requires retained capture data.
+   View screenshots using first/previous/next/last, arrow/Home/End keys or a frame number. Fit and
+   native-resolution views preserve aspect ratio. One authenticated image loads at a time.
+8. Preview/download PDFs, download selected historical/stream PDFs as ZIP, or regenerate a PDF
+   from retained screenshots in Jobs or PDF Library. Deletion and cancellation require confirmation.
+   Failed extraction/PDF retries reuse retained video/screenshots where available.
 
-1. Import or manage educational YouTube channels.
-2. Run a daily scheduled batch (default 03:00 Asia/Kolkata) or select Run Now.
-3. Find eligible completed videos from the configured channels in the last seven days.
-4. Acquire authorized video-only media at up to 720p into temporary storage.
-5. Sample frames every 60 seconds; sample more densely where needed.
-6. Crop the smartboard, attempt obstruction removal and conservatively remove redundant slides.
-7. Produce one image-based PDF per video with source timestamps.
-8. Verify and publish each PDF, then clean up temporary files.
-9. Preview and download individual PDFs or a ZIP of selected PDFs.
+Durations and displayed time-of-day values use **HH:MM:SS**, with hours beyond 24 preserved for
+durations. Dates remain where useful. Native FFprobe/FFmpeg validates the complete uploaded video,
+extracts native JPEG quality 85 screenshots, and verifies the generated PDF before deleting the
+temporary source. Failed/cancelled source videos are retained. Automatic screenshot deletion stays
+disabled; Settings retains explicit verified Canvas screenshot cleanup. Stream screenshots are
+measured and protected from that legacy cleanup action. Archived Canvas screenshots remain recoverable.
 
-## Planned stack
+The existing POC acquisition strategy is preserved: one hidden iframe resolves a session, followed
+by parallel video-only SABR downloads at native 480p/360p under backend authority. No unrelated
+Chrome tabs are opened or closed by this stream path; iframe resources are released by acquisition
+cleanup. Video chunks are written sequentially to temporary OPFS files, sharing a **1 GiB
+(1,073,741,824 bytes) staging budget** across active downloads and completed videos. The extension
+holds one write at a time per worker and uploads the closed file directly; this counter measures
+browser staging storage, not RAM. Browser/SDK/OS buffering remains additional.
+Verified files survive same-session upload retries and pause/resume. They are deleted after backend
+receipt, cancellation, terminal failure or Clear Connection. A new offscreen session deletes old
+staging before accepting work; a service-worker wake preserves a live offscreen session. There is
+no cross-session video recovery or byte-level resume. Storage failures are explicit, with no RAM
+fallback. Pairing/preferences and committed backend media remain intact.
+See [OPFS implementation results](docs/OPFS_STAGING_REPORT.md) and the
+[user-operated memory acceptance procedure](docs/OPFS_MEMORY_ACCEPTANCE.md).
 
-- Frontend: React, TypeScript (strict), Vite, Tailwind CSS, shadcn/ui.
-- Backend: Python, FastAPI, Pydantic, uv.
-- Processing: yt-dlp, FFmpeg, OpenCV, NumPy, scikit-image, ImageHash, PyMuPDF.
-- Persistence: SQLite; scheduling: APScheduler.
-- Deployment: Docker Compose on an Ubuntu homelab.
-- Quality: Ruff, mypy, Pytest, ESLint, Prettier, Vitest, Playwright, GitHub Actions.
+Phase 9.7 removes Canvas acquisition and worker tabs. **Processing Jobs → Legacy history**
+retains existing records, screenshot/PDF access and PDF regeneration. Confirmed recapture creates
+an independent stream job with the saved timestamps. Historical jobs cannot resume Canvas capture;
+cancel an unfinished historical job before queueing its replacement. No database/media reset or
+migration is needed. See [cleanup, validation and manual acceptance](docs/PHASE9_7_REPORT.md).
+The standalone `stream-download-poc/` remains a reference outside production build contexts.
 
-## Repository documentation
+## Setup
 
-| File | Purpose |
-|---|---|
-| AGENTS.md | Mandatory engineering and Codex instructions (provided separately) |
-| README.md | Project overview and setup |
-| REQUIREMENTS.md | Functional and non-functional requirements |
-| ARCHITECTURE.md | System design and module boundaries |
-| PLANS.md | Phase-wise scope and acceptance criteria |
-| CHANGELOG.md | Actual development history |
-
-## Development status
-
-Phase 1 foundation, Phase 2 channel management, Phase 3 video discovery, Phase 4 video acquisition, Phase 5 frame extraction, Phase 6 smartboard processing, Phase 7 PDF generation & PDF Library, and Phase 8 automated pipeline orchestration, daily APScheduler scheduling, and validated intermediate cleanup are implemented and verified. See [Phase 8 report](docs/PHASE8_REPORT.md), [Phase 7 report](docs/PHASE7_REPORT.md), and [Phase 6 report](docs/PHASE6_REPORT.md) for visual examples, measurements and limitations. See [Phase 1 report](docs/PHASE1_REPORT.md), [Phase 2 report](docs/PHASE2_REPORT.md), [Phase 3 report](docs/PHASE3_REPORT.md), and [Phase 4 report](docs/PHASE4_REPORT.md) for earlier verification evidence.
-
-## Local setup
-
-Requirements: Python 3.12, uv, Node.js 22.12+ (tested with 22.14), npm. FFmpeg and FFprobe are required system tools for later processing; Docker installs both now. No credentials are needed for Phase 1.
-
-From the repository root:
+Requires Python 3.12, uv, Node.js 22.12+, npm and native `ffmpeg`/`ffprobe` for local development.
+Docker installs native media tools. The stack is FastAPI/Pydantic, SQLAlchemy/SQLite/Alembic,
+PyMuPDF, React/TypeScript/Vite, TanStack Query and existing Radix UI primitives.
 
 ```sh
 cp .env.example .env
@@ -58,7 +97,7 @@ uv run alembic upgrade head
 uv run python -m app
 ```
 
-In a second terminal, from the repository root:
+In another terminal:
 
 ```sh
 cd frontend
@@ -66,309 +105,267 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. The Vite development proxy forwards `/api` to the backend at http://127.0.0.1:8000. The backend binds the configured host/port; the CLI entry point loads settings at startup. API documentation: http://127.0.0.1:8000/docs.
+Local dashboard: http://localhost:5173, proxied backend: http://127.0.0.1:8000.
+Swagger, ReDoc and the public API schema are disabled; see the
+[endpoint authorization inventory](docs/ENDPOINT_AUTHORIZATION.md). Build the extension with `cd extension && npm ci && npm run build`,
+then reload `extension/dist` from `chrome://extensions`. No browser operation is required to build.
+The allowed backend origin is configured at extension build time with `CAPTURE_BACKEND_ORIGIN`
+(and `CAPTURE_DASHBOARD_ORIGIN` if different). HTTPS and loopback HTTP are supported.
 
-## Configuration
+Set `CAPTURE_ENABLED=true` and a private random `CAPTURE_ADMIN_TOKEN` of at least 32 characters
+in the backend environment. Installation pairing tokens remain separate from administrator login.
+Sessions persist across backend restarts, default to seven days, and expire on logout or
+administrator-secret change. Existing extension pairing stays independent and durable.
 
-The backend and Vite load the root `.env`. Environment variables override file values. Paths are resolved relative to the repository root, independently of the launch directory. Vite exposes only `VITE_*` values to the browser. Rebuild frontend assets after changing those values.
+## Authentication and trusted LAN deployment
 
-| Variable | Default / purpose |
-|---|---|
-| `APP_ENV` | `development`; accepts `development`, `test`, `production` |
-| `BACKEND_HOST`, `BACKEND_PORT` | `127.0.0.1`, `8000`; port range 1–65535 |
-| `CORS_ORIGINS` | JSON array of explicit origins; local Vite origins by default; Compose uses `[]` because the UI proxies same-origin requests |
-| `VITE_API_URL` | `/api/v1`; HTTP(S) URL or absolute path, validated by Zod |
-| `BACKEND_PROXY_URL` | Development-only Vite proxy target, `http://127.0.0.1:8000` |
-| `STORAGE_DIR` | `./storage`; persistent root |
-| `TEMP_DIR` | `<storage>/jobs` if omitted; example explicitly uses `./storage/jobs` |
-| `DATABASE_PATH` | `<storage>/database/app.db` if omitted; example explicitly sets that path |
-| `LOG_LEVEL` | `INFO`; DEBUG/INFO/WARNING/ERROR/CRITICAL |
-| `TIMEZONE` | `Asia/Kolkata`; valid IANA name, reserved for future scheduling/display |
-| `DEFAULT_SEARCH_KEYWORD` | `IDO`; default search keyword assigned when omitted during channel creation/import |
-| `YOUTUBE_API_KEY` | Optional server-side YouTube Data API v3 key; masked in settings repr and never exposed to frontend or logs |
-| `DISCOVERY_LOOKBACK_DAYS` | `7`; publication window in days for video discovery (1–30) |
-| `DISCOVERY_MIN_DURATION_SECONDS` | `1200`; minimum video duration threshold in seconds (accepts strictly `> 1200s`, i.e. >20 minutes) |
-| `DISCOVERY_MAX_RESULTS_PER_CHANNEL` | `50`; max search results per page per channel (1–200) |
-| `DISCOVERY_QUOTA_LIMIT` | `10000`; daily YouTube API general quota pool limit (resets midnight `America/Los_Angeles`) |
-| `DISCOVERY_SEARCH_QUOTA_LIMIT` | `100`; dedicated daily `search.list` quota bucket limit (resets midnight `America/Los_Angeles`) |
-| `DOWNLOAD_MAX_RESOLUTION` | `720`; maximum video height in pixels (144–2160) |
-| `DOWNLOAD_AUDIO_ENABLED` | `false`; audio stream acquisition disabled by default |
-| `DOWNLOAD_CONCURRENT_LIMIT` | `1`; maximum concurrent video downloads (1–5) |
-| `DOWNLOAD_RETRY_ATTEMPTS` | `3`; bounded retry attempts for transient download errors and crash recovery (0–10) |
-| `DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `30`; network socket connection timeout in seconds (5–300) |
-| `DOWNLOAD_INACTIVITY_TIMEOUT_SECONDS` | `120`; network stall/inactivity timeout in seconds when byte progress stops (10–1800) |
-| `DOWNLOAD_MAX_TOTAL_TIMEOUT_SECONDS` | Unset (`None`); optional overall per-download cap in seconds (30–86400); healthy progressing downloads are not terminated |
-| `DOWNLOAD_MIN_FREE_DISK_MB` | `500`; minimum free disk space required before starting a download |
-| `DOWNLOAD_DIR` | `<temp_dir>/videos` if omitted; destination directory for downloaded video files |
-| `PDF_DIR` | `<storage>/pdfs` if omitted; destination directory for generated PDFs (`/data/pdfs` in Compose) |
-| `PDF_CONCURRENT_LIMIT` | `1`; maximum concurrent PDF generation jobs (1–3) |
-| `PDF_RETRY_ATTEMPTS` | `3`; bounded retry attempts for transient PDF errors and startup recovery (0–10) |
-| `PDF_MIN_FREE_DISK_MB` | `500`; minimum free disk space required before PDF generation or ZIP bundling |
-| `PDF_ZIP_MAX_FILES` | `100`; maximum PDFs per bulk ZIP download (1–1000) |
-| `PDF_ZIP_MAX_TOTAL_BYTES` | `2147483648` (2 GiB); maximum combined PDF size per bulk ZIP download |
-| `PDF_GENERATION` | JSON overrides for `PdfConfig` (`orientation="landscape"`, `include_page_numbers=true`, `include_timestamps=true`, `footer_height_pt=28`) |
-| `FRONTEND_PORT` | Compose-only published loopback port, `8080` |
+Every workspace API and media endpoint requires authentication, including historical Canvas APIs.
+CLI tools retain administrator Bearer authentication; installation Bearers have worker-only access.
+Login works even when capture processing is disabled. Production requires `CAPTURE_ADMIN_TOKEN`.
+Cookie mutations require `X-CSRF-Protection: 1` and an accepted origin; the frontend supplies both.
 
-When changing `STORAGE_DIR`, update explicit `TEMP_DIR` and `DATABASE_PATH` overrides too, or remove them to use derived defaults. Compose uses container paths under `/data` rather than host `.env` paths and fixes the internal backend port to 8000 for its proxy. Log level and timezone remain configurable.
+`CAPTURE_ADMIN_SESSION_TTL_SECONDS` defaults to `604800`. Set `TRUSTED_HOSTS` to exact server
+hostnames/IPs without ports. Compose publishes only Nginx, defaults to loopback, leaves FastAPI
+unpublished and uses the existing private Docker network. Keep `CORS_ORIGINS=[]` for same-origin
+Compose access. Local development retains explicitly configured Vite origins.
 
-Startup creates and write-tests temporary videos, extracted frames, processed slides, PDFs, logs and database directories. Invalid configuration or unusable storage/database prevents startup. Application logs are JSON on stderr and in a rotating `logs/app.log` file (5 MB, three backups). Runtime files and secrets are ignored by Git. No cleanup deletes any media in Phase 1.
+For trusted LAN HTTP, explicitly set `AUTH_ALLOW_LAN_HTTP=true`, add the private server IP to
+`TRUSTED_HOSTS`, and set `FRONTEND_BIND_ADDRESS` to that LAN interface. **Plain HTTP does not
+protect the administrator secret, session cookie or installation credentials against LAN traffic
+interception.** Do not expose this deployment through public forwarding or tunnels.
+For a LAN HTTP extension build, set `CAPTURE_ALLOW_LAN_HTTP=true` and
+`CAPTURE_BACKEND_ORIGIN=http://<private-IPv4>:<port>` when running `npm run build`; only private
+IPv4 ranges are permitted with this opt-in. Reload the existing unpacked extension, preserving
+its storage and pairing. Saving a backend URL requests permission for that exact host; backend
+requests use the configured origin and port, omit cookies and reject redirects.
+
+HTTPS can terminate at the frontend Nginx: mount a trusted certificate and key read-only, add
+`listen 8443 ssl`, `ssl_certificate` and `ssl_certificate_key` to its server configuration, and
+replace the published mapping with the frontend TLS listener. Retain internal HTTP 8080 for
+container health checks. Keep `AUTH_ALLOW_LAN_HTTP=false`, configure the hostname in
+`TRUSTED_HOSTS`, and build/configure the extension for the HTTPS origin. The proxy supplies the
+scheme; FastAPI trusts forwarding headers only because its Docker service has no published port.
+HTTPS requests receive Secure cookies. Certificate provisioning and browser trust are manual.
+
+See [security report and manual checks](docs/PHASE9_5A_SECURITY_REPORT.md).
+
+## Configuration and capacity
+
+Root `.env` supplies defaults; process environment takes precedence. Only `VITE_*` settings enter
+browser assets. Private credentials and configuration are never rewritten by deployment.
+
+| Setting | Default and behavior |
+| --- | --- |
+| `APP_ENV`, `BACKEND_HOST`, `BACKEND_PORT` | `development`, `127.0.0.1`, `8000` |
+| `STORAGE_DIR`, `DATABASE_PATH` | `./storage`, `<storage>/database/app.db` |
+| `LOG_LEVEL`, `TIMEZONE` | `INFO`, `Asia/Kolkata` |
+| `CORS_ORIGINS` | Explicit trusted origins; local Vite by default |
+| `YOUTUBE_API_KEY`, `DEFAULT_SEARCH_KEYWORD` | Private metadata key; configurable `IDO` default |
+| `DISCOVERY_LOOKBACK_DAYS`, `DISCOVERY_MIN_DURATION_SECONDS` | `7`, strictly greater than `1200` seconds |
+| `DISCOVERY_MAX_RESULTS_PER_CHANNEL` | `50` |
+| `DISCOVERY_QUOTA_LIMIT`, `DISCOVERY_SEARCH_QUOTA_LIMIT` | `10000`, `100`; independent daily buckets |
+| `CAPTURE_ENABLED`, `CAPTURE_ADMIN_TOKEN` | `false`; required private administrator credential when enabled |
+| `CAPTURE_CONCURRENT_LIMIT`, `CAPTURE_MAX_WORKERS` | Initial download capacity `1`; operator maximum `4` |
+| `STREAM_PROCESSING_LIMIT` | Backend processing default **and hard GUI ceiling**, `1`, supported 1–4 |
+| `CAPTURE_INTERVAL_SECONDS` | Default screenshot interval `60`; GUI range 1–3600 seconds |
+| `STREAM_PROCESSING_TIMEOUT_SECONDS` | Per-stage native processing timeout `21600` seconds |
+| `STREAM_FFMPEG_PATH`, `STREAM_FFPROBE_PATH` | Local executable overrides; `ffmpeg`, `ffprobe` |
+| `STREAM_MAX_UPLOAD_BYTES` | Individual video limit `1073741824` bytes (1 GiB) |
+| `STREAM_STORAGE_MAX_BYTES`, `STREAM_MIN_FREE_DISK_MB` | `10737418240` bytes, `500` MiB free-space floor |
+| `STREAM_UPLOAD_IDLE_SECONDS`, `STREAM_PROGRESS_PERSIST_SECONDS` | `30`, `2` seconds |
+| `CAPTURE_MAX_PIXELS` | Native extracted JPEG validation limit: `3686400` pixels |
+| `PDF_DIR`, `PDF_MIN_FREE_DISK_MB` | `<storage>/pdfs`, `500` MiB |
+| `PDF_ZIP_MAX_FILES`, `PDF_ZIP_MAX_TOTAL_BYTES` | `100`, `2147483648` bytes |
+| `PDF_GENERATION` | Typed standalone/historical PDF configuration; stream archives embed original JPEGs |
+| `VITE_API_URL`, `BACKEND_PROXY_URL`, `FRONTEND_PORT` | `/api/v1`, `http://127.0.0.1:8000`, `8080` |
+
+Settings persists independent download capacity, processing capacity and screenshot interval in
+`app_settings.capture_dashboard_settings`. Download preferences override the environment default
+within `CAPTURE_MAX_WORKERS`. Processing preferences override the default **within
+STREAM_PROCESSING_LIMIT**; lowering the environment ceiling clamps the saved preference on startup.
+Older saved settings without a processing preference retain the environment default. To allow a GUI
+choice above one, explicitly raise the ceiling and recreate the backend. GUI changes affect future
+assignments without interrupting existing work. Interval selection is frozen in newly queued stream
+requests; explicit recapture retains the original timestamp schedule.
+
+Settings shows temporary video, retained failed/cancelled source, screenshot and PDF storage usage.
+Manual retention does not introduce a deletion scheduler. Back up the database, screenshots, PDFs
+and `stream-videos` directory together. Verified source deletion occurs only after successful PDF
+publication; receipt manifests remain auditable afterward.
 
 ## API contracts
 
-- `GET /api/v1/health`: liveness, HTTP 200 `{"status":"ok"}`.
-- `GET /api/v1/ready`: checks SQLite, HTTP 200 `{"status":"ready"}` or HTTP 503 with error code `not_ready`.
-- `GET /api/v1/channels`: paginated channel list (`page`, `page_size`, `search`, `is_active`) with global `summary` (`total`, `active`, `inactive`).
-- `POST /api/v1/channels`: create a channel (normalizes YouTube URLs, prevents duplicates, defaults `search_keyword` to `DEFAULT_SEARCH_KEYWORD`).
-- `GET /api/v1/channels/{channel_id}`: retrieve a single channel.
-- `PATCH /api/v1/channels/{channel_id}`: partial update (name, URL, YouTube channel ID, sample video URL, search keyword, active status).
-- `DELETE /api/v1/channels/{channel_id}`: delete a channel (HTTP 204).
-- `POST /api/v1/channels/import`: UTF-8 CSV import (`channel_name,channel_url,sample_video_url` plus optional `search_keyword`, `is_active`), skipping duplicates without overwriting and reporting row-specific validation errors.
-- `GET /api/v1/channels/export`: export channels as UTF-8 CSV (`search`, `is_active` filters supported).
-- `GET /api/v1/channels/template`: download an empty UTF-8 CSV template with supported headers.
-- `GET /api/v1/videos`: paginated discovered video list (`search`, `channel_id`, `processing_status`, `published_after`, `published_before`, `sort_by`, `sort_order`, `page`, `page_size`).
-- `GET /api/v1/videos/summary`: discovered video counts (`total`, `pending`, `today`, `latest_discovery_at`).
-- `GET /api/v1/videos/{video_id}`: retrieve a single discovered video.
-- `POST /api/v1/discovery/run`: trigger manual YouTube video discovery across all active channels and return run summary counts.
-- `POST /api/v1/discovery/channel/{channel_id}`: trigger manual YouTube video discovery for a single registered channel.
-- Errors use `{"error":{"code":"...","message":"..."}}`. Invalid request parameters return 422; duplicate registrations return 409; missing records return 404; unexpected failures return a generic 500 without internal details. Full diagnostics remain server-side.
+Routes are under `/api/v1`; public schema/docs routes are disabled. See
+[endpoint authorization](docs/ENDPOINT_AUTHORIZATION.md) and the contracts below. Errors use
+`{"error":{"code":"...","message":"..."}}`. Existing routes remain compatible.
 
-Alembic manages SQLite schema revisions (`channels` table in Phase 2, `videos` table in Phase 3); startup never calls `create_all`. Run `uv run alembic upgrade head` locally; Docker Compose runs `alembic upgrade head` automatically on container boot.
+- Channels CRUD/import/export, videos/search/summary, discovery and exclusion settings remain.
+  `*` channel keywords enable uploads-playlist discovery; ordinary keywords preserve search semantics.
+- `stream/dashboard/queue` (POST): existing `{videos:[{video_db_id}|source specification], regenerate}`
+  input; returns created stream jobs and skipped reasons. Successful queueing starts acquisition queue.
+- `stream/dashboard/jobs` (GET): paginated search/status/order and repeated `video_ids` latest-job
+  lookup, including older stream jobs linked by YouTube identity. Adds eligibility and sampled elapsed,
+  retry countdown and retry capability. No media hashing occurs during progress polling.
+- `stream/dashboard/overview` (GET): batched workers/assignments, processing jobs/capacity, pending
+  uploaded count, acquisition capacity and queue flag.
+- Existing `stream/jobs`, `stream/jobs/{id}/{pause|resume|cancel|retry}`, `stream/controls` and
+  `stream/queue` provide lifecycle controls. Worker routes preserve registration, leases, generations,
+  instructions, reports and authenticated raw-video upload.
+- Existing `capture/admin/settings` (GET/PUT) adds `processing_jobs`, `processing_max` and
+  `acquisition_max`; old clients remain compatible. Processing payloads add format and stage durations.
+- Existing `capture/jobs/{id}/screenshots`, individual JPEG, PDF preview/download/regeneration and
+  deletion routes support stream and Canvas artifacts. `pdfs` remains the unified paginated library;
+  `pdfs/download-zip` accepts historical video IDs and capture/stream job IDs.
+- Administrator sessions or administrator Bearer authentication protect management. Cookie mutations
+  require `X-CSRF-Protection: 1` plus existing origin checks. Installation Bearer credentials authorize
+  worker routes. The dashboard stops protected polling on expired sessions.
 
-## Docker
+The optional `python3 scripts/stream_control.py --help` operator CLI remains compatible. Normal
+queueing, monitoring and supported controls now use the dashboard without CLI commands.
+
+## Docker and verification
 
 ```sh
 docker compose config --quiet
 docker compose up --build --wait
-docker compose exec backend python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready').read().decode())"
-docker compose exec backend ffmpeg -version
-docker compose exec backend ffprobe -version
 ```
 
-Open http://localhost:8080. Both containers run as non-root users. Only the frontend is published, on loopback; Nginx proxies `/api/` to the private backend and supports client-side route refreshes. Both containers have health checks. The named `application-data` volume holds `/data` including SQLite, temporary workspace, PDFs and logs; it survives `docker compose down` and recreation. Do not remove the volume when preserving data. For migrations use `docker compose exec backend uv run --frozen --no-dev alembic upgrade head`. Stop with `docker compose down`.
-
-This unauthenticated foundation is intended for a trusted local environment. Configure appropriate access protection before any external exposure. Docker is the Ubuntu deployment path; the production frontend is served by Nginx, not Vite.
-
-## Quality checks
-
-From `backend/`:
+Compose exposes only the loopback frontend at http://127.0.0.1:8080; both services run as non-root.
+The existing `application-data` volume retains all database/media/pairing state. Verified SQLite
+backups precede schema migrations. Phase 9.5 corrections add execution-history and worker-availability tables; existing data remains intact. Never remove that volume to
+update the application. HTTPS/access control remains the remote deployment operator's responsibility.
 
 ```sh
+cd backend
+uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest
-uv run alembic upgrade head
 uv run alembic check
 ```
 
-From `frontend/`:
+Run `npm test`, `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build`
+in frontend and extension. Run `npm run test:e2e` in frontend for an isolated database and bundled
+Playwright browser. E2E fixture workers run serially to avoid competing over the shared fixture queue.
+For Docker E2E, use a separate Compose project/volume, test-only credentials, seed
+`backend/scripts/seed_dashboard_verification.py --allow-test-data`, and set `E2E_BASE_URL` to its URL.
+Never run mutable fixture suites against the production application-data volume. Actual results,
+data preservation evidence, extension reload steps and remaining limits are in
+[docs/PHASE9_5_REPORT.md](docs/PHASE9_5_REPORT.md).
 
-```sh
-npm run lint
-npm run format:check
-npm run typecheck
-npm test
-npm run build
-npx playwright install chromium
-npm run test:e2e
-```
 
-Playwright starts its own backend and Vite servers; keep local ports 8000 and 5173 free. Its backend uses ignored `storage/e2e` data. Tests use isolated temporary SQLite files and mocked network responses except for the browser integration tests, which connect the local frontend and backend. To run the same browser suite against an already running Compose deployment, use `E2E_BASE_URL=http://127.0.0.1:8080 npm run test:e2e`. GitHub Actions runs both quality suites, browser integration, and a Compose smoke test including persistence. Lockfiles are `backend/uv.lock` and `frontend/package-lock.json`.
+## Download transport diagnostics and QUIC comparison
 
-## Content permissions
+The extension now correlates media request failures with the active acquisition attempt. Copy Full
+Logs records whether failure happened while starting the stream, reading its body (including after
+HTTP 200), or validating media, together with received bytes, the latest request's HTTP status and
+an available Chrome network-error description. Unknown errors remain unknown; browser error text
+is diagnostic only and never changes backend retry policy. Signed URLs and raw upstream messages
+are not copied into diagnostic output.
 
-Only acquire and process videos where authorized by the relevant rights holder and service terms. The application must not bypass access controls, DRM or service restrictions. A local video input route should support authorized media without YouTube access.
+Per-chunk logging is replaced by aggregate byte/chunk/retention snapshots at most once per second
+per assignment, plus a terminal snapshot. HTTP failures and lifecycle events are still recorded.
+Video requests start immediately without waiting for background tracking acknowledgments.
+Backend progress and failure reports continue through existing controller polling; tracking does
+not gate network dispatch. Valid session captures refresh until watch metadata is ready.
+Safe SABR error names/codes appear in diagnostic logs and worker explanations; URLs, tokens and
+raw upstream messages stay hidden. Resolution selection remains limited to 480p/360p.
+See [POC alignment results](docs/POC_ALIGNMENT_REPORT.md).
+Incomplete downloads restart from zero under existing bounded backend retries; retained complete
+OPFS files remain reusable for same-session upload retry. The SDK retries a failed segment at most twice within
+the current acquisition, using its existing exponential backoff. Backend whole-download retry
+budgets, leases and pause/cancel remain authoritative; the 12-second first-byte and 25-second
+media-stall limits still apply. SDK and acquisition abort signals both cancel network requests.
+See [POC recovery comparison and validation](docs/POC_RECOVERY_REPORT.md).
 
-## Phase 5 — Frame extraction
+For the reported `ERR_QUIC_PROTOCOL_ERROR.QUIC_TOO_MANY_RTOS`, the approved comparison is manual:
 
-The Videos page supports individual and selected-video extraction, interval selection,
-progress, cancellation, retry, deletion with confirmation, and paginated frame preview.
-The default is one extraction job, every 60 seconds, lossless PNG at the source resolution.
-Full-resolution screenshots open from the preview; each page loads at most 12 lazy images.
-Source videos are always retained by extraction. Existing download controls reject source
-changes while extraction is queued or running.
+1. Keep capacity/selection at one. Pause the acquisition queue and the affected job. Allow any
+   complete Chrome-held videos to finish uploading before browser shutdown; pausing alone does
+   not preserve those videos across a new offscreen session. Preserve the existing extension installation and pairing.
+2. Fully quit Google Chrome yourself, then launch the same profile from Terminal:
+   `open -a "Google Chrome" --args --disable-quic`.
+3. Verify `--disable-quic` in `chrome://version`, and reload the existing unpacked `extension/dist`
+   entry in `chrome://extensions`. Do not remove the extension or Clear Connection.
+4. Resume the test job/queue through the dashboard and Start workers. If its retry budget is
+   exhausted, use confirmed Recapture rather than resetting its budget. In offscreen DevTools,
+   inspect the Network Protocol column for non-QUIC media transport (for example h2).
+5. Require complete download, verified upload and a completed PDF for the affected authorized
+   lecture. Passing its earlier 25.6% failure point alone is not sufficient. If it still fails,
+   export the new bounded logs; network/CDN investigation remains necessary.
+6. To restore normal browser behaviour, fully quit and launch Chrome normally without the switch.
+   The application does not change browser flags, policies or transport configuration.
 
-| Variable | Default / purpose |
-|---|---|
-| `FRAME_DIR` | `<temp_dir>/frames`; persistent frame root, `/data/jobs/frames` in Compose |
-| `EXTRACTION_INTERVAL_SECONDS` | `60`; positive interval, minimum 0.001 seconds |
-| `EXTRACTION_CONCURRENT_LIMIT` | `1`; 1–5 background extraction jobs |
-| `EXTRACTION_STRATEGY` | `seek`; `seek` for sparse sampling, `sequential` for a single decode pass |
-| `EXTRACTION_THREADS` | `1`; decoder/filter/encoder threads, 1–16 |
-| `EXTRACTION_RETRY_ATTEMPTS` | `3`; automatic resource-error retries and restart recovery limit |
-| `EXTRACTION_MIN_FREE_DISK_MB` | `500`; checked before enqueueing and throughout decoding |
-| `EXTRACTION_PROGRESS_INTERVAL_SECONDS` | `2`; minimum interval between progress writes |
-| `EXTRACTION_MAX_FRAMES` | `100000`; reject oversized sampling requests before allocating frame metadata |
-| `EXTRACTION_MAX_FILTER_BYTES` | `32000`; larger explicit timestamp filter expressions fall back to seeking |
+The extension build and automated checks are complete; live QUIC-disabled resolution remains
+unverified until the user performs this comparison. See [the follow-up report](docs/QUIC_DOWNLOAD_REPORT.md).
 
-Sampling requests `start + n * interval < end`, including the initial frame at zero by
-default. For 5179 seconds at 60-second intervals this means 87 frames, through 5160 seconds.
-Each screenshot is the first decoded frame at or after its requested timestamp. Requests
-that have no available frame before the exclusive end fail safely. The manifest records
-both requested time and actual integer source PTS multiplied by the stream time base,
-relative to playback origin. VFR gaps can therefore produce multiple filenames with the
-same actual timestamp; potentially useful requested samples are preserved.
 
-Files live under `<FRAME_DIR>/<database-video-id>/<generation>/frame_000060000.png`.
-The filename's numeric portion is the requested timestamp in milliseconds. Every successful
-generation has an atomically written `manifest.json` with source identity, dimensions,
-configuration, timestamps, counts and timing. PNG signatures, chunk CRCs and compressed
-image streams are validated before success. Cancelled/failed generations remain on disk subject to the conservative retention policy
-below; **Delete frames** removes all generations for that video, preserving the source.
-Keep Compose frame paths under `/data` so that the named volume persists them.
-Recovery reuses a fully validated matching generation if publication preceded a crash;
-otherwise it starts a new generation. It never resumes explicitly cancelled jobs.
+### Phase 9.5 manual-testing corrections
 
-Standalone use (from `backend/`, without HTTP or a database):
+Stream job rows in Videos and Processing Jobs offer **View Logs**, with persistent paginated history
+across retries/recaptures and **Copy Logs**. Earlier events are not backfilled. Only relevant active
+errors and current-stage metrics appear. The popup uses one observed Start/Stop control with safe
+drain, persistent worker selection and backend/effective capacity explanation. Paired controllers
+keep availability heartbeats while stopped; dashboard waiting reasons distinguish stopped workers,
+disconnection, capacity, queue pause and retry/recovery. Availability expires under the configured
+capture lease timeout. Reload the existing unpacked extension after updating.
 
-```python
-from pathlib import Path
-from threading import Event
-from app.infrastructure.frame_extractor import FFmpegFrameExtractor
+API additions: administrator `GET stream/jobs/{id}/logs?after=0&limit=100` returns chronological
+`items` and `next_cursor` across the video identity; installation `PUT stream/availability` accepts
+`selected_workers`, `effective_capacity`, `active_workers`, `enabled`. Dashboard jobs add
+`active_error` and `waiting_reason`. See [corrections report](docs/PHASE9_5_CORRECTIONS_REPORT.md)
+for contracts, backup/deployment evidence, actual tests and user-only manual verification.
 
-extractor = FFmpegFrameExtractor(strategy="seek")
-result = extractor.extract(
-    Path("lecture.mp4"), Path("frames-new-generation"), video_id="local-lecture",
-    interval=60, start=0, end=None, cancel=Event(),
-    on_progress=lambda count, expected: print(count, expected),
-)
-# Additional sampling: use a separate empty output directory.
-additional = extractor.extract(
-    Path("lecture.mp4"), Path("additional-frames"), video_id="local-lecture",
-    timestamps=[4657.123, 4660],
-)
-```
+### Missing duration and livestream readiness
 
-Extraction API (all under `/api/v1/videos`):
+Stream downloads re-fetch YouTube watch metadata on each attempt and verify its video ID.
+Explicit active, upcoming, or post-live processing indicators defer acquisition. A video merely
+marked as originating from a livestream remains downloadable after it finishes. For ready recordings,
+duration comes from the selected format, another format of the same video, then fresh
+`videoDetails.lengthSeconds`. The dashboard's stored discovery duration does not establish readiness.
 
-- `GET /extractions/config`: configured default interval.
-- `POST /extractions/bulk`: `{ "video_ids": [1, 2], "interval_seconds": 60 }`;
-  per-video started IDs and errors, HTTP 202.
-- `POST /{id}/extraction`: `{ "interval_seconds": 60 }` (optional interval); HTTP 202.
-- `GET /{id}/extraction`: persisted status, requested flag, counts, progress, paths,
-  interval, start/completion timestamps, retry count and last error.
-- `POST /{id}/extraction/cancel`, `POST /{id}/extraction/retry`.
-- `DELETE /{id}/extraction`: safely delete video-owned generations and reset extraction state.
-- `GET /{id}/frames?page=1&page_size=12`: chronological metadata (maximum page size 48).
-- `GET /{id}/frames/{filename}`: verified original-resolution PNG preview.
+Missing reliable duration also defers acquisition rather than failing permanently. The backend
+releases the worker and schedules checks after 5, 10, 20, then at most 30 minutes, for a default
+12-hour window starting at the first deferral. Checks require the backend, connected extension,
+workers and queue to be running; time spent paused or offline still counts toward the deadline.
+Paused jobs stay paused; on resume, an elapsed deadline stops further readiness attempts.
+These checks do not consume the normal failed-download retry budget. After expiry, the job shows
+an actionable error; **Retry** starts a new readiness window without resetting ordinary failures.
+Successful complete download clears the waiting fields. Existing failed `invalid_duration` jobs
+remain failed until explicitly retried.
 
-Missing records return 404; queued/running/completed conflicts return 409; missing or unsafe
-sources return 422; insufficient space before enqueueing returns 507. Media/encoding errors
-are recorded as failed jobs. Retryable OS resource errors use bounded exponential backoff;
-invalid media and insufficient space require correction and an explicit retry.
+Configure `STREAM_READINESS_WINDOW_SECONDS` (43200), `STREAM_READINESS_BASE_DELAY_SECONDS` (300),
+and `STREAM_READINESS_MAX_DELAY_SECONDS` (1800) in the environment; Docker Compose forwards them.
+Values must be finite and positive, with maximum delay at least the initial delay. The deadline
+is saved when waiting begins, so a restart or configuration change does not extend an existing window.
+No new database migration or dependency is needed: optional readiness fields live in the job JSON.
 
-Benchmark a local authorized video with
-`uv run python -m scripts.benchmark_extraction SOURCE NEW_OUTPUT --strategy seek`.
-Use `--strategy sequential --compare-seek` for a comparison. See
-[Phase 5 report](docs/PHASE5_REPORT.md) for measured lecture results and limits.
-Run a **single backend process**: the persistent claims and shared operation lock support
-this deployment; coordination across independent backend worker owners is not supported.
+Worker and dashboard job responses add nullable `readiness_wait_started_at` and
+`readiness_deadline_at` (Unix seconds), and `readiness_check_count` (default 0). Existing
+`retrying`/`next_retry_at` scheduling and report `failure_reason` carry the safe codes
+`video_live`, `video_upcoming`, `recording_processing`, and `duration_unavailable`;
+`readiness_wait_expired` marks expiry. A mismatched response reports `video_metadata_mismatch`
+and follows the ordinary bounded failure policy. Dashboard rows show the waiting reason, next
+check, and deadline. Container, EOF, duration, byte-count (when known), backend media validation,
+and source cleanup after verified PDF generation remain mandatory.
 
-### Phase 5 stabilization: runtime, cancellation and retention
+Deploy the backend and frontend before reloading the rebuilt browser extension, then retry the
+previously failed videos. Actual availability depends on YouTube finishing the recording; this
+feature does not record active broadcasts or bypass access restrictions. Missing metadata alone
+cannot establish that a video is live. No success is reported until existing integrity checks pass.
 
-Docker includes **Deno 2.5.6**, copied from an official multi-architecture image pinned by
-manifest digest, and **yt-dlp-ejs 0.8.0**, matched to the locked yt-dlp 2026.11.23 release.
-Only the runtime binary is copied; no host JavaScript installation is required.
-These components follow the [official yt-dlp EJS setup guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
-Remote solver downloads are disabled; `uv sync --frozen` installs the locked solver.
-For local development, install a supported runtime separately. Configure `DOWNLOAD_JS_RUNTIME`
-(`deno`, `node` or `quickjs`) and optionally `DOWNLOAD_JS_RUNTIME_PATH` to its executable.
-Compose defaults to `/usr/local/bin/deno`; select a matching path when overriding the runtime.
-Runtime and solver updates should be reviewed and locked together. The build executes Deno
-and imports EJS as the non-root application user; CI repeats the runtime smoke check.
+## Experimental branch release preparation
 
-FFprobe and FFmpeg share bounded subprocess termination. Probe cancellation is polled every
-100 ms, sends termination to the process group and escalates to kill after five seconds.
-User cancellation clears request intent; shutdown interruption retains recovery intent.
-The FFprobe timeout remains a distinct validation failure. Disk checks run before extraction,
-while decoding, and before each PNG copy/validation; ENOSPC/quota errors request free space
-and an explicit retry. No source video is removed by extraction or retention cleanup.
+Phase 9.1–9.8 merge preparation and automated verification are recorded in
+[the release preparation report](docs/RELEASE_PREPARATION_REPORT.md). Merge requires passing
+GitHub Actions and explicit user manual acceptance and merge approval. Phase 9.9 remains deferred.
 
-`CLEANUP_RETENTION_HOURS` defaults to **48**; `CLEANUP_DRY_RUN=true` reports candidates
-without removing them. Cleanup runs at startup before recovery and after extraction workers
-finish, including failures/cancellation. It takes the same media-operation lock as job claims
-and deletion. There is no scheduler or new public API. Logs report generations, file counts,
-logical bytes removed (or predicted in dry-run) and errors; filesystem allocation/hard links
-can make physical disk reclamation differ from logical byte counts.
+## Homelab production preparation — Phase 9.8
 
-Retention applies only to expired UUID-named generations containing known intermediate
-PNG/lock/temporary-manifest files under `FRAME_DIR/<video-id>`. It preserves:
-
-- Every active/queued/recoverable job's generations, including shutdown recovery intent.
-- Every generation with a published manifest, including publications requiring inspection.
-- The database-referenced output and the newest incomplete attempt of a failed job.
-- Recent intermediates, unknown files/directories, source videos and unsafe symlinks.
-
-Older failed attempts, expired cancelled attempts and orphaned incomplete generations can
-be removed. Cleanup opens directory components without following symlinks and deletes via
-directory descriptors. The reusable `StorageCleanupService.cleanup(dry_run=True)` is intended
-to run inside the same owner with its shared lock and authoritative state/active callbacks;
-do not run a separate cleanup owner against an actively used storage tree. Custom standalone
-extraction directories are outside automatic cleanup unless they follow this managed layout.
-
-Recovery deliberately restarts incomplete generations. Partial samples do not contain
-independently committed source/configuration identity and source PTS checkpoints. Reusing them
-would require an additional recovery journal and validation protocol for both extraction
-strategies, adding complexity for approximately 30 seconds saved on the measured lecture.
-Completed manifests are validated and reused only when source path, size, modification time,
-video ID and interval match. This preserves correctness and avoids mixing generations.
-
-## Phase 6 — local smartboard and slide processing
-
-On **Videos**, extract frames first, then choose **Process Slides** (or select rows and
-**Process selected slides**). Counts and progress come from persisted work. **Compare slides**
-opens original, crop, processed image and heuristic obstruction mask with full-resolution
-links. **Adjust board crop** offers a visible rectangle and normalized coordinates; applying
-it explicitly reprocesses the video. Inspect every changed camera/layout before applying a
-single crop to the whole lecture. Cancel/retry are independent of extraction/download state.
-Successful older output remains available while reprocessing or after failure.
-
-Processing uses headless OpenCV, NumPy and scikit-image locally. It does not use OCR, AI,
-inpainting or network image services. Automatic quadrilateral detection is intentionally
-strict; uncertain geometry retains the full image. Teacher masks are foreground hypotheses,
-not semantic detection or measured accuracy. Annotation variants and uncertain screenshots
-are retained. Partial reconstructions are marked incomplete and require review.
-
-Configure `SLIDE_PROCESSING` as JSON containing `SlideConfig` overrides; defaults include
-adaptive sampling enabled, five-second additional intervals, at most 40 extra frames per
-video, six per candidate segment, five fusion observations and 500 MiB minimum free disk.
-`SLIDE_CHANNEL_PROFILES` maps channel **database IDs** (strings) to configurations, e.g.
-`{"12":{"crop":{"left":0,"top":0,"right":1,"bottom":0.9}}}`. Profiles and per-request
-configuration are validated. Explicit request fields override the profile/server defaults.
-`SLIDE_CONCURRENT_LIMIT=1` and `SLIDE_RETRY_ATTEMPTS=3` bound workers and recovery/resource
-retries. Configuration is persisted with each job and successful manifest. Complete fields
-and defaults are available from `GET /api/v1/videos/slides/config` and the API schema.
-
-| API relative to `/api/v1/videos` | Behavior |
-|---|---|
-| `POST /{id}/slide-processing` | Queue with optional `configuration` object and `reprocess` boolean |
-| `POST /slides/bulk` | Queue `video_ids`, optional configuration; returns started IDs and per-video errors |
-| `GET /{id}/slide-processing` | Independent pending/processing/processed/failed/cancelled status, actual counts and progress |
-| `POST /{id}/slide-processing/cancel` or `/retry` | Cancel explicitly or retry failed/cancelled work |
-| `GET /{id}/slides?page=1&page_size=6` | Generation ID, paginated slide metadata, warnings and source timestamps |
-| `GET /{id}/slides/{generation}/{filename}` | Validated, allowlisted original/crop/processed/mask PNG; refresh listing on generation conflict |
-| `DELETE /{id}/slide-processing` | Delete only that video's managed processed generations; preserve source and extracted frames |
-
-Successful outputs are stored under `TEMP_DIR/slides/{video_id}/{generation}` (Docker:
-`/data/jobs/slides`, in the existing named volume). Images precede the atomic manifest;
-a database transaction switches the successful generation pointer only after validation.
-Interrupted jobs restart into a fresh generation on recovery; cancelled jobs stay cancelled.
-Failed/cancelled intermediates are preserved until explicit processed-output deletion.
-Phase 5's cleanup does not touch slide storage. Operate one backend owner.
-
-Independent module usage and measured examples are in [the Phase 6 report](docs/PHASE6_REPORT.md).
-The default sample budget is consumed chronologically: it does not cover all later segments.
-There is no claim of complete question coverage; slides displayed entirely between primary
-samples may be missed. PDF generation and orchestration remain later phases.
-
-### Exclusion Keywords & Full-Frame Policy
-
-- **Settings (`/settings`)**: Configure global **Exclude Keywords** (English and Bengali, single words or multi-word phrases) via `GET /api/v1/settings/exclusion-keywords` and `PUT /api/v1/settings/exclusion-keywords`. Updating keywords automatically reevaluates all stored videos in SQLite.
-- **Backend Enforcement**: Excluded videos remain visible in `/videos` (filterable via `eligibility=all|eligible|excluded`) for inspection and cleanup, but are blocked (`409 video_excluded`) from individual/bulk downloads, frame extraction, slide processing, retries, and startup pending-job recovery.
-- **Full-Frame Processing**: Slide processing operates on full original video frames without automatic or manual cropping, preserving original resolution and aspect ratio.
-
-## Phase 8 — Automated Pipeline, Scheduling and Cleanup
-
-- **Processing Jobs (`/jobs`) & Settings (`/settings`)**: Run the end-to-end pipeline manually (`POST /api/v1/pipeline/runs`) or on a persistent daily `CronTrigger` schedule (default `03:00` `Asia/Kolkata`, `coalesce=True`, `max_instances=1`, `misfire_grace_time=3600`).
-- **Safe Intermediate Cleanup**: Automatically validates the generated PDF (`compact` JPEG quality 85 by default, original screenshot resolution) via PyMuPDF before removing job-owned videos, extracted frames, and processed slides, setting explicit `cleaned` status while preserving PDFs, metadata, statistics, and logs.
-- **Verification**: See [the Phase 8 report](docs/PHASE8_REPORT.md) for stabilization fixes, JPEG 85 readability results, Docker graceful/abrupt restart recovery evidence, and known YouTube unauthenticated acquisition limits.
+Production targets **linux/amd64 only**, including builds from Apple Silicon.
+Use the pull-only [production Compose](compose.production.yml),
+[private environment template](deploy/production.env.example), and
+[homelab installation/backup/rollback guide](docs/HOMELAB.md).
+GitHub Actions GHCR publication and self-hosted deployment remain Phase 9.9 work.
+No homelab deployment has been performed. Actual validation and release blockers:
+[Phase 9.8 report](docs/PHASE9_8_REPORT.md).

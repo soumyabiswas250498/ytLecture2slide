@@ -110,6 +110,8 @@ class DiscoveryService:
         self._acquire_lock()
         summary = DiscoveryRunSummary()
         start = time.monotonic()
+        start_requests = self._yt.requests_made
+        start_searches = self._yt.search_quota_used
         try:
             channels = self._channel_repo.list_all(is_active=True)
             summary.channels_checked = len(channels)
@@ -122,8 +124,8 @@ class DiscoveryService:
                     break
         finally:
             summary.duration_seconds = time.monotonic() - start
-            summary.api_requests_made = self._yt.requests_made
-            summary.search_requests_made = self._yt.search_quota_used
+            summary.api_requests_made = self._yt.requests_made - start_requests
+            summary.search_requests_made = max(0, self._yt.search_quota_used - start_searches)
             summary.quota_reset_at = next_quota_reset_utc()
             self._release_lock()
         return summary
@@ -133,6 +135,8 @@ class DiscoveryService:
         self._acquire_lock()
         summary = DiscoveryRunSummary()
         start = time.monotonic()
+        start_requests = self._yt.requests_made
+        start_searches = self._yt.search_quota_used
         try:
             channel = self._channel_repo.get_by_id(channel_db_id)
             if not channel.is_active:
@@ -147,8 +151,8 @@ class DiscoveryService:
                 summary.errors.append(str(exc))
         finally:
             summary.duration_seconds = time.monotonic() - start
-            summary.api_requests_made = self._yt.requests_made
-            summary.search_requests_made = self._yt.search_quota_used
+            summary.api_requests_made = self._yt.requests_made - start_requests
+            summary.search_requests_made = max(0, self._yt.search_quota_used - start_searches)
             summary.quota_reset_at = next_quota_reset_utc()
             self._release_lock()
         return summary
@@ -178,8 +182,15 @@ class DiscoveryService:
         keyword = channel.search_keyword or self._settings.default_search_keyword
         discovered_at = datetime.now(UTC)
 
+        if keyword == "*":
+            self._discover_uploads(
+                channel, youtube_channel_id, published_after, discovered_at, summary
+            )
+            return
+
         # 3. Paginate through search results, batch-fetch details, persist.
         page_token: str | None = None
+        seen_tokens: set[str] = set()
         while True:
             try:
                 search_items, page_token = self._yt.search_videos(
@@ -221,6 +232,87 @@ class DiscoveryService:
 
             if not page_token:
                 break
+            if page_token in seen_tokens:
+                summary.errors.append("YouTube returned a repeated search page token")
+                break
+            seen_tokens.add(page_token)
+
+    def _discover_uploads(
+        self,
+        channel: ChannelEntity,
+        channel_id: str,
+        published_after: datetime,
+        discovered_at: datetime,
+        summary: DiscoveryRunSummary,
+    ) -> None:
+        """Incremental all-upload discovery; keyword queries retain server-side search."""
+        try:
+            playlist = self._channel_repo.cached_upload_playlist(channel_id)
+            if not playlist:
+                playlist = self._yt.get_upload_playlist(channel_id)
+                if not playlist:
+                    raise ChannelResolutionError("Channel uploads playlist is unavailable")
+                self._channel_repo.cache_upload_playlist(channel_id, playlist)
+            token = None
+            seen_tokens: set[str] = set()
+            while True:
+                items, token = self._yt.playlist_videos(
+                    playlist,
+                    page_token=token,
+                    max_results=self._settings.discovery_max_results_per_channel,
+                )
+                ids: list[str] = []
+                all_older = bool(items)
+                for item in items:
+                    details = item.get("contentDetails", {})
+                    if not isinstance(details, dict):
+                        all_older = False
+                        continue
+                    try:
+                        published = datetime.fromisoformat(
+                            str(details.get("videoPublishedAt", "")).replace("Z", "+00:00")
+                        )
+                        recent = published >= published_after
+                    except (ValueError, TypeError):
+                        recent = True  # Never silently discard malformed/missing publication dates.
+                    if recent:
+                        all_older = False
+                        video_id = details.get("videoId")
+                        if isinstance(video_id, str):
+                            ids.append(video_id)
+                self._process_video_batch(ids, channel, channel_id, discovered_at, summary)
+                if not token or all_older:
+                    break
+                if token in seen_tokens:
+                    raise ChannelResolutionError("YouTube returned a repeated playlist page token")
+                seen_tokens.add(token)
+            # Upload playlists do not reliably expose live/upcoming videos. Retain
+            # search for each event type, with no keyword restriction for all uploads.
+            for event in ("live", "upcoming"):
+                token = None
+                seen_tokens.clear()
+                while True:
+                    items, token = self._yt.search_videos(
+                        channel_id, "", published_after, page_token=token, event_type=event
+                    )
+                    ids = []
+                    for item in items:
+                        identifier = item.get("id", {})
+                        if isinstance(identifier, dict) and isinstance(
+                            identifier.get("videoId"), str
+                        ):
+                            ids.append(identifier["videoId"])
+                    self._process_video_batch(ids, channel, channel_id, discovered_at, summary)
+                    if not token:
+                        break
+                    if token in seen_tokens:
+                        raise ChannelResolutionError("YouTube returned a repeated event page token")
+                    seen_tokens.add(token)
+        except QuotaExhaustedError:
+            raise
+        except ChannelResolutionError as exc:
+            summary.failed_channels.append(channel.name)
+            summary.errors.append(str(exc))
 
     def _ensure_channel_id(
         self, channel: ChannelEntity, summary: DiscoveryRunSummary
@@ -309,6 +401,13 @@ class DiscoveryService:
         summary: DiscoveryRunSummary,
     ) -> None:
         """Fetch full details for a batch of video IDs and persist qualifying ones."""
+        video_ids = list(dict.fromkeys(video_ids))
+        known = self._video_repo.known_video_ids(video_ids)
+        summary.existing_videos_skipped += len(known)
+        summary.videos_found += len(known)
+        video_ids = [identifier for identifier in video_ids if identifier not in known]
+        if not video_ids:
+            return
         try:
             details = self._yt.get_videos_details(video_ids)
         except QuotaExhaustedError:

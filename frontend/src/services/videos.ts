@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiGet, apiPost, apiRequest } from "@/services/api";
+import { apiGet, apiPost } from "@/services/api";
 
 // ------------------------------------------------------------------
 // Schemas
@@ -62,6 +62,8 @@ export const videoSchema = z.object({
   download_error: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
+  pdf_available: z.boolean().optional(),
+  pdf_job_id: z.string().nullable().optional(),
   is_excluded: z.boolean().optional().default(false),
   excluded_keywords: z.array(z.string()).optional().default([]),
   intermediates_cleaned: z.boolean().optional(),
@@ -105,38 +107,6 @@ export const discoveryRunSchema = z.object({
   errors: z.array(z.string()),
 });
 export type DiscoveryRun = z.infer<typeof discoveryRunSchema>;
-
-export const downloadProgressSchema = z.object({
-  video_id: z.number(),
-  youtube_video_id: z.string(),
-  status: DownloadStatus,
-  progress_percent: z.number(),
-  downloaded_bytes: z.number(),
-  total_bytes: z.number().nullable(),
-  speed_bytes_per_sec: z.number().nullable(),
-  eta_seconds: z.number().nullable(),
-  is_live: z.boolean().optional().default(false),
-  error: z.string().nullable(),
-});
-export type DownloadProgress = z.infer<typeof downloadProgressSchema>;
-
-export const activeDownloadsSchema = z.array(downloadProgressSchema);
-
-export const bulkDownloadOutcomeSchema = z.object({
-  video_id: z.number(),
-  reason: z.string(),
-});
-
-export const bulkDownloadResponseSchema = z.object({
-  started_ids: z.array(z.number()),
-  skipped: z.array(bulkDownloadOutcomeSchema),
-  errors: z.array(bulkDownloadOutcomeSchema),
-});
-export type BulkDownloadResponse = z.infer<typeof bulkDownloadResponseSchema>;
-
-// ------------------------------------------------------------------
-// Query params
-// ------------------------------------------------------------------
 
 export type EligibilityFilter = "all" | "eligible" | "excluded";
 
@@ -195,38 +165,4 @@ export function runDiscovery(): Promise<DiscoveryRun> {
 
 export function runChannelDiscovery(channelId: number): Promise<DiscoveryRun> {
   return apiPost(`discovery/channel/${channelId}`, {}, discoveryRunSchema);
-}
-
-export function startVideoDownload(videoId: number): Promise<Video> {
-  return apiPost(`videos/${videoId}/download`, {}, videoSchema);
-}
-
-export function startBulkDownload(
-  videoIds: number[],
-): Promise<BulkDownloadResponse> {
-  return apiPost(
-    "videos/downloads/bulk",
-    { video_ids: videoIds },
-    bulkDownloadResponseSchema,
-  );
-}
-
-export function getActiveDownloads(
-  signal?: AbortSignal,
-): Promise<DownloadProgress[]> {
-  return apiGet("videos/downloads/active", activeDownloadsSchema, signal);
-}
-
-export function cancelVideoDownload(videoId: number): Promise<Video> {
-  return apiPost(`videos/${videoId}/download/cancel`, {}, videoSchema);
-}
-
-export function retryVideoDownload(videoId: number): Promise<Video> {
-  return apiPost(`videos/${videoId}/download/retry`, {}, videoSchema);
-}
-
-export function deleteLocalVideo(videoId: number): Promise<Video> {
-  return apiRequest(`videos/${videoId}/download`, videoSchema, {
-    method: "DELETE",
-  });
 }

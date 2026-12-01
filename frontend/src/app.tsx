@@ -1,3 +1,8 @@
+import {
+  AuthBoundary,
+  LoginPage,
+  LogoutButton,
+} from "@/features/auth/auth-boundary";
 import { Outlet, Route, Routes } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -8,8 +13,6 @@ import {
   Youtube,
 } from "lucide-react";
 import { AppSidebar, type NavSection } from "@/components/shared/app-sidebar";
-import { PageContainer } from "@/components/shared/page-container";
-import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/states";
 import { ChannelsPage } from "@/features/channels/channels-page";
 import { Dashboard } from "@/features/dashboard/dashboard";
@@ -27,16 +30,6 @@ const sections: readonly NavSection[] = [
   { title: "Settings", path: "/settings", icon: Settings },
 ];
 
-const futureSections = sections.filter(
-  ({ path }) =>
-    path !== "/" &&
-    path !== "/channels" &&
-    path !== "/videos" &&
-    path !== "/jobs" &&
-    path !== "/library" &&
-    path !== "/settings",
-);
-
 function Shell() {
   return (
     <div className="min-h-screen lg:flex">
@@ -52,9 +45,7 @@ function Shell() {
           <span className="text-xs text-muted-foreground">
             Lecture workspace
           </span>
-          <span className="rounded-full border border-border bg-white px-2.5 py-0.5 text-xs">
-            Full-frame slide processing
-          </span>
+          <LogoutButton />
         </header>
         <main id="main" className="w-full flex-1 p-4 sm:p-5 lg:p-6">
           <Outlet />
@@ -70,37 +61,25 @@ function Shell() {
 export function App() {
   return (
     <Routes>
-      <Route element={<Shell />}>
-        <Route index element={<Dashboard />} />
-        <Route path="/channels" element={<ChannelsPage />} />
-        <Route path="/videos" element={<VideosPage />} />
-        <Route path="/jobs" element={<ProcessingJobsPage />} />
-        <Route path="/library" element={<PdfLibraryPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        {futureSections.map(({ title, path }) => (
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<AuthBoundary />}>
+        <Route element={<Shell />}>
+          <Route index element={<Dashboard />} />
+          <Route path="/channels" element={<ChannelsPage />} />
+          <Route path="/videos" element={<VideosPage />} />
+          <Route path="/jobs" element={<ProcessingJobsPage />} />
+          <Route path="/library" element={<PdfLibraryPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route
-            key={path}
-            path={path}
+            path="*"
             element={
-              <PageContainer>
-                <PageHeader eyebrow="WORKSPACE" title={title} />
-                <EmptyState
-                  title={`${title} is not available yet`}
-                  description="This section is planned for a later development phase."
-                />
-              </PageContainer>
+              <EmptyState
+                title="Page not found"
+                description="Choose a section from the navigation to continue."
+              />
             }
           />
-        ))}
-        <Route
-          path="*"
-          element={
-            <EmptyState
-              title="Page not found"
-              description="Choose a section from the navigation to continue."
-            />
-          }
-        />
+        </Route>
       </Route>
     </Routes>
   );

@@ -1,88 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExecutionLogs } from "@/features/capture/execution-logs";
+import { formatDuration, formatISTDateTime as formatIST } from "@/lib/utils";
+import { PdfPreviewModal } from "@/features/library/pdf-preview-modal";
+import { PdfActions } from "@/features/capture/artifact-actions";
+import { useCaptureSession } from "@/features/capture/use-capture-session";
 import {
-  Download,
-  ExternalLink,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  Trash2,
-  X,
-  XCircle,
-} from "lucide-react";
-import { ActionButton } from "@/components/shared/action-button";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+  StreamActions,
+  StreamProgress,
+} from "@/features/capture/stream-controls";
+import { CaptureSessionNotice } from "@/features/capture/capture-session";
+import { VideoCaptureToolbar } from "@/features/capture/video-capture-toolbar";
+import { listStreamJobs, queueStreams, isLiveStream } from "@/services/stream";
+import { ActionButton, ActionLink } from "@/components/shared/action-button";
+import { Play } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { DataTable } from "@/components/shared/data-table";
-import { DetailsPopover } from "@/components/shared/details-popover";
+import { VideoDetails as DetailsPopover } from "./video-details";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
 import { NotificationAlert } from "@/components/shared/notification-alert";
 import { PageContainer } from "@/components/shared/page-container";
 import { PageHeader } from "@/components/shared/page-header";
-import { ProgressIndicator } from "@/components/shared/progress-indicator";
 import { StatCard } from "@/components/shared/stat-card";
 import {
   EmptyState,
   ErrorState,
   LoadingState,
 } from "@/components/shared/states";
-import { StatusBadge, type StatusTone } from "@/components/shared/status-badge";
+import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { ApiError } from "@/services/api";
 import { listChannels } from "@/services/channels";
 import {
-  cancelVideoDownload,
-  deleteLocalVideo,
-  getActiveDownloads,
   getVideoSummary,
   listVideos,
-  retryVideoDownload,
   runChannelDiscovery,
   runDiscovery,
-  startVideoDownload,
   type DiscoveryRun,
-  type DownloadProgress,
-  type DownloadStatus,
   type EligibilityFilter,
-  type ProcessingStatus,
-  type Video,
 } from "@/services/videos";
-import { ExtractionControls } from "./extraction-controls";
-import { PdfControls } from "./pdf-controls";
-import { SlideControls } from "./slide-controls";
-import { UnifiedBulkToolbar } from "./unified-bulk-toolbar";
 
 const PAGE_SIZE = 20;
-
-const DOWNLOAD_STATUS_TONE: Record<DownloadStatus, StatusTone> = {
-  pending: "neutral",
-  downloading: "info",
-  downloaded: "success",
-  failed: "error",
-  cancelled: "warning",
-  cleaned: "neutral",
-};
-
-const PROCESSING_OPTIONS: readonly SelectOption<ProcessingStatus | "">[] = [
-  { value: "", label: "All statuses" },
-  { value: "pending", label: "Pending" },
-  { value: "queued", label: "Queued" },
-  { value: "running", label: "Running" },
-  { value: "succeeded", label: "Succeeded" },
-  { value: "failed", label: "Failed" },
-  { value: "skipped", label: "Skipped" },
-];
-
-const DOWNLOAD_OPTIONS: readonly SelectOption<DownloadStatus | "">[] = [
-  { value: "", label: "All downloads" },
-  { value: "pending", label: "Not downloaded" },
-  { value: "downloading", label: "Downloading" },
-  { value: "downloaded", label: "Downloaded" },
-  { value: "cleaned", label: "Cleaned" },
-  { value: "failed", label: "Failed" },
-  { value: "cancelled", label: "Cancelled" },
-];
 
 const ELIGIBILITY_OPTIONS: readonly SelectOption<EligibilityFilter>[] = [
   { value: "all", label: "All videos" },
@@ -101,44 +60,6 @@ const SORT_OPTIONS: readonly SelectOption<string>[] = [
   { value: "title:asc", label: "Title A–Z" },
 ];
 
-function formatDuration(seconds: number): string {
-  const rounded = Math.max(0, Math.round(seconds));
-  const h = Math.floor(rounded / 3600);
-  const m = Math.floor((rounded % 3600) / 60);
-  const s = rounded % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
-
-function formatSpeed(bytesPerSec: number): string {
-  return `${formatBytes(bytesPerSec)}/s`;
-}
-
-function formatIST(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-IN", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
 function getErrorMessage(error: unknown): string {
   if (error instanceof ApiError || error instanceof Error) return error.message;
   return "An unexpected error occurred.";
@@ -146,19 +67,18 @@ function getErrorMessage(error: unknown): string {
 
 export function VideosPage() {
   const queryClient = useQueryClient();
-  const [extractionInterval, setExtractionInterval] = useState<
-    number | undefined
-  >(undefined);
-
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [channelIdFilter, setChannelIdFilter] = useState<number | undefined>(
     undefined,
   );
-  const [statusFilter, setStatusFilter] = useState<ProcessingStatus | "">("");
-  const [downloadStatusFilter, setDownloadStatusFilter] = useState<
-    DownloadStatus | ""
-  >("");
+  const session = useCaptureSession();
+  const [selected, setSelected] = useState<number[]>([]);
+  const [pdfPreview, setPdfPreview] = useState<{
+    id: number;
+    title: string;
+    jobId?: string | null;
+  } | null>(null);
   const [eligibilityFilter, setEligibilityFilter] =
     useState<EligibilityFilter>("all");
   const [publishedAfterDate, setPublishedAfterDate] = useState("");
@@ -168,24 +88,16 @@ export function VideosPage() {
   const [page, setPage] = useState(1);
   const [lastRun, setLastRun] = useState<DiscoveryRun | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [selectedVideosMap, setSelectedVideosMap] = useState<
-    Map<number, Video>
-  >(new Map());
-  const [deleteTarget, setDeleteTarget] = useState<Video | null>(null);
-
   const handleSearchChange = (value: string) => {
     setSearch(value);
-    clearTimeout(
-      (window as unknown as Record<string, ReturnType<typeof setTimeout>>)
-        ._videoSearchTimer,
-    );
-    (
-      window as unknown as Record<string, ReturnType<typeof setTimeout>>
-    )._videoSearchTimer = setTimeout(() => {
-      setDebouncedSearch(value);
+  };
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
       setPage(1);
     }, 300);
-  };
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const channelsQuery = useQuery({
     queryKey: ["channels", "videos-filter"],
@@ -228,8 +140,6 @@ export function VideosPage() {
       "videos",
       debouncedSearch,
       channelIdFilter,
-      statusFilter,
-      downloadStatusFilter,
       eligibilityFilter,
       publishedAfterIso,
       publishedBeforeIso,
@@ -242,8 +152,6 @@ export function VideosPage() {
         {
           search: debouncedSearch || undefined,
           channel_id: channelIdFilter,
-          processing_status: statusFilter || undefined,
-          download_status: downloadStatusFilter || undefined,
           eligibility: eligibilityFilter,
           published_after: publishedAfterIso,
           published_before: publishedBeforeIso,
@@ -256,45 +164,39 @@ export function VideosPage() {
       ),
   });
 
-  const hasDownloadingRows = Boolean(
-    videosQuery.data?.items.some((v) => v.download_status === "downloading"),
-  );
-
-  const activeDownloadsQuery = useQuery({
-    queryKey: ["active-downloads"],
-    queryFn: ({ signal }) => getActiveDownloads(signal),
-    refetchInterval: (query) => {
-      const liveItems = query.state.data ?? [];
-      return hasDownloadingRows || liveItems.length > 0 ? 1500 : false;
-    },
+  const captureJobs = useQuery({
+    queryKey: [
+      "capture",
+      "video-jobs",
+      videosQuery.data?.items.map((video) => video.id),
+    ],
+    queryFn: ({ signal }) =>
+      listStreamJobs(
+        {
+          video_ids: videosQuery.data?.items.map((video) => video.id),
+          page_size: 100,
+        },
+        signal,
+      ),
+    enabled:
+      session.data?.authenticated === true &&
+      (videosQuery.data?.items.length ?? 0) > 0,
+    refetchInterval: (q) =>
+      q.state.data?.items.some(isLiveStream) ? 2000 : 15000,
+    retry: false,
   });
-
-  const prevActiveCountRef = useRef(0);
-  useEffect(() => {
-    const currentCount = activeDownloadsQuery.data?.length ?? 0;
-    if (
-      prevActiveCountRef.current > 0 &&
-      currentCount < prevActiveCountRef.current
-    ) {
-      void queryClient.invalidateQueries({ queryKey: ["videos"] });
-      void queryClient.invalidateQueries({ queryKey: ["video-summary"] });
-    }
-    prevActiveCountRef.current = currentCount;
-  }, [activeDownloadsQuery.data, queryClient]);
-
-  const liveProgressByVideoId = useMemo(() => {
-    const map = new Map<number, DownloadProgress>();
-    for (const item of activeDownloadsQuery.data ?? []) {
-      map.set(item.video_id, item);
-    }
-    return map;
-  }, [activeDownloadsQuery.data]);
-
-  const invalidateDownloads = () => {
-    void queryClient.invalidateQueries({ queryKey: ["videos"] });
-    void queryClient.invalidateQueries({ queryKey: ["active-downloads"] });
-  };
-
+  const jobs = captureJobs.data?.items ?? [];
+  const queue = useMutation({
+    mutationFn: (id: number) => queueStreams([id]),
+    onSuccess: (result) => {
+      if (!result.created.length)
+        setMutationError(
+          `Job not queued: ${result.skipped[0]?.reason ?? "unknown reason"}`,
+        );
+      void queryClient.invalidateQueries({ queryKey: ["capture"] });
+    },
+    onError: (error) => setMutationError(error.message),
+  });
   const discoverMutation = useMutation({
     mutationFn: () => runDiscovery(),
     onSuccess: (run) => {
@@ -317,46 +219,6 @@ export function VideosPage() {
     onError: (err) => setMutationError(getErrorMessage(err)),
   });
 
-  const downloadMutation = useMutation({
-    mutationFn: (videoId: number) => startVideoDownload(videoId),
-    onSuccess: () => {
-      setMutationError(null);
-      invalidateDownloads();
-    },
-    onError: (err) => setMutationError(getErrorMessage(err)),
-  });
-
-  const cancelMutation = useMutation({
-    mutationFn: (videoId: number) => cancelVideoDownload(videoId),
-    onSuccess: () => {
-      setMutationError(null);
-      invalidateDownloads();
-    },
-    onError: (err) => setMutationError(getErrorMessage(err)),
-  });
-
-  const retryMutation = useMutation({
-    mutationFn: (videoId: number) => retryVideoDownload(videoId),
-    onSuccess: () => {
-      setMutationError(null);
-      invalidateDownloads();
-    },
-    onError: (err) => setMutationError(getErrorMessage(err)),
-  });
-
-  const deleteLocalMutation = useMutation({
-    mutationFn: (videoId: number) => deleteLocalVideo(videoId),
-    onSuccess: () => {
-      setMutationError(null);
-      setDeleteTarget(null);
-      invalidateDownloads();
-    },
-    onError: (err) => {
-      setDeleteTarget(null);
-      setMutationError(getErrorMessage(err));
-    },
-  });
-
   const isDiscovering =
     discoverMutation.isPending || discoverChannelMutation.isPending;
   const summary = summaryQuery.data;
@@ -369,8 +231,6 @@ export function VideosPage() {
   const hasActiveFilters = Boolean(
     debouncedSearch ||
     channelIdFilter !== undefined ||
-    statusFilter ||
-    downloadStatusFilter ||
     eligibilityFilter !== "all" ||
     publishedAfterDate ||
     publishedBeforeDate,
@@ -380,52 +240,11 @@ export function VideosPage() {
     setSearch("");
     setDebouncedSearch("");
     setChannelIdFilter(undefined);
-    setStatusFilter("");
-    setDownloadStatusFilter("");
     setEligibilityFilter("all");
     setPublishedAfterDate("");
     setPublishedBeforeDate("");
     setPage(1);
   };
-
-  const pageItems = useMemo(() => videoList?.items ?? [], [videoList?.items]);
-  const eligiblePageItems = useMemo(
-    () => pageItems.filter((v) => !v.is_excluded),
-    [pageItems],
-  );
-  const allPageSelected =
-    eligiblePageItems.length > 0 &&
-    eligiblePageItems.every((v) => selectedVideosMap.has(v.id));
-
-  const toggleSelectAllOnPage = () => {
-    setSelectedVideosMap((prev) => {
-      const next = new Map(prev);
-      if (allPageSelected) {
-        for (const v of eligiblePageItems) next.delete(v.id);
-      } else {
-        for (const v of eligiblePageItems) next.set(v.id, v);
-      }
-      return next;
-    });
-  };
-
-  const toggleSelectOne = (video: Video) => {
-    if (video.is_excluded) return;
-    setSelectedVideosMap((prev) => {
-      const next = new Map(prev);
-      if (next.has(video.id)) next.delete(video.id);
-      else next.set(video.id, video);
-      return next;
-    });
-  };
-
-  // Sync selected videos with latest page items so eligibility reflects live state
-  const selectedVideos = useMemo(() => {
-    const latestById = new Map(pageItems.map((v) => [v.id, v]));
-    return Array.from(selectedVideosMap.values()).map(
-      (v) => latestById.get(v.id) ?? v,
-    );
-  }, [selectedVideosMap, pageItems]);
 
   return (
     <PageContainer>
@@ -495,7 +314,7 @@ export function VideosPage() {
                 {lastRun.livestreams_deferred} · API requests:{" "}
                 {lastRun.api_requests_made} (search:{" "}
                 {lastRun.search_requests_made}) ·{" "}
-                {lastRun.duration_seconds.toFixed(1)}s
+                {formatDuration(lastRun.duration_seconds)}
               </p>
               {lastRun.errors.length > 0 && (
                 <ul className="list-inside list-disc text-red-800">
@@ -512,7 +331,7 @@ export function VideosPage() {
       {/* 2. Compact summary statistics */}
       <section
         aria-label="Video summary"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-5"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4"
       >
         <StatCard label="Total videos" value={summary?.total ?? "—"} />
         <StatCard
@@ -525,7 +344,6 @@ export function VideosPage() {
           value={summary?.excluded ?? "—"}
           tone="muted"
         />
-        <StatCard label="Pending" value={summary?.pending ?? "—"} />
         <StatCard
           label="Latest run"
           value={
@@ -560,28 +378,6 @@ export function VideosPage() {
           options={channelOptions}
           onValueChange={(val) => {
             setChannelIdFilter(val ? Number(val) : undefined);
-            setPage(1);
-          }}
-          className="w-40"
-        />
-
-        <Select
-          ariaLabel="Filter by processing status"
-          value={statusFilter}
-          options={PROCESSING_OPTIONS}
-          onValueChange={(val) => {
-            setStatusFilter(val);
-            setPage(1);
-          }}
-          className="w-36"
-        />
-
-        <Select
-          ariaLabel="Filter by download status"
-          value={downloadStatusFilter}
-          options={DOWNLOAD_OPTIONS}
-          onValueChange={(val) => {
-            setDownloadStatusFilter(val);
             setPage(1);
           }}
           className="w-40"
@@ -643,14 +439,20 @@ export function VideosPage() {
         )}
       </FilterToolbar>
 
-      {/* 4. Unified bulk processing toolbar */}
-      <UnifiedBulkToolbar
-        selectedVideos={selectedVideos}
-        interval={extractionInterval}
-        onIntervalChange={setExtractionInterval}
-        onClearSelection={() => setSelectedVideosMap(new Map())}
-      />
-
+      <CaptureSessionNotice>
+        <VideoCaptureToolbar
+          selected={selected}
+          onClear={() => setSelected([])}
+          filters={{
+            eligibility: eligibilityFilter,
+            search: debouncedSearch || undefined,
+            channel_id: channelIdFilter,
+            published_after: publishedAfterIso,
+            published_before: publishedBeforeIso,
+          }}
+        />
+      </CaptureSessionNotice>
+      {captureJobs.error && <p role="alert">{captureJobs.error.message}</p>}
       {/* 5. Video table */}
       {videosQuery.isLoading ? (
         <LoadingState message="Loading videos…" />
@@ -664,34 +466,61 @@ export function VideosPage() {
           <DataTable>
             <thead>
               <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground uppercase">
-                <th className="w-8 px-2 py-1.5 text-left">
+                <th className="w-px px-3 py-1.5 text-left font-semibold">
                   <input
                     type="checkbox"
-                    aria-label="Select all videos on page"
-                    checked={allPageSelected}
-                    disabled={eligiblePageItems.length === 0}
-                    onChange={toggleSelectAllOnPage}
-                    className="h-4 w-4 rounded border-border disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-label="Select all eligible videos on page"
+                    disabled={!session.data?.authenticated}
+                    checked={
+                      (videoList?.items.filter((video) => !video.is_excluded)
+                        .length ?? 0) > 0 &&
+                      videoList!.items
+                        .filter((video) => !video.is_excluded)
+                        .every((video) => selected.includes(video.id))
+                    }
+                    onChange={(event) =>
+                      setSelected(
+                        event.target.checked
+                          ? [
+                              ...new Set([
+                                ...selected,
+                                ...videoList!.items
+                                  .filter((video) => !video.is_excluded)
+                                  .map((video) => video.id),
+                              ]),
+                            ]
+                          : selected.filter(
+                              (id) =>
+                                !videoList!.items.some(
+                                  (video) => video.id === id,
+                                ),
+                            ),
+                      )
+                    }
                   />
                 </th>
-                <th className="w-14 px-1.5 py-1.5 text-left font-semibold">
-                  <span className="sr-only">Thumbnail</span>
+                <th className="w-60 min-w-60 px-3 py-1.5 text-left font-semibold">
+                  Video
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">Title</th>
-                <th className="px-2 py-1.5 text-left font-semibold">Channel</th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
+                  Channel
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Duration
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Published
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">
-                  Download
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
+                  Eligibility
                 </th>
-                <th className="px-2 py-1.5 text-left font-semibold">Frames</th>
-                <th className="px-2 py-1.5 text-left font-semibold">Slides</th>
-                <th className="px-2 py-1.5 text-left font-semibold">PDF</th>
-                <th className="px-2 py-1.5 text-right font-semibold">
+                <th className="w-90 px-3 py-1.5 text-center font-semibold">
+                  Processing
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-center font-semibold">
+                  PDF
+                </th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 text-left font-semibold">
                   Actions
                 </th>
               </tr>
@@ -706,11 +535,12 @@ export function VideosPage() {
                   (video.channel_id !== null
                     ? `Channel #${video.channel_id}`
                     : "Unknown Channel");
-                const live = liveProgressByVideoId.get(video.id);
-                const dlStatus = live?.status ?? video.download_status;
-                const progressPct =
-                  live?.progress_percent ?? video.download_progress;
-
+                const job = jobs.find((item) => item.video_db_id === video.id);
+                const hasPdf = Boolean(
+                  job?.pdf_size || video.pdf_available || video.pdf_job_id,
+                );
+                const disabled =
+                  video.is_excluded || !session.data?.authenticated;
                 return (
                   <tr
                     key={video.id}
@@ -721,252 +551,160 @@ export function VideosPage() {
                         : "align-top transition-colors hover:bg-muted/20"
                     }
                   >
-                    <td className="px-2 py-1.5">
+                    <td className="px-3 py-1.5">
                       <input
                         type="checkbox"
                         aria-label={`Select ${video.title}`}
-                        disabled={video.is_excluded}
-                        checked={
-                          !video.is_excluded && selectedVideosMap.has(video.id)
+                        disabled={
+                          video.is_excluded || !session.data?.authenticated
                         }
-                        onChange={() => toggleSelectOne(video)}
-                        className="mt-1 h-4 w-4 rounded border-border disabled:cursor-not-allowed disabled:opacity-50"
+                        checked={selected.includes(video.id)}
+                        onChange={(event) =>
+                          setSelected((current) =>
+                            event.target.checked
+                              ? [...current, video.id]
+                              : current.filter((id) => id !== video.id),
+                          )
+                        }
                       />
                     </td>
-                    <td className="px-1.5 py-1.5">
-                      {video.thumbnail_url ? (
-                        <img
-                          src={video.thumbnail_url}
-                          alt={`Thumbnail for ${video.title}`}
-                          className="h-8 w-14 rounded object-cover"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div
-                          className="flex h-8 w-14 items-center justify-center rounded bg-muted"
-                          aria-hidden="true"
-                        >
-                          <Play size={14} className="text-muted-foreground" />
-                        </div>
-                      )}
-                    </td>
-                    <td className="max-w-[200px] px-2 py-1.5">
-                      <p className="line-clamp-2 text-xs font-medium leading-snug">
+                    <td className="w-60 max-w-60 px-3 py-1.5">
+                      <p
+                        title={video.title}
+                        className="truncate text-xs font-medium leading-snug"
+                      >
                         {video.title}
                       </p>
-                      {video.is_excluded && (
-                        <div
-                          className="mt-1 flex flex-wrap items-center gap-1"
-                          title={
-                            video.excluded_keywords.length > 0
-                              ? `Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`
-                              : "Excluded by keyword"
-                          }
-                        >
-                          <StatusBadge label="Excluded" tone="warning" />
-                          {video.excluded_keywords.length > 0 && (
-                            <span className="truncate text-[11px] text-amber-800">
-                              {video.excluded_keywords.join(", ")}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className="font-mono">
-                          {video.youtube_video_id}
-                        </span>
-                        <a
+                      <div className="mt-1 flex flex-nowrap items-center gap-1">
+                        {video.thumbnail_url && (
+                          <img
+                            loading="lazy"
+                            className="h-8 w-14 shrink-0 rounded object-cover"
+                            src={video.thumbnail_url}
+                            alt={`Thumbnail for ${video.title}`}
+                          />
+                        )}
+                        <ActionLink
                           href={video.video_url}
                           target="_blank"
                           rel="noopener noreferrer"
+                          tooltip="Open original YouTube video"
                           aria-label={`Watch ${video.title} on YouTube`}
-                          className="inline-flex items-center gap-0.5 text-primary hover:underline"
                         >
-                          <ExternalLink size={11} aria-hidden="true" />
-                          Watch
-                        </a>
+                          <ExternalLink size={14} />
+                        </ActionLink>
+                        <DetailsPopover
+                          title="Video metadata"
+                          ariaLabel={`View details for ${video.title}`}
+                          items={[
+                            { label: "Title", value: video.title },
+                            { label: "Channel", value: channelLabel },
+                            {
+                              label: "Published",
+                              value: formatIST(video.published_at),
+                            },
+                            {
+                              label: "Duration",
+                              value: formatDuration(video.duration_seconds),
+                            },
+                            { label: "URL", value: video.video_url },
+                            {
+                              label: "Discovered",
+                              value: formatIST(video.discovered_at),
+                            },
+                            {
+                              label: "YouTube ID",
+                              value: video.youtube_video_id,
+                            },
+                            { label: "Description", value: video.description },
+                          ]}
+                        />
                       </div>
+                      {video.is_excluded && (
+                        <span
+                          className="text-xs"
+                          title={`Excluded by keyword(s): ${video.excluded_keywords.join(", ")}`}
+                        >
+                          {video.excluded_keywords.join(", ")}
+                        </span>
+                      )}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground">
                       {channelLabel}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs tabular-nums text-muted-foreground">
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs tabular-nums text-muted-foreground">
                       {formatDuration(video.duration_seconds)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">
+                    <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground">
                       {formatIST(video.published_at)}
                     </td>
-                    <td className="px-2 py-1.5">
-                      <div className="space-y-1">
-                        <div>
-                          <StatusBadge
-                            label={dlStatus}
-                            tone={DOWNLOAD_STATUS_TONE[dlStatus] ?? "neutral"}
+                    <td className="px-3 py-1.5 text-xs">
+                      <StatusBadge
+                        label={video.is_excluded ? "Excluded" : "Eligible"}
+                        tone={video.is_excluded ? "warning" : "success"}
+                      />
+                    </td>
+                    <td className="w-90 px-3 py-1.5 text-center">
+                      <div className="mx-auto w-84 [&>div>div:first-child]:justify-center">
+                        {session.data?.authenticated &&
+                        !captureJobs.isPending &&
+                        !captureJobs.isError ? (
+                          <StreamProgress
+                            job={job}
+                            statusAction={<ExecutionLogs jobId={job?.id} />}
                           />
-                        </div>
-                        {dlStatus === "downloading" && (
-                          <ProgressIndicator
-                            className="w-32"
-                            value={progressPct}
-                            ariaLabel={`Download progress for ${video.title}`}
-                            detail={`${progressPct.toFixed(1)}%${
-                              live?.is_live && live.speed_bytes_per_sec != null
-                                ? ` · ${formatSpeed(live.speed_bytes_per_sec)}`
-                                : ""
-                            }${
-                              live?.is_live && live.eta_seconds != null
-                                ? ` · ETA ${formatDuration(live.eta_seconds)}`
-                                : ""
-                            }`}
-                          />
-                        )}
-                        {(dlStatus === "failed" || dlStatus === "cancelled") &&
-                          video.download_error && (
-                            <p
-                              className="max-w-[160px] truncate text-[11px] text-red-700"
-                              title={video.download_error}
-                            >
-                              {video.download_error}
-                            </p>
-                          )}
-                        {(dlStatus === "downloaded" ||
-                          video.actual_resolution ||
-                          video.video_codec ||
-                          video.file_size_bytes != null ||
-                          video.download_retry_count > 0) && (
-                          <div className="flex flex-nowrap items-center gap-1.5">
-                            {dlStatus === "downloaded" &&
-                              video.file_size_bytes != null && (
-                                <span className="whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
-                                  {formatBytes(video.file_size_bytes)}
-                                </span>
-                              )}
-                            <DetailsPopover
-                              title="Download metadata"
-                              ariaLabel={`View download details for ${video.title}`}
-                              items={[
-                                {
-                                  label: "Resolution",
-                                  value: video.actual_resolution,
-                                },
-                                {
-                                  label: "Duration",
-                                  value:
-                                    video.duration_seconds > 0
-                                      ? formatDuration(video.duration_seconds)
-                                      : null,
-                                },
-                                {
-                                  label: "Codec",
-                                  value: video.video_codec,
-                                },
-                                {
-                                  label: "File size",
-                                  value:
-                                    video.file_size_bytes != null
-                                      ? formatBytes(video.file_size_bytes)
-                                      : null,
-                                },
-                                {
-                                  label: "Retries",
-                                  value:
-                                    video.download_retry_count > 0
-                                      ? video.download_retry_count
-                                      : null,
-                                },
-                                {
-                                  label: "Completed",
-                                  value: video.download_completed_at
-                                    ? formatIST(video.download_completed_at)
-                                    : null,
-                                },
-                              ]}
-                            />
-                          </div>
+                        ) : (
+                          <span>—</span>
                         )}
                       </div>
                     </td>
-                    <td className="px-2 py-1.5">
-                      <ExtractionControls
-                        videoId={video.id}
-                        downloaded={dlStatus === "downloaded"}
-                        interval={extractionInterval}
-                        isExcluded={video.is_excluded}
-                      />
+                    <td className="px-3 py-1.5 text-center text-xs">
+                      <div className="flex flex-nowrap items-center justify-center gap-1">
+                        {job &&
+                          (job.captured.length > 0 || job.pdf_size > 0) && (
+                            <StreamActions
+                              job={job}
+                              disabled={disabled}
+                              section="artifacts"
+                            />
+                          )}
+                        {hasPdf && !job?.pdf_size && (
+                          <PdfActions
+                            videoId={video.id}
+                            jobId={video.pdf_job_id}
+                            onPreview={() =>
+                              setPdfPreview({
+                                id: video.id,
+                                title: video.title,
+                                jobId: video.pdf_job_id,
+                              })
+                            }
+                          />
+                        )}
+                        {!hasPdf && <span>—</span>}
+                      </div>
                     </td>
-                    <td className="px-2 py-1.5">
-                      <SlideControls
-                        videoId={video.id}
-                        isExcluded={video.is_excluded}
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <PdfControls
-                        videoId={video.id}
-                        videoTitle={video.title}
-                        isExcluded={video.is_excluded}
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 text-right">
-                      <div className="inline-flex flex-nowrap items-center justify-end gap-1">
-                        {dlStatus === "pending" && (
+                    <td className="px-3 py-1.5">
+                      <div className="flex flex-nowrap items-center gap-1">
+                        {job ? (
+                          <StreamActions
+                            job={job}
+                            disabled={disabled}
+                            section="processing"
+                          />
+                        ) : !disabled &&
+                          !hasPdf &&
+                          !captureJobs.isPending &&
+                          !captureJobs.isError ? (
                           <ActionButton
                             size="icon"
-                            tooltip={
-                              video.is_excluded
-                                ? "Excluded videos cannot be downloaded"
-                                : `Download ${video.title}`
-                            }
-                            ariaLabel={`Download ${video.title}`}
-                            onClick={() => downloadMutation.mutate(video.id)}
-                            disabled={
-                              downloadMutation.isPending || video.is_excluded
-                            }
+                            tooltip="Start processing"
+                            disabled={queue.isPending}
+                            onClick={() => queue.mutate(video.id)}
                           >
-                            <Download size={14} aria-hidden="true" />
+                            <Play size={14} />
                           </ActionButton>
-                        )}
-                        {dlStatus === "downloading" && (
-                          <ActionButton
-                            size="icon"
-                            tooltip={`Cancel download for ${video.title}`}
-                            ariaLabel={`Cancel download for ${video.title}`}
-                            onClick={() => cancelMutation.mutate(video.id)}
-                            disabled={cancelMutation.isPending}
-                          >
-                            <XCircle size={14} aria-hidden="true" />
-                          </ActionButton>
-                        )}
-                        {(dlStatus === "failed" ||
-                          dlStatus === "cancelled") && (
-                          <ActionButton
-                            size="icon"
-                            tooltip={
-                              video.is_excluded
-                                ? "Excluded videos cannot be retried"
-                                : `Retry download for ${video.title}`
-                            }
-                            ariaLabel={`Retry download for ${video.title}`}
-                            onClick={() => retryMutation.mutate(video.id)}
-                            disabled={
-                              retryMutation.isPending || video.is_excluded
-                            }
-                          >
-                            <RotateCcw size={14} aria-hidden="true" />
-                          </ActionButton>
-                        )}
-                        {dlStatus === "downloaded" && (
-                          <ActionButton
-                            size="icon"
-                            variant="ghost"
-                            tooltip={`Delete local video for ${video.title}`}
-                            ariaLabel={`Delete local video for ${video.title}`}
-                            onClick={() => setDeleteTarget(video)}
-                            className="text-red-700 hover:bg-red-50 hover:text-red-800"
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                          </ActionButton>
-                        )}
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -1009,22 +747,12 @@ export function VideosPage() {
           description="Click 'Discover Videos' to search for lecture videos from your registered channels."
         />
       )}
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete local video file"
-        description={
-          deleteTarget
-            ? `Remove the downloaded file for "${deleteTarget.title}"? The video record will remain in your library and can be re-downloaded later.`
-            : undefined
-        }
-        confirmLabel="Delete local file"
-        pendingLabel="Deleting…"
-        isPending={deleteLocalMutation.isPending}
-        onConfirm={() => {
-          if (deleteTarget) deleteLocalMutation.mutate(deleteTarget.id);
-        }}
-        onClose={() => setDeleteTarget(null)}
+      <PdfPreviewModal
+        open={pdfPreview !== null}
+        videoId={pdfPreview?.id ?? null}
+        title={pdfPreview?.title ?? "PDF preview"}
+        captureJobId={pdfPreview?.jobId}
+        onClose={() => setPdfPreview(null)}
       />
     </PageContainer>
   );

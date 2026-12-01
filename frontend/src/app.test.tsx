@@ -23,6 +23,10 @@ beforeEach(() => {
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/capture/admin/session"))
+        return Promise.resolve(
+          new Response(JSON.stringify({ authenticated: true })),
+        );
       if (url.includes("/channels")) {
         return Promise.resolve(
           new Response(
@@ -149,7 +153,7 @@ beforeEach(() => {
 it("renders the shell and actual backend health", async () => {
   renderApp();
   expect(
-    screen.getByRole("heading", { name: "Dashboard", level: 1 }),
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 }),
   ).toBeInTheDocument();
   expect(await screen.findByText("Backend is healthy")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(
@@ -162,7 +166,7 @@ it("navigates to Channels and every future section without fabricated data", asy
   const user = userEvent.setup();
   renderApp();
 
-  await user.click(screen.getByRole("link", { name: "Channels" }));
+  await user.click(await screen.findByRole("link", { name: "Channels" }));
   expect(
     await screen.findByRole("heading", { name: "Channels", level: 1 }),
   ).toBeInTheDocument();
@@ -213,7 +217,7 @@ it("collapses and expands the sidebar and persists preference in localStorage", 
   const user = userEvent.setup();
   const { unmount } = renderApp();
 
-  expect(screen.getByText("Local by design")).toBeInTheDocument();
+  expect(await screen.findByText("Local by design")).toBeInTheDocument();
   const collapseBtn = screen.getByRole("button", { name: "Collapse sidebar" });
   await user.click(collapseBtn);
 
@@ -230,18 +234,29 @@ it("collapses and expands the sidebar and persists preference in localStorage", 
   // Remounting preserves collapsed preference
   unmount();
   renderApp();
+  await screen.findByRole("button", { name: "Expand sidebar" });
   expect(screen.queryByText("Local by design")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   expect(window.localStorage.getItem("ytl2s.sidebar.collapsed")).toBe("false");
-  expect(screen.getByText("Local by design")).toBeInTheDocument();
+  expect(await screen.findByText("Local by design")).toBeInTheDocument();
 });
 
 it("reports a failed backend connection and supports retry", async () => {
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+  const fallback = vi.mocked(fetch).getMockImplementation()!;
+  let healthFailed = false;
+  vi.mocked(fetch).mockImplementation((...args) => {
+    if (String(args[0]).endsWith("/health") && !healthFailed) {
+      healthFailed = true;
+      return Promise.reject(new TypeError("offline"));
+    }
+    return fallback(...args);
+  });
   renderApp();
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Cannot reach the backend",
-  );
+  expect(
+    (await screen.findAllByRole("alert")).some((element) =>
+      element.textContent?.includes("Cannot reach the backend"),
+    ),
+  ).toBe(true);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Backend is healthy")).toBeInTheDocument();
 });
@@ -250,11 +265,11 @@ it("shows a loading state while health is pending", () => {
   vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}));
   renderApp();
   expect(screen.getByRole("status")).toHaveTextContent(
-    "Checking backend connection",
+    "Checking administrator session",
   );
 });
 
-it("handles unknown URLs", () => {
+it("handles unknown URLs", async () => {
   renderApp("/unknown");
-  expect(screen.getByText("Page not found")).toBeInTheDocument();
+  expect(await screen.findByText("Page not found")).toBeInTheDocument();
 });

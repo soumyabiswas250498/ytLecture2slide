@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("channel creation, editing, CSV import, and cleanup persist via real backend", async ({
   page,
