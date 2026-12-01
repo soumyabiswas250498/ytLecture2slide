@@ -30,7 +30,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: image
         shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${COMPONENT}" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-production-${COMPONENT}" >> "$GITHUB_OUTPUT"
         env:
           COMPONENT: ${{ matrix.component }}
       - uses: docker/build-push-action@v6
@@ -76,16 +76,35 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-      - name: Publish verified image and record immutable digest
+      - name: Publish verified private image and record immutable digest
         env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ${{ steps.image.outputs.name }}
           COMPONENT: ${{ matrix.component }}
         run: |
           docker push "$IMAGE:sha-$GITHUB_SHA"
           docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .RepoDigests}}' > digests.json
           python3 - <<'PY'
-          import json, os, re
+          import json, os, re, time, urllib.error, urllib.request
           image = os.environ['IMAGE']
+          headers = {'Authorization': 'Bearer ' + os.environ['GHCR_TOKEN'], 'Accept': 'application/vnd.github+json'}
+          def github(path):
+              request = urllib.request.Request('https://api.github.com/' + path, headers=headers)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  return json.load(response)
+          repository = github('repos/' + os.environ['GITHUB_REPOSITORY'])
+          account = 'orgs' if repository['owner']['type'] == 'Organization' else 'users'
+          package_path = account + '/' + os.environ['GITHUB_REPOSITORY_OWNER'] + '/packages/container/' + image.rsplit('/', 1)[1]
+          for attempt in range(3):
+              try:
+                  package = github(package_path)
+                  break
+              except urllib.error.HTTPError as error:
+                  if error.code != 404 or attempt == 2:
+                      raise
+                  time.sleep(2 ** attempt)
+          assert package['visibility'] == 'private', 'Refusing to deploy publicly accessible production package'
+          print('Verified private GHCR package visibility')
           references = json.load(open('digests.json'))
           reference = next(r for r in references if r.startswith(image + '@'))
           assert re.fullmatch(re.escape(image) + r'@sha256:[0-9a-f]{64}', reference)
