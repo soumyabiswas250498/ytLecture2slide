@@ -1,8 +1,5 @@
 name: Quality
 on:
-  push:
-    branches-ignore: [production]
-  pull_request:
   workflow_call:
 permissions:
   contents: read

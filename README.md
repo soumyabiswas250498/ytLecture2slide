@@ -403,7 +403,9 @@ The subsequent automated deployment is documented below.
 ### Automated production deployment — Phase 9.9
 
 Production workflow and operational status: [Phase 9.9 report](docs/PHASE9_9_REPORT.md).
-Only pushes to `production` deploy. Quality gates precede AMD64 image scanning/publication,
+GitHub Actions runs automatically only for pushes to `production`; other branch pushes and
+pull requests do not trigger workflows. The Production workflow calls the reusable Quality
+workflow once before deployment. Quality gates precede AMD64 image scanning/publication,
 versioned extension packaging and homelab deployment. See [HOMELAB](docs/HOMELAB.md) for runner,
 maintenance, backup and recovery details. The verified deployment is available at
 http://192.168.0.100:8080 on the trusted LAN. Private image digests, extension artifact, actual

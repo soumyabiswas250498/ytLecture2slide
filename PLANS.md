@@ -1,5 +1,11 @@
 # Development plan — ytLecture2slide
 
+## Production-only GitHub Actions — complete (2026-12-01)
+
+Restrict automatic workflow runs to pushes to `production`. Quality remains reusable and is
+called by Production before publication/deployment; standalone push and pull-request triggers
+are removed. No application, dependency or deployment-job changes. No next-phase work authorized.
+
 ## Discovery preferences and include keywords — 2026-12-01
 
 Implement the requested title inclusion editor and persisted discovery lookback (1–30 days),

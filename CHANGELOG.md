@@ -1,5 +1,11 @@
 # Changelog
 
+## Fixed — production-only GitHub Actions (2026-12-01)
+
+- Remove standalone push and pull-request triggers from the reusable Quality workflow.
+- Retain production push-triggered quality checks and deployment through the Production workflow.
+- Ignore pushes to every other branch and pull-request events to avoid unnecessary Actions runs.
+
 ## Added — discovery preferences and include keywords (2026-12-01)
 
 - Add reusable Include/Exclude keyword editors with title-only matching and exclusion precedence.
